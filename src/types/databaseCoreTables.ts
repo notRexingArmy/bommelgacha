@@ -1,0 +1,196 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type TableDef<
+  TRow extends Record<string, unknown>,
+  TInsert extends Record<string, unknown> = Partial<TRow>,
+> = {
+  Row: TRow;
+  Insert: TInsert;
+  Update: Partial<TRow>;
+  Relationships: [];
+};
+
+type SystemConfigRow = {
+  id: number;
+  catalog_version: number;
+  pack_cap: number;
+  pack_regen_seconds: number;
+  maintenance_mode: boolean;
+  updated_at: string;
+};
+
+type ProfilesRow = {
+  id: string;
+  discord_id: string | null;
+  username: string;
+  avatar_url: string | null;
+  name_color: string | null;
+  theme_color: string | null;
+  name_gradient_to: string | null;
+  name_glow: boolean;
+  bio: string;
+  banner_mode: "default" | "gradient" | "card";
+  banner_card_id: string | null;
+  banner_gradient_from: string | null;
+  banner_gradient_to: string | null;
+  banner_position_y: number;
+  role: "user" | "admin";
+  status: "pending" | "approved" | "rejected";
+  bommel_coins: number;
+  packs_stored: number;
+  last_pack_regen_at: string;
+  accepting_trades: boolean;
+  trade_banned_until: string | null;
+  profile_edit_banned_until: string | null;
+  leaderboard_banned_until: string | null;
+  is_leaderboard_permanently_banned: boolean;
+  game_banned_until: string | null;
+  is_permanently_banned: boolean;
+  username_changed_at: string | null;
+  announce_rare_pulls: boolean;
+  default_collection_layout: "compact" | "large";
+  sound_enabled: boolean;
+  sound_volume: number;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type RaritiesRow = {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  sort_order: number;
+  drop_rate: number;
+  use_individual_card_weights: boolean;
+  base_dismantle_coins: number;
+  base_point_value: number;
+  triggers_announcement: boolean;
+  triggers_custom_reveal: boolean;
+  allow_per_card_border_color: boolean;
+  border_effect_type: "solid" | "gradient_vertical" | "metallic_shine" | "lightning" | "rainbow_animated";
+  style_config: Json;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+type FinishVariantsRow = {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  tier_order: number;
+  upgrade_chance: number;
+  point_multiplier: number;
+  dismantle_multiplier: number;
+  badge_label_de: string | null;
+  badge_label_en: string | null;
+  badge_icon_url: string | null;
+  effect_type: "none" | "holo_rainbow" | "glitch" | "custom_gradient";
+  style_config: Json;
+  show_in_stats: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+type PackTypesRow = {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  cards_per_pack: number;
+  coin_price: number;
+  is_active: boolean;
+  metadata: Json;
+  created_at: string;
+};
+
+type CardBatchesRow = {
+  id: string;
+  label: string;
+  created_by: string | null;
+  status: "staged" | "published" | "reverted";
+  card_count: number;
+  published_at: string | null;
+  reverted_at: string | null;
+  created_at: string;
+};
+
+type CardsRow = {
+  id: string;
+  rank: number;
+  name: string;
+  rarity_id: string;
+  source_user_id: string | null;
+  source_label: string | null;
+  description: string | null;
+  image_path: string;
+  image_hash: string;
+  custom_drop_weight: number | null;
+  custom_dismantle_coins: number | null;
+  custom_point_value: number | null;
+  custom_border_color: string | null;
+  is_hidden: boolean;
+  status: "staged" | "active" | "reverted";
+  batch_id: string | null;
+  set_id: string | null;
+  audio_path: string | null;
+  metadata: Json;
+  mint_counter: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type CardRankHistoryRow = {
+  id: string;
+  card_id: string;
+  old_rank: number;
+  new_rank: number;
+  changed_at: string;
+};
+
+type UserCardsRow = {
+  id: string;
+  user_id: string;
+  card_id: string;
+  finish_id: string;
+  mint_number: number;
+  rank_when_obtained: number | null;
+  original_owner_id: string | null;
+  origin: "pack" | "admin" | "wonder_pick" | "fusion";
+  is_traded: boolean;
+  is_favorite: boolean;
+  obtained_at: string;
+};
+
+type UserStatsRow = {
+  user_id: string;
+  total_points: number;
+  unique_cards: number;
+  total_cards: number;
+  finish_counts: Record<string, number>;
+  packs_opened: number;
+  updated_at: string;
+};
+
+export type DatabaseCoreTables = {
+  system_config: TableDef<SystemConfigRow, Partial<SystemConfigRow> & { id: number }>;
+  profiles: TableDef<ProfilesRow, Partial<ProfilesRow> & { id: string; username: string }>;
+  rarities: TableDef<RaritiesRow, Partial<RaritiesRow> & { slug: string; name_de: string; name_en: string; sort_order: number; drop_rate: number }>;
+  finish_variants: TableDef<FinishVariantsRow, Partial<FinishVariantsRow> & { slug: string; name_de: string; name_en: string; tier_order: number; upgrade_chance: number }>;
+  pack_types: TableDef<PackTypesRow, Partial<PackTypesRow> & { slug: string; name_de: string; name_en: string }>;
+  card_batches: TableDef<CardBatchesRow, Partial<CardBatchesRow> & { label: string }>;
+  cards: TableDef<CardsRow, Partial<CardsRow> & { rank: number; name: string; rarity_id: string; image_path: string }>;
+  card_rank_history: TableDef<CardRankHistoryRow, Partial<CardRankHistoryRow> & { card_id: string; old_rank: number; new_rank: number }>;
+  user_cards: TableDef<UserCardsRow, Partial<UserCardsRow> & { user_id: string; card_id: string; finish_id: string; mint_number: number }>;
+  user_stats: TableDef<UserStatsRow, Partial<UserStatsRow> & { user_id: string }>;
+};

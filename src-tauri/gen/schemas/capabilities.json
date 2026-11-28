@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capability for Bommel Gacha main window","local":true,"windows":["main"],"permissions":["core:default","opener:default","deep-link:default","fs:default","fs:allow-appcache-read-recursive","fs:allow-appcache-write-recursive","process:default","updater:default"]}}

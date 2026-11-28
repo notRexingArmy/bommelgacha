@@ -1,0 +1,132 @@
+import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { CardDetailModal } from "@/features/collection/CardDetailModal";
+import { useCatalog } from "@/hooks/useCatalog";
+import { useCollectionData } from "@/hooks/useCollectionData";
+import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { IndexFilters, type IndexFilterState } from "./IndexFilters";
+import { OwnersModal } from "./OwnersModal";
+import { VirtualizedIndexTable, type IndexRowData } from "./VirtualizedIndexTable";
+
+export function IndexPage({ profile }: { profile: ProfileRecord }) {
+  const { t } = useTranslation();
+  const catalogQuery = useCatalog();
+  const { userCards, pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profile.id);
+
+  const [filters, setFilters] = useState<IndexFilterState>({
+    search: "",
+    sortBy: "rank_asc",
+    ownership: "all",
+    variantFilter: "all",
+    selectedRarities: [],
+  });
+  const [detailCard, setDetailCard] = useState<CardRecord | null>(null);
+  const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
+
+  const catalog = catalogQuery.data;
+
+  const rows = useMemo<IndexRowData[]>(() => {
+    if (!catalog) return [];
+    const rarityMap = new Map(catalog.rarities.map((r) => [r.id, r]));
+    const ownedByCard = new Map<string, { total: number; byFinish: Record<string, number> }>();
+
+    for (const uc of userCards.data ?? []) {
+      const entry = ownedByCard.get(uc.card_id) ?? { total: 0, byFinish: {} };
+      entry.total += 1;
+      entry.byFinish[uc.finish_id] = (entry.byFinish[uc.finish_id] ?? 0) + 1;
+      ownedByCard.set(uc.card_id, entry);
+    }
+
+    const q = filters.search.trim().toLowerCase();
+
+    return catalog.cards
+      .filter((c) => !c.is_hidden)
+      .map((card) => {
+        const rarity = rarityMap.get(card.rarity_id);
+        if (!rarity) return null;
+        const owned = ownedByCard.get(card.id) ?? { total: 0, byFinish: {} };
+        return {
+          card,
+          rarity,
+          totalOwned: owned.total,
+          ownedFinishes: owned.byFinish,
+        };
+      })
+      .filter((row): row is IndexRowData => {
+        if (!row) return false;
+        if (q && !row.card.name.toLowerCase().includes(q) && !String(row.card.rank).includes(q) && !`#${row.card.rank}`.includes(q)) {
+          return false;
+        }
+        if (filters.selectedRarities.length > 0 && !filters.selectedRarities.includes(row.rarity.id)) {
+          return false;
+        }
+        const ownsMatching =
+          filters.variantFilter === "all"
+            ? row.totalOwned > 0
+            : (row.ownedFinishes[filters.variantFilter] ?? 0) > 0;
+        if (filters.ownership === "owned" && !ownsMatching) return false;
+        if (filters.ownership === "missing" && ownsMatching) return false;
+        if (filters.variantFilter !== "all" && filters.ownership === "all" && !ownsMatching) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (filters.sortBy === "rank_desc") return b.card.rank - a.card.rank;
+        if (filters.sortBy === "name_asc") return a.card.name.localeCompare(b.card.name);
+        return a.card.rank - b.card.rank;
+      });
+  }, [catalog, userCards.data, filters]);
+
+  if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
+
+  const visibleCount = catalog.cards.filter((c) => !c.is_hidden).length;
+
+  return (
+    <div className="w-full space-y-4 px-6 py-5">
+      <div>
+        <h1 className="text-2xl font-black tracking-tight text-white">{t("index.title")}</h1>
+        <p className="mt-0.5 text-xs text-slate-400">
+          {t("index.subtitle", { count: visibleCount, version: catalog.catalogVersion })}
+        </p>
+      </div>
+
+      <IndexFilters
+        catalog={catalog}
+        state={filters}
+        onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+      />
+
+      <VirtualizedIndexTable
+        rows={rows}
+        finishes={catalog.finishes}
+        onSelectCard={setDetailCard}
+        onOpenOwners={setOwnersCard}
+      />
+
+      {detailCard && (
+        <CardDetailModal
+          card={detailCard}
+          catalog={catalog}
+          copies={(userCards.data ?? []).filter((uc) => uc.card_id === detailCard.id)}
+          pendingTradeSet={pendingTradeSet}
+          isOwnCollection
+          isMutating={toggleFavorite.isPending || dismantleCard.isPending}
+          onClose={() => setDetailCard(null)}
+          onToggleFavorite={(copy) =>
+            toggleFavorite.mutate({ userCardId: copy.id, nextValue: !copy.is_favorite })
+          }
+          onDismantle={(copy) => dismantleCard.mutate(copy.id)}
+          onOpenOwners={setOwnersCard}
+        />
+      )}
+
+      {ownersCard && (
+        <OwnersModal
+          card={ownersCard}
+          catalog={catalog}
+          currentUserId={profile.id}
+          onClose={() => setOwnersCard(null)}
+        />
+      )}
+    </div>
+  );
+}

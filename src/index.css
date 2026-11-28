@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background-color: #0b0c0f;
+  color: #f1f5f9;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.bommel-scroll::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+
+.bommel-scroll::-webkit-scrollbar-track {
+  background: #14151a;
+  border-radius: 9999px;
+}
+
+.bommel-scroll::-webkit-scrollbar-thumb {
+  background: #3a3d47;
+  border-radius: 9999px;
+}
+
+.bommel-scroll::-webkit-scrollbar-thumb:hover {
+  background: #525666;
+}
+
+.window-hidden *,
+.window-hidden *::before,
+.window-hidden *::after {
+  animation-play-state: paused !important;
+}

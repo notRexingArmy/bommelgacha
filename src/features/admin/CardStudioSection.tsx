@@ -1,0 +1,442 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Edit3, Save, Search, Trash2, Upload, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Card3DViewer } from "@/components/card/Card3DViewer";
+import { adminService } from "@/services/adminService";
+import { catalogService } from "@/services/catalogService";
+import { storageService } from "@/services/storageService";
+import { useUiStore } from "@/stores/uiStore";
+import type { CardRecord, CatalogSnapshot } from "@/types/domain";
+import { detectRecommendedFitMode, filenameToCardName, normalizeCardImage, type FitMode } from "./imagePipeline";
+
+export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
+  const { t } = useTranslation();
+  const language = useUiStore((s) => s.language);
+  const queryClient = useQueryClient();
+
+  const [editingCard, setEditingCard] = useState<CardRecord | null>(null);
+  const [name, setName] = useState("");
+  const [rarityId, setRarityId] = useState(catalog.rarities[0]?.id ?? "");
+  const [rankInput, setRankInput] = useState("");
+  const [sourceLabel, setSourceLabel] = useState("");
+  const [description, setDescription] = useState("");
+  const [borderColor, setBorderColor] = useState("#38bdf8");
+  const [previewFinishId, setPreviewFinishId] = useState(catalog.finishes[0]?.id ?? "");
+
+  const [rawFile, setRawFile] = useState<File | null>(null);
+  const [fitMode, setFitMode] = useState<FitMode>("cover");
+  const [zoom, setZoom] = useState(1);
+  const [offsetX, setOffsetX] = useState(0);
+  const [offsetY, setOffsetY] = useState(0);
+  const [normalized, setNormalized] = useState<{ blob: Blob; previewUrl: string; hash: string } | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState("");
+
+  useEffect(() => {
+    if (!rawFile) return;
+    let active = true;
+    void normalizeCardImage(rawFile, { fitMode, zoom, offsetX, offsetY }).then((res) => {
+      if (active) setNormalized({ blob: res.blob, previewUrl: res.previewUrl, hash: res.imageHash });
+    });
+    return () => {
+      active = false;
+    };
+  }, [rawFile, fitMode, zoom, offsetX, offsetY]);
+
+  const resetForm = () => {
+    setEditingCard(null);
+    setName("");
+    setRarityId(catalog.rarities[0]?.id ?? "");
+    setRankInput("");
+    setSourceLabel("");
+    setDescription("");
+    setBorderColor("#38bdf8");
+    setRawFile(null);
+    setNormalized(null);
+    setFitMode("cover");
+    setZoom(1);
+    setOffsetX(0);
+    setOffsetY(0);
+  };
+
+  const loadCardForEdit = (card: CardRecord) => {
+    setEditingCard(card);
+    setName(card.name);
+    setRarityId(card.rarity_id);
+    setRankInput(String(card.rank));
+    setSourceLabel(card.source_label ?? "");
+    setDescription(card.description ?? "");
+    setBorderColor(card.custom_border_color ?? "#38bdf8");
+    setRawFile(null);
+    setNormalized(null);
+    setSavedMsg(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleFilePick = async (file: File | undefined) => {
+    if (!file) return;
+    setRawFile(file);
+    if (!name.trim()) setName(filenameToCardName(file.name));
+    const rec = await detectRecommendedFitMode(file);
+    setFitMode(rec.fitMode);
+    setZoom(1);
+    setOffsetX(0);
+    setOffsetY(0);
+  };
+
+  const saveCard = useMutation({
+    mutationFn: async () => {
+      if (!name.trim()) throw new Error("Card name required");
+      let imagePath = editingCard?.image_path ?? "";
+      let imageHash = editingCard?.image_hash ?? `h-${Date.now()}`;
+      if (normalized) {
+        imagePath = await storageService.uploadCardWebp(normalized.blob, normalized.hash);
+        imageHash = normalized.hash;
+      }
+      if (!imagePath) throw new Error("Card image required");
+      await adminService.upsertCard({
+        id: editingCard?.id ?? null,
+        name: name.trim(),
+        rarity_id: rarityId,
+        rank: rankInput ? Number(rankInput) : null,
+        source_label: sourceLabel.trim() || null,
+        description: description.trim() || null,
+        image_path: imagePath,
+        image_hash: imageHash,
+        custom_drop_weight: editingCard?.custom_drop_weight ?? null,
+        custom_dismantle_coins: editingCard?.custom_dismantle_coins ?? null,
+        custom_point_value: editingCard?.custom_point_value ?? null,
+        custom_border_color: activeRarity?.allow_per_card_border_color ? borderColor : null,
+        is_hidden: editingCard?.is_hidden ?? false,
+      });
+    },
+    onSuccess: () => {
+      catalogService.clearCache();
+      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+      setSavedMsg(t("admin.cardSaved"));
+      resetForm();
+    },
+  });
+
+  const deleteCardMutation = useMutation({
+    mutationFn: (vars: { id: string; reason: string }) => adminService.deleteCard(vars.id, vars.reason),
+    onSuccess: (_data, vars) => {
+      if (editingCard?.id === vars.id) resetForm();
+      setDeleteTargetId(null);
+      setDeleteReason("");
+      catalogService.clearCache();
+      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-cards"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-stats"] });
+      void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
+      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+    },
+  });
+
+  const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+
+  const filteredCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return catalog.cards;
+    return catalog.cards.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        String(c.rank).includes(q) ||
+        (c.source_label ?? "").toLowerCase().includes(q),
+    );
+  }, [catalog.cards, searchQuery]);
+
+  const activeRarity = catalog.rarities.find((r) => r.id === rarityId) ?? catalog.rarities[0];
+  const activeFinish = catalog.finishes.find((f) => f.id === previewFinishId) ?? catalog.finishes[0];
+
+  const previewCard: CardRecord = {
+    id: editingCard?.id ?? "preview",
+    rank: rankInput ? Number(rankInput) : catalog.cards.length + 1,
+    name: name || "Card Preview",
+    rarity_id: rarityId,
+    source_user_id: null,
+    source_label: sourceLabel || "Admin",
+    description: description || null,
+    image_path: editingCard?.image_path ?? "preview",
+    image_hash: normalized?.hash ?? editingCard?.image_hash ?? "preview",
+    custom_drop_weight: null,
+    custom_dismantle_coins: null,
+    custom_point_value: null,
+    custom_border_color: activeRarity?.allow_per_card_border_color ? borderColor : null,
+    is_hidden: false,
+    status: "active",
+    batch_id: null,
+    set_id: null,
+    audio_path: null,
+    metadata: {},
+    mint_counter: 0,
+    created_at: "",
+    updated_at: "",
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
+        <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
+          {editingCard && (
+            <div className="flex items-center justify-between rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-amber-200">
+              <span>
+                Editing <span className="font-bold">#{editingCard.rank} {editingCard.name}</span>
+              </span>
+              <button
+                type="button"
+                onClick={resetForm}
+                className="inline-flex items-center gap-1 rounded-lg bg-surface-900 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800"
+              >
+                <X className="h-3.5 w-3.5" /> Cancel
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-slate-400">Card Name</span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-400">Rarity</span>
+              <select
+                value={rarityId}
+                onChange={(e) => setRarityId(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+              >
+                {catalog.rarities.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.sort_order}. {language === "de" ? r.name_de : r.name_en}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-400">Manual Rank Override (optional)</span>
+              <input
+                type="number"
+                min={1}
+                value={rankInput}
+                onChange={(e) => setRankInput(e.target.value)}
+                placeholder={`Auto (#${catalog.cards.length + 1})`}
+                className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-400">Source Username / Label</span>
+              <input
+                value={sourceLabel}
+                onChange={(e) => setSourceLabel(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+              />
+            </label>
+          </div>
+
+          {activeRarity?.allow_per_card_border_color && (
+            <label className="flex items-center gap-3">
+              <span className="text-slate-400">Per-Card Border Color</span>
+              <input type="color" value={borderColor} onChange={(e) => setBorderColor(e.target.value)} className="h-8 w-14 rounded bg-surface-950" />
+            </label>
+          )}
+
+          <label className="block space-y-1">
+            <span className="text-slate-400">Inside-Joke Description (optional)</span>
+            <textarea
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+            />
+          </label>
+
+          <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-surface-800 px-3 py-2 font-semibold text-white hover:bg-surface-700">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{editingCard ? "Replace Image (optional)" : "Upload Image (auto 640×360 WebP)"}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void handleFilePick(e.target.files?.[0])}
+                />
+              </label>
+
+              <div className="flex gap-1.5">
+                {(["cover", "blur-contain", "solid-contain"] as FitMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setFitMode(mode)}
+                    className={`rounded-lg border px-2.5 py-1 font-semibold ${
+                      fitMode === mode ? "border-amber-400/60 bg-amber-500/15 text-amber-200" : "border-white/10 bg-surface-900 text-slate-400"
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {fitMode === "cover" && rawFile && (
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Zoom ({zoom.toFixed(2)}×)</span>
+                  <input type="range" min={1} max={2.5} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-full accent-amber-500" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Pan X</span>
+                  <input type="range" min={-200} max={200} value={offsetX} onChange={(e) => setOffsetX(Number(e.target.value))} className="w-full accent-amber-500" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Pan Y</span>
+                  <input type="range" min={-150} max={150} value={offsetY} onChange={(e) => setOffsetY(Number(e.target.value))} className="w-full accent-amber-500" />
+                </label>
+              </div>
+            )}
+
+            {normalized && (
+              <img src={normalized.previewUrl} alt="" className="aspect-video w-full max-w-md rounded-lg object-cover ring-1 ring-white/10" />
+            )}
+          </div>
+
+          {savedMsg && <p className="text-emerald-300">{savedMsg}</p>}
+          {saveCard.error && <p className="text-rose-300">{saveCard.error.message}</p>}
+
+          <button
+            type="button"
+            disabled={saveCard.isPending || !name.trim()}
+            onClick={() => saveCard.mutate()}
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 font-bold text-surface-950 hover:bg-amber-400 disabled:opacity-45"
+          >
+            <Save className="h-4 w-4" /> {editingCard ? "Update Card" : t("admin.save")}
+          </button>
+        </section>
+
+        <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{t("admin.livePreview")}</span>
+            <div className="flex flex-wrap gap-1">
+              {catalog.finishes.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setPreviewFinishId(f.id)}
+                  className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                    activeFinish?.id === f.id ? "bg-amber-500 text-surface-950" : "bg-surface-800 text-slate-300"
+                  }`}
+                >
+                  {language === "de" ? f.name_de : f.name_en}
+                </button>
+              ))}
+            </div>
+          </div>
+          {activeRarity && activeFinish && <Card3DViewer card={previewCard} rarity={activeRarity} finish={activeFinish} />}
+        </section>
+      </div>
+
+      <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-extrabold text-white">
+            Manage Active Cards ({catalog.cards.length})
+          </h3>
+          <div className="relative min-w-[240px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by name, #rank, or source..."
+              className="w-full rounded-lg border border-white/10 bg-surface-950 py-1.5 pl-8 pr-3 text-white"
+            />
+          </div>
+        </div>
+
+        {deleteCardMutation.error && (
+          <p className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-rose-200">
+            {deleteCardMutation.error.message}
+          </p>
+        )}
+
+        <div className="bommel-scroll max-h-[360px] space-y-1.5 overflow-y-auto pr-1">
+          {filteredCards.map((card) => {
+            const rarity = rarityMap.get(card.rarity_id);
+            const isDeleting = deleteTargetId === card.id;
+            return (
+              <div
+                key={card.id}
+                className="space-y-2 rounded-xl border border-white/[0.06] bg-surface-950/70 px-3 py-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="font-mono font-bold text-slate-400">#{card.rank}</span>
+                    <span className="truncate font-bold text-white">{card.name}</span>
+                    {rarity && (
+                      <span className="rounded bg-surface-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-300">
+                        {language === "de" ? rarity.name_de : rarity.name_en}
+                      </span>
+                    )}
+                    {card.source_label && (
+                      <span className="truncate text-[11px] text-slate-400">· {card.source_label}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => loadCardForEdit(card)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-700"
+                    >
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTargetId(isDeleting ? null : card.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/35 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/50"
+                    >
+                      <Trash2 className="h-3 w-3" /> Delete
+                    </button>
+                  </div>
+                </div>
+
+                {isDeleting && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      value={deleteReason}
+                      onChange={(e) => setDeleteReason(e.target.value)}
+                      placeholder="Delete reason (owners will be refunded coins)..."
+                      className="flex-1 rounded-lg border border-white/10 bg-surface-900 px-3 py-1.5 text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={deleteCardMutation.isPending}
+                      onClick={() =>
+                        deleteCardMutation.mutate({
+                          id: card.id,
+                          reason: deleteReason.trim() || "Admin removed card",
+                        })
+                      }
+                      className="rounded-lg bg-rose-600 px-3.5 py-1.5 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                    >
+                      Confirm Delete
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { Settings } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { useClickOutside } from "@/hooks/useClickOutside";
+import { authService } from "@/services/authService";
+import { useUiStore } from "@/stores/uiStore";
+import type { ProfileRecord } from "@/types/domain";
+
+export function AvatarDropdown({
+  profile,
+  packsStored,
+  packCap,
+  onSignedOut,
+}: {
+  profile: ProfileRecord;
+  packsStored: number;
+  packCap: number;
+  onSignedOut: () => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    void getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
+  }, []);
+  const openSettings = useUiStore((s) => s.openSettings);
+  const openUpdates = useUiStore((s) => s.openUpdates);
+  const setRedeemModalOpen = useUiStore((s) => s.setRedeemModalOpen);
+  const openFriends = useUiStore((s) => s.openFriends);
+  const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
+  const openProfile = useUiStore((s) => s.openProfile);
+
+  useClickOutside(containerRef, open, () => setOpen(false));
+
+  const handleLogout = async () => {
+    setOpen(false);
+    await authService.signOut();
+    onSignedOut();
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        title={profile.username}
+        className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-surface-800 transition hover:border-amber-400/60"
+      >
+        {profile.avatar_url ? (
+          <img src={profile.avatar_url} alt={profile.username} className="h-full w-full object-cover" />
+        ) : (
+          <span className="text-xs font-extrabold text-white">
+            {profile.username.slice(0, 2).toUpperCase()}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div className="absolute right-0 z-50 mt-2 w-60 rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl">
+          <div className="flex items-center justify-between gap-2 px-2 py-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {profile.avatar_url ? (
+                <img
+                  src={profile.avatar_url}
+                  alt=""
+                  className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                />
+              ) : (
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-800 text-xs font-extrabold text-white ring-1 ring-white/10">
+                  {profile.username.slice(0, 2).toUpperCase()}
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold text-white">{profile.username}</p>
+                <p className="font-mono text-xs text-slate-400">
+                  {packsStored} / {packCap} packs
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                openSettings();
+              }}
+              title={t("menu.settings")}
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="my-1 border-t border-white/[0.08]" />
+
+          <div className="space-y-0.5 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                openProfile(profile.id);
+              }}
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              {t("menu.profile")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                openFriends();
+              }}
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              {t("menu.friends")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setRedeemModalOpen(true);
+              }}
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              {t("menu.redeemCode")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setBugReportModalOpen(true);
+              }}
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              {t("menu.reportBug")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                openUpdates();
+              }}
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              {t("menu.gameUpdates")}
+            </button>
+          </div>
+
+          <div className="my-1.5 border-t border-white/[0.08]" />
+
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 hover:bg-rose-500/10"
+          >
+            {t("menu.logout")}
+          </button>
+
+          {appVersion && (
+            <p className="px-3 pb-1 pt-1.5 text-right font-mono text-[10px] text-slate-500">
+              v{appVersion}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

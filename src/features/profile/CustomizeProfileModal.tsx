@@ -1,0 +1,227 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Sparkles, X } from "lucide-react";
+import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { ColorSwatchPicker } from "./ColorSwatchPicker";
+import { CustomizeBannerPicker } from "./CustomizeBannerPicker";
+import { CustomizeProfilePreview } from "./CustomizeProfilePreview";
+import { resolveBannerMode } from "./nameStyleUtils";
+
+export interface ProfileCustomizationPayload {
+  theme_color: string | null;
+  name_color: string | null;
+  name_gradient_to: string | null;
+  name_glow: boolean;
+  banner_mode: "default" | "gradient" | "card";
+  banner_card_id: string | null;
+  banner_gradient_from: string | null;
+  banner_gradient_to: string | null;
+  banner_position_y: number;
+}
+
+interface CustomizeProfileModalProps {
+  profile: ProfileRecord;
+  ownedCards: CardRecord[];
+  isSaving: boolean;
+  onClose: () => void;
+  onSave: (payload: ProfileCustomizationPayload) => void;
+}
+
+export function CustomizeProfileModal({
+  profile,
+  ownedCards,
+  isSaving,
+  onClose,
+  onSave,
+}: CustomizeProfileModalProps) {
+  const [themeColor, setThemeColor] = useState<string | null>(profile.theme_color ?? null);
+  const [nameColor, setNameColor] = useState<string | null>(profile.name_color ?? null);
+  const [useGradient, setUseGradient] = useState(Boolean(profile.name_gradient_to));
+  const [gradientTo, setGradientTo] = useState(profile.name_gradient_to ?? "#c084fc");
+  const [nameGlow, setNameGlow] = useState(Boolean(profile.name_glow));
+  const [bannerMode, setBannerMode] = useState<"default" | "gradient" | "card">(resolveBannerMode(profile));
+  const [bannerCardId, setBannerCardId] = useState<string | null>(
+    profile.banner_card_id ?? ownedCards[0]?.id ?? null,
+  );
+  const [bannerGradFrom, setBannerGradFrom] = useState(profile.banner_gradient_from ?? "#312e81");
+  const [bannerGradTo, setBannerGradTo] = useState(profile.banner_gradient_to ?? "#701a75");
+  const [bannerPositionY, setBannerPositionY] = useState(profile.banner_position_y ?? 50);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const selectedBannerCard = bannerCardId
+    ? ownedCards.find((c) => c.id === bannerCardId) ?? null
+    : null;
+
+  const handleResetAll = () => {
+    setThemeColor(null);
+    setNameColor(null);
+    setUseGradient(false);
+    setGradientTo("#c084fc");
+    setNameGlow(false);
+    setBannerMode("default");
+    setBannerCardId(null);
+    setBannerGradFrom("#312e81");
+    setBannerGradTo("#701a75");
+    setBannerPositionY(50);
+  };
+
+  const handleSave = () => {
+    onSave({
+      theme_color: themeColor,
+      name_color: nameColor,
+      name_gradient_to: useGradient ? gradientTo : null,
+      name_glow: nameGlow,
+      banner_mode: bannerMode,
+      banner_card_id: bannerMode === "card" ? bannerCardId : null,
+      banner_gradient_from: bannerMode === "gradient" ? bannerGradFrom : null,
+      banner_gradient_to: bannerMode === "gradient" ? bannerGradTo : null,
+      banner_position_y: bannerPositionY,
+    });
+  };
+
+  return createPortal(
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14151b] shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
+          <h2 className="text-lg font-black tracking-tight text-white">Customize your profile</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-300 hover:bg-surface-700 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="bommel-scroll flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          <CustomizeProfilePreview
+            profile={profile}
+            themeColor={themeColor}
+            nameColor={nameColor}
+            nameGradientTo={useGradient ? gradientTo : null}
+            nameGlow={nameGlow}
+            bannerMode={bannerMode}
+            bannerCard={selectedBannerCard}
+            bannerGradientFrom={bannerGradFrom}
+            bannerGradientTo={bannerGradTo}
+            bannerPositionY={bannerPositionY}
+            onChangePositionY={setBannerPositionY}
+          />
+
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <ColorSwatchPicker
+              title="Theme color"
+              subtitle="Accents across your profile page."
+              value={themeColor}
+              onChange={setThemeColor}
+            />
+
+            <div className="space-y-3">
+              <ColorSwatchPicker
+                title="Name color"
+                subtitle="Shows everywhere your name links to your profile."
+                value={nameColor}
+                onChange={setNameColor}
+              />
+
+              <div className="space-y-2.5 rounded-xl border border-fuchsia-500/25 bg-fuchsia-950/15 p-3.5 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-slate-100">
+                  <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
+                  <span>Name effects</span>
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={useGradient}
+                    onChange={() => setUseGradient((v) => !v)}
+                    className="h-4 w-4 accent-fuchsia-500"
+                  />
+                  <span>Gradient to</span>
+                  <input
+                    type="color"
+                    value={gradientTo}
+                    onChange={(e) => {
+                      setGradientTo(e.target.value);
+                      if (!useGradient) setUseGradient(true);
+                    }}
+                    className="h-7 w-9 cursor-pointer rounded border border-white/15 bg-transparent"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={nameGlow}
+                    onChange={() => setNameGlow((v) => !v)}
+                    className="h-4 w-4 accent-fuchsia-500"
+                  />
+                  <span>Glow</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <CustomizeBannerPicker
+            ownedCards={ownedCards}
+            bannerMode={bannerMode}
+            selectedCardId={bannerCardId}
+            gradientFrom={bannerGradFrom}
+            gradientTo={bannerGradTo}
+            onChangeMode={(mode) => {
+              setBannerMode(mode);
+              if (mode === "card" && !bannerCardId && ownedCards[0]) {
+                setBannerCardId(ownedCards[0].id);
+              }
+            }}
+            onSelectCard={setBannerCardId}
+            onChangeGradientFrom={setBannerGradFrom}
+            onChangeGradientTo={setBannerGradTo}
+          />
+        </div>
+
+        <div className="flex items-center justify-between border-t border-white/[0.07] bg-[#101116] px-6 py-4">
+          <button
+            type="button"
+            onClick={handleResetAll}
+            className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-surface-700"
+          >
+            Reset all
+          </button>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-surface-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSave}
+              className="rounded-xl bg-gradient-to-r from-[#f06449] via-[#f58a3c] to-[#f7b733] px-5 py-2 text-xs font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:opacity-45"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

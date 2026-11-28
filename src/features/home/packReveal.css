@@ -1,0 +1,117 @@
+@keyframes packTear {
+  0% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.06) rotate(-3deg); }
+  55% { transform: scale(1.1) rotate(3deg); }
+  100% { transform: scale(1.25) rotate(0deg); opacity: 0; }
+}
+
+@keyframes foilRipOff {
+  0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+  40% { transform: translate(18px, -22px) rotate(8deg); opacity: 1; }
+  100% { transform: translate(90px, -110px) rotate(24deg); opacity: 0; }
+}
+
+@keyframes packBodyDrop {
+  0% { transform: translateY(0) scale(1); opacity: 1; }
+  50% { transform: translateY(10px) scale(1.03); opacity: 1; }
+  100% { transform: translateY(80px) scale(0.92); opacity: 0; }
+}
+
+@keyframes packLightBurst {
+  0% { opacity: 0; transform: scaleY(0.2); }
+  45% { opacity: 0.95; transform: scaleY(1.15); }
+  100% { opacity: 0; transform: scaleY(1.4); }
+}
+
+@keyframes cardFlyLeft {
+  0% { opacity: 0; transform: translate(230px, 180px) scale(0.42) rotate(-14deg); }
+  65% { opacity: 1; transform: translate(-8px, -14px) scale(1.03) rotate(-2deg); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes cardFlyCenter {
+  0% { opacity: 0; transform: translate(0, 210px) scale(0.42) rotate(0deg); }
+  65% { opacity: 1; transform: translate(0, -18px) scale(1.04) rotate(0deg); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes cardFlyRight {
+  0% { opacity: 0; transform: translate(-230px, 180px) scale(0.42) rotate(14deg); }
+  65% { opacity: 1; transform: translate(8px, -14px) scale(1.03) rotate(2deg); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes cardReveal {
+  0% { opacity: 0; transform: translateY(24px) scale(0.86); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes rareFlash {
+  0% { opacity: 0; }
+  30% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes spotlightPop {
+  0% { opacity: 0; transform: scale(0.55) rotateY(-40deg); filter: brightness(2.2); }
+  55% { opacity: 1; transform: scale(1.06) rotateY(8deg); filter: brightness(1.15); }
+  100% { opacity: 1; transform: scale(1) rotateY(0deg); filter: brightness(1); }
+}
+
+@keyframes spinSlow {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes tensionPulse {
+  0%, 100% { box-shadow: 0 0 18px rgba(245, 158, 11, 0.25); }
+  50% { box-shadow: 0 0 38px rgba(245, 158, 11, 0.7); }
+}
+
+.animate-pack-tear {
+  animation: packTear 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-foil-rip {
+  animation: foilRipOff 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pack-drop {
+  animation: packBodyDrop 0.9s 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pack-burst {
+  animation: packLightBurst 0.9s ease-out forwards;
+}
+
+.animate-card-fly-0 {
+  animation: cardFlyLeft 0.78s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-fly-1 {
+  animation: cardFlyCenter 0.78s 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-fly-2 {
+  animation: cardFlyRight 0.78s 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-reveal {
+  animation: cardReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-rare-flash {
+  animation: rareFlash 1.1s ease-out forwards;
+}
+
+.animate-spotlight-pop {
+  animation: spotlightPop 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-spin-slow {
+  animation: spinSlow 14s linear infinite;
+}
+
+.animate-tension-glow {
+  animation: tensionPulse 0.9s ease-in-out infinite;
+}

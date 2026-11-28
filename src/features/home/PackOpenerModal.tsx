@@ -1,0 +1,615 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronRight, FastForward, Scissors, Sparkles } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { CardFace } from "@/components/card/CardFace";
+import { formatCopyBadge } from "@/features/collection/copyBadgeUtils";
+import { soundService } from "@/services/soundService";
+import { usePackSessionStore } from "@/stores/packSessionStore";
+import { useUiStore } from "@/stores/uiStore";
+import type { CatalogSnapshot, RarityRecord, UserCardRecord } from "@/types/domain";
+import "./packReveal.css";
+
+function rarityAccentColor(rarity: RarityRecord): string {
+  const cfg = (rarity.style_config ?? {}) as Record<string, unknown>;
+  if (rarity.border_effect_type === "rainbow_animated") return "#f472b6";
+  if (rarity.border_effect_type === "lightning") return String(cfg.defaultColor ?? "#38bdf8");
+  if (rarity.border_effect_type === "gradient_vertical") return "#fb923c";
+  if (rarity.border_effect_type === "metallic_shine") return "#facc15";
+  return String(cfg.badgeText ?? cfg.color ?? "#cbd5e1");
+}
+
+export function PackOpenerModal({
+  catalog,
+  userCards = [],
+}: {
+  catalog: CatalogSnapshot;
+  userCards?: UserCardRecord[];
+}) {
+  const { t } = useTranslation();
+  const { isOpen, mode, packCount, pulls, newCardIds, closeSession } = usePackSessionStore();
+  const language = useUiStore((s) => s.language);
+  const reducedMotion = useUiStore((s) => s.reducedMotion);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
+
+  const [phase, setPhase] = useState<"sealed" | "slicing" | "flying" | "spotlight" | "revealing" | "done">("sealed");
+  const [cutProgress, setCutProgress] = useState(0);
+  const [spotlightIndex, setSpotlightIndex] = useState(0);
+  const [flippedIndices, setFlippedIndices] = useState<number[]>([]);
+  const [specialBanner, setSpecialBanner] = useState(false);
+
+  const sliceDragRef = useRef<{ active: boolean; startX: number; width: number }>({
+    active: false,
+    startX: 0,
+    width: 220,
+  });
+
+  const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
+  const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+  const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
+
+  const combinedCopiesByCardId = useMemo(() => {
+    const byId = new Map<string, Pick<UserCardRecord, "id" | "card_id" | "finish_id">>();
+    for (const uc of userCards) {
+      byId.set(uc.id, { id: uc.id, card_id: uc.card_id, finish_id: uc.finish_id });
+    }
+    for (const p of pulls) {
+      byId.set(p.user_card_id, { id: p.user_card_id, card_id: p.card_id, finish_id: p.finish_id });
+    }
+    const grouped = new Map<string, Pick<UserCardRecord, "finish_id">[]>();
+    for (const copy of byId.values()) {
+      const list = grouped.get(copy.card_id) ?? [];
+      list.push(copy);
+      grouped.set(copy.card_id, list);
+    }
+    return grouped;
+  }, [userCards, pulls]);
+
+  const sortedByBest = useMemo(() => {
+    return [...pulls].sort((a, b) => {
+      const ra = rarityMap.get(a.rarity_id)?.sort_order ?? 99;
+      const rb = rarityMap.get(b.rarity_id)?.sort_order ?? 99;
+      if (ra !== rb) return ra - rb;
+      const fa = finishMap.get(a.finish_id)?.tier_order ?? 0;
+      const fb = finishMap.get(b.finish_id)?.tier_order ?? 0;
+      if (fa !== fb) return fb - fa;
+      const ca = cardMap.get(a.card_id)?.rank ?? 9999;
+      const cb = cardMap.get(b.card_id)?.rank ?? 9999;
+      return ca - cb;
+    });
+  }, [pulls, rarityMap, finishMap, cardMap]);
+
+  const mythicalSpotlights = useMemo(
+    () =>
+      sortedByBest.filter((p) => {
+        const r = rarityMap.get(p.rarity_id);
+        return Boolean(r && (r.triggers_custom_reveal || r.sort_order <= 3));
+      }),
+    [sortedByBest, rarityMap],
+  );
+
+  const orderedPulls = mode === "all" ? sortedByBest : pulls;
+
+  const raritySummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of pulls) counts.set(p.rarity_id, (counts.get(p.rarity_id) ?? 0) + 1);
+    return [...catalog.rarities]
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((r) => ({ rarity: r, count: counts.get(r.id) ?? 0 }))
+      .filter((x) => x.count > 0);
+  }, [pulls, catalog.rarities]);
+
+  const bestPull = sortedByBest[0] ?? null;
+  const bestCard = bestPull ? cardMap.get(bestPull.card_id) : undefined;
+  const bestRarity = bestPull ? rarityMap.get(bestPull.rarity_id) : undefined;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSpecialBanner(false);
+    setSpotlightIndex(0);
+    setCutProgress(0);
+    setFlippedIndices([]);
+
+    if (reducedMotion) {
+      setFlippedIndices(orderedPulls.map((_, i) => i));
+      setPhase("done");
+      return;
+    }
+
+    if (mode === "all") {
+      setPhase("slicing");
+      soundService.playPackTear();
+      const timer = window.setTimeout(() => {
+        if (mythicalSpotlights.length > 0) {
+          setSpecialBanner(true);
+          setPhase("spotlight");
+          soundService.playMythicalReveal();
+        } else {
+          soundService.playCardFlip();
+          setFlippedIndices(orderedPulls.map((_, i) => i));
+          setPhase("done");
+        }
+      }, 950);
+      return () => window.clearTimeout(timer);
+    }
+
+    setPhase("sealed");
+  }, [isOpen, mode, orderedPulls, mythicalSpotlights.length, reducedMotion]);
+
+  const triggerSingleSlice = () => {
+    if (phase !== "sealed") return;
+    setCutProgress(100);
+    setPhase("slicing");
+    soundService.playPackTear();
+  };
+
+  useEffect(() => {
+    if (!isOpen || mode !== "single" || phase !== "slicing") return;
+    const t1 = window.setTimeout(() => {
+      setPhase("flying");
+      soundService.playCardFlip();
+    }, 1050);
+    return () => window.clearTimeout(t1);
+  }, [isOpen, mode, phase]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== "single" || phase !== "flying") return;
+    const t2 = window.setTimeout(() => {
+      setPhase("revealing");
+    }, 1150);
+    return () => window.clearTimeout(t2);
+  }, [isOpen, mode, phase]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== "single" || phase !== "revealing") return;
+    const nextIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
+    if (nextIdx === -1) {
+      const doneTimer = window.setTimeout(() => setPhase("done"), 450);
+      return () => window.clearTimeout(doneTimer);
+    }
+
+    const nextPull = orderedPulls[nextIdx];
+    const nextRarity = nextPull ? rarityMap.get(nextPull.rarity_id) : undefined;
+    const isRare = Boolean(nextRarity && (nextRarity.triggers_custom_reveal || nextRarity.sort_order <= 3));
+    const delay = flippedIndices.length === 0 ? 700 : isRare ? 1550 : 1200;
+
+    const timer = window.setTimeout(() => {
+      if (isRare) {
+        setSpecialBanner(true);
+        soundService.playMythicalReveal();
+      } else {
+        soundService.playCardFlip();
+      }
+      setFlippedIndices((prev) => (prev.includes(nextIdx) ? prev : [...prev, nextIdx]));
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [isOpen, mode, phase, flippedIndices, orderedPulls, rarityMap]);
+
+  if (!isOpen) return null;
+
+  const handleSkip = () => {
+    setFlippedIndices(orderedPulls.map((_, i) => i));
+    setPhase("done");
+  };
+
+  const handleNextSpotlight = () => {
+    if (spotlightIndex + 1 < mythicalSpotlights.length) {
+      setSpotlightIndex((i) => i + 1);
+      soundService.playMythicalReveal();
+    } else {
+      setFlippedIndices(orderedPulls.map((_, i) => i));
+      setPhase("done");
+    }
+  };
+
+  const handleViewCollection = () => {
+    closeSession();
+    setActiveTab("collection");
+  };
+
+  const handleTearPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    sliceDragRef.current = { active: true, startX: e.clientX, width: Math.max(120, rect.width) };
+  };
+
+  const handleTearPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!sliceDragRef.current.active) return;
+    const dx = Math.abs(e.clientX - sliceDragRef.current.startX);
+    const pct = Math.min(100, Math.round((dx / (sliceDragRef.current.width * 0.55)) * 100));
+    setCutProgress(pct);
+    if (pct >= 100) {
+      sliceDragRef.current.active = false;
+      triggerSingleSlice();
+    }
+  };
+
+  const handleTearPointerUp = () => {
+    if (!sliceDragRef.current.active) return;
+    sliceDragRef.current.active = false;
+    if (cutProgress < 100) {
+      triggerSingleSlice();
+    }
+  };
+
+  const activeSpotlight = phase === "spotlight" ? mythicalSpotlights[spotlightIndex] : null;
+  const spotCard = activeSpotlight ? cardMap.get(activeSpotlight.card_id) : undefined;
+  const spotRarity = activeSpotlight ? rarityMap.get(activeSpotlight.rarity_id) : undefined;
+  const spotFinish = activeSpotlight ? finishMap.get(activeSpotlight.finish_id) : undefined;
+  const spotAccent = spotRarity ? rarityAccentColor(spotRarity) : "#f59e0b";
+
+  const nextUnflippedIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] m-0 flex flex-col items-center justify-center overflow-y-auto p-6 backdrop-blur-md"
+      style={{
+        background:
+          phase === "spotlight"
+            ? `radial-gradient(circle at 50% 45%, ${spotAccent}33 0%, rgba(10, 10, 14, 0.98) 65%)`
+            : "radial-gradient(circle at 50% 35%, rgba(45, 22, 20, 0.94) 0%, rgba(12, 10, 12, 0.98) 70%)",
+      }}
+    >
+      {specialBanner && !reducedMotion && (
+        <div className="pointer-events-none fixed inset-0 bg-gradient-to-b from-amber-500/15 via-fuchsia-500/10 to-transparent animate-rare-flash" />
+      )}
+
+      <div className="relative z-10 flex w-full max-w-[1260px] flex-col items-center gap-6">
+        {mode === "all" && phase === "slicing" && (
+          <>
+            <h2 className="text-lg font-extrabold text-white">
+              {t("packReveal.bursting", { count: packCount })}
+            </h2>
+            <div className="animate-pack-tear my-10 flex h-60 w-44 flex-col items-center justify-center rounded-xl border border-white/20 bg-gradient-to-b from-[#3b373b] via-[#262328] to-[#1a181c] shadow-[0_0_50px_rgba(245,158,11,0.35)]">
+              <Sparkles className="h-12 w-12 text-amber-300" />
+              <span className="mt-3 text-xs font-black uppercase tracking-[0.25em] text-white">
+                BOMMEL PACK
+              </span>
+            </div>
+          </>
+        )}
+
+        {mode === "single" && (phase === "sealed" || phase === "slicing") && (
+          <div className="flex flex-col items-center gap-5 py-6">
+            <div className="text-center">
+              <h2 className="text-xl font-black tracking-tight text-white">
+                {phase === "sealed" ? "Slice the top to open" : t("packReveal.tearing")}
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                {phase === "sealed" ? "Drag across the dotted cut line or click the top strip" : "3 cards emerging..."}
+              </p>
+            </div>
+
+            <div className="relative my-4 flex flex-col items-center">
+              {phase === "slicing" && (
+                <div className="animate-pack-burst pointer-events-none absolute -top-24 h-44 w-56 rounded-full bg-gradient-to-t from-amber-400/70 via-orange-300/30 to-transparent blur-2xl" />
+              )}
+
+              <div className={`relative w-[220px] select-none ${phase === "slicing" ? "animate-pack-drop" : ""}`}>
+                <div
+                  onPointerDown={phase === "sealed" ? handleTearPointerDown : undefined}
+                  onPointerMove={phase === "sealed" ? handleTearPointerMove : undefined}
+                  onPointerUp={phase === "sealed" ? handleTearPointerUp : undefined}
+                  className={`relative z-20 flex h-14 w-full cursor-ew-resize flex-col justify-between overflow-hidden rounded-t-xl border border-b-0 border-amber-400/40 bg-gradient-to-b from-[#4a434a] to-[#322d34] px-3 py-2 shadow-lg transition hover:brightness-110 ${
+                    phase === "slicing" ? "animate-foil-rip" : ""
+                  }`}
+                >
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-0 h-2.5 opacity-60"
+                    style={{
+                      backgroundImage:
+                        "repeating-linear-gradient(90deg, rgba(255,255,255,0.5) 0 3px, transparent 3px 7px)",
+                    }}
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                    <span className="inline-flex items-center gap-1">
+                      <Scissors className="h-3.5 w-3.5" /> CUT HERE
+                    </span>
+                    <span className="font-mono text-[9px] text-slate-300">→ → →</span>
+                  </div>
+                  <div className="relative h-[2px] w-full border-t border-dashed border-amber-300/80">
+                    <div
+                      className="absolute left-0 top-[-2px] h-[3px] bg-white shadow-[0_0_12px_#fde047] transition-all duration-75"
+                      style={{ width: `${cutProgress}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  onClick={phase === "sealed" ? triggerSingleSlice : undefined}
+                  className="relative z-10 flex h-[270px] w-full cursor-pointer flex-col items-center justify-between overflow-hidden rounded-b-xl border border-t-0 border-white/15 bg-gradient-to-b from-[#2f2b33] via-[#1f1c24] to-[#131218] px-5 py-6 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+                >
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.07] to-transparent" />
+
+                  <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-slate-400">
+                    CLASSIC SERIES
+                  </span>
+
+                  <div className="flex flex-col items-center text-center">
+                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-surface-950 shadow-xl">
+                      <Sparkles className="h-8 w-8" />
+                    </div>
+                    <span className="mt-4 text-xs font-extrabold uppercase tracking-[0.28em] text-amber-300">
+                      BOMMEL
+                    </span>
+                    <span className="text-2xl font-black tracking-wider text-white">GACHA</span>
+                  </div>
+
+                  <span className="rounded-md border border-white/15 bg-black/45 px-3 py-1 font-mono text-[11px] font-bold tracking-widest text-slate-200">
+                    3 CARDS
+                  </span>
+
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-3 opacity-50"
+                    style={{
+                      backgroundImage:
+                        "repeating-linear-gradient(90deg, rgba(255,255,255,0.45) 0 3px, transparent 3px 7px)",
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {phase === "spotlight" && spotCard && spotRarity && spotFinish && (
+          <div className="relative flex flex-col items-center gap-5 py-4">
+            <div
+              className="pointer-events-none absolute h-[420px] w-[420px] rounded-full opacity-30 blur-3xl animate-spin-slow"
+              style={{
+                background: `conic-gradient(from 0deg, transparent, ${spotAccent}, transparent, ${spotAccent}, transparent)`,
+              }}
+            />
+            <div className="relative z-10 text-center">
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-1 font-mono text-xs font-black uppercase tracking-[0.2em]"
+                style={{ borderColor: `${spotAccent}99`, color: spotAccent, backgroundColor: `${spotAccent}1f` }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {(language === "de" ? spotRarity.name_de : spotRarity.name_en).toUpperCase()} PULL!
+              </span>
+              {mythicalSpotlights.length > 1 && (
+                <p className="mt-1.5 font-mono text-[11px] text-slate-400">
+                  {spotlightIndex + 1} / {mythicalSpotlights.length}
+                </p>
+              )}
+            </div>
+
+            <div key={activeSpotlight?.user_card_id} className="animate-spotlight-pop relative z-10 w-[260px]">
+              <CardFace
+                card={spotCard}
+                rarity={spotRarity}
+                finish={spotFinish}
+                copyBadgeText={formatCopyBadge(
+                  combinedCopiesByCardId.get(spotCard.id) ?? [],
+                  catalog.finishes,
+                  language,
+                )}
+              />
+            </div>
+
+            <div className="relative z-10 flex items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={handleNextSpotlight}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg hover:bg-slate-200"
+              >
+                {spotlightIndex + 1 < mythicalSpotlights.length ? "Next Rare Pull" : t("packReveal.continue")}
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleSkip}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-surface-700"
+              >
+                <FastForward className="h-3.5 w-3.5" />
+                {t("packReveal.skip")}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(phase === "flying" || phase === "revealing" || phase === "done") && (
+          <>
+            <div className="space-y-1.5 text-center">
+              <div className="flex items-center justify-center gap-2.5">
+                <h2 className="text-xl font-black tracking-tight text-white">
+                  {packCount > 1
+                    ? t("packReveal.openedPacks", { count: packCount })
+                    : t("packReveal.openedOnePack")}
+                </h2>
+                {specialBanner && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-extrabold tracking-wider text-amber-200 ring-1 ring-amber-400/60">
+                    <Sparkles className="h-3 w-3" />
+                    {t("packReveal.specialReveal")}
+                  </span>
+                )}
+              </div>
+
+              {phase === "done" && bestCard && bestRarity && (
+                <>
+                  <p className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-slate-300">
+                    <span>{t("packReveal.bestPull")}</span>
+                    <span
+                      className="font-mono text-[11px] font-black uppercase"
+                      style={{ color: rarityAccentColor(bestRarity) }}
+                    >
+                      {language === "de" ? bestRarity.name_de : bestRarity.name_en}
+                    </span>
+                    <span className="font-bold text-white">
+                      #{bestCard.rank} {bestCard.name}
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span className="inline-flex items-center gap-1 text-slate-300">
+                      <Check className="h-3.5 w-3.5 text-slate-300" />
+                      {t("packReveal.allSaved", { count: pulls.length })}
+                    </span>
+                  </p>
+
+                  <p className="text-xs text-slate-400">
+                    {newCardIds.length === 0
+                      ? t("packReveal.noNewCards")
+                      : newCardIds.length === 1
+                        ? t("packReveal.oneNewCard")
+                        : t("packReveal.newCardsCount", { count: newCardIds.length })}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-center gap-4 pt-1.5 font-mono text-xs">
+                    {raritySummary.map(({ rarity, count }) => (
+                      <span key={rarity.id} className="inline-flex items-center gap-1 font-bold">
+                        <span className="uppercase" style={{ color: rarityAccentColor(rarity) }}>
+                          {language === "de" ? rarity.name_de : rarity.name_en}
+                        </span>
+                        <span className="text-slate-200">×{count}</span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {mode === "single" ? (
+              <div className="grid w-full max-w-[820px] grid-cols-1 gap-6 sm:grid-cols-3">
+                {orderedPulls.map((pull, idx) => {
+                  const card = cardMap.get(pull.card_id);
+                  const rarity = rarityMap.get(pull.rarity_id);
+                  const finish = finishMap.get(pull.finish_id);
+                  if (!card || !rarity || !finish) return null;
+                  const isFlipped = flippedIndices.includes(idx);
+                  const isNextToFlip = phase === "revealing" && idx === nextUnflippedIdx;
+                  const dupeBadge = formatCopyBadge(
+                    combinedCopiesByCardId.get(card.id) ?? [],
+                    catalog.finishes,
+                    language,
+                  );
+                  const flyClass = !reducedMotion
+                    ? idx === 0
+                      ? "animate-card-fly-0"
+                      : idx === 1
+                        ? "animate-card-fly-1"
+                        : "animate-card-fly-2"
+                    : "";
+
+                  return (
+                    <div
+                      key={pull.user_card_id}
+                      className={`${flyClass} w-full select-none`}
+                      style={{ perspective: "1100px" }}
+                    >
+                      <div
+                        className="relative aspect-[5/7] w-full transition-transform duration-700 ease-out"
+                        style={{
+                          transformStyle: "preserve-3d",
+                          transform: isFlipped ? "rotateY(0deg)" : "rotateY(180deg)",
+                        }}
+                      >
+                        <div
+                          className="absolute inset-0"
+                          style={{
+                            backfaceVisibility: "hidden",
+                            WebkitBackfaceVisibility: "hidden",
+                            transform: "rotateY(0deg) translateZ(1px)",
+                            opacity: isFlipped ? 1 : 0,
+                            transition: "opacity 0.08s linear 0.24s",
+                            pointerEvents: isFlipped ? "auto" : "none",
+                          }}
+                        >
+                          <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={dupeBadge} />
+                        </div>
+
+                        <div
+                          className={`absolute inset-0 flex flex-col items-center justify-center rounded-[15px] border-2 border-amber-400/45 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-6 shadow-2xl ${
+                            isNextToFlip ? "animate-tension-glow border-amber-300" : ""
+                          }`}
+                          style={{
+                            backfaceVisibility: "hidden",
+                            WebkitBackfaceVisibility: "hidden",
+                            transform: "rotateY(180deg) translateZ(1px)",
+                            opacity: isFlipped ? 0 : 1,
+                            transition: "opacity 0.08s linear 0.24s",
+                          }}
+                        >
+                          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/10 text-amber-300 shadow-inner">
+                            <Sparkles className="h-8 w-8" />
+                          </div>
+                          <span className="mt-4 text-xs font-black uppercase tracking-[0.28em] text-amber-300">
+                            BOMMEL
+                          </span>
+                          <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">
+                            GACHA
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="bommel-scroll grid max-h-[60vh] w-full grid-cols-2 gap-4 overflow-y-auto px-1 py-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                {orderedPulls.map((pull) => {
+                  const card = cardMap.get(pull.card_id);
+                  const rarity = rarityMap.get(pull.rarity_id);
+                  const finish = finishMap.get(pull.finish_id);
+                  if (!card || !rarity || !finish) return null;
+                  const dupeBadge = formatCopyBadge(
+                    combinedCopiesByCardId.get(card.id) ?? [],
+                    catalog.finishes,
+                    language,
+                  );
+                  return (
+                    <div key={pull.user_card_id} className={reducedMotion ? "" : "animate-card-reveal"}>
+                      <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={dupeBadge} compact />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-center gap-3 pt-2">
+              {phase !== "done" ? (
+                <button
+                  type="button"
+                  onClick={handleSkip}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-5 py-2.5 text-xs font-bold text-slate-100 hover:bg-surface-700"
+                >
+                  <FastForward className="h-3.5 w-3.5" />
+                  {t("packReveal.skip")}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleViewCollection}
+                    className="rounded-xl bg-white px-5 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200"
+                  >
+                    {t("packReveal.viewCollection")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeSession}
+                    className="rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200"
+                  >
+                    {t("packReveal.continue")}
+                  </button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        {mode === "single" && (phase === "sealed" || phase === "slicing") && (
+          <button
+            type="button"
+            onClick={handleSkip}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-surface-700"
+          >
+            <FastForward className="h-3.5 w-3.5" />
+            {t("packReveal.skip")}
+          </button>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
