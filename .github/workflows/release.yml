@@ -42,6 +42,21 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Validate release secrets
+        shell: bash
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [[ ! "$VITE_SUPABASE_URL" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::VITE_SUPABASE_URL secret must be a bare https://... URL with no quotes, spaces, or key= prefix."
+            exit 1
+          fi
+          if [[ -z "$VITE_SUPABASE_ANON_KEY" ]]; then
+            echo "::error::VITE_SUPABASE_ANON_KEY secret is empty."
+            exit 1
+          fi
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
