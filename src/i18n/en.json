@@ -87,6 +87,17 @@
     "tagFix": "Fixed",
     "tagBalance": "Balance"
   },
+  "updater": {
+    "checking": "Checking for updates...",
+    "downloading": "Downloading update v{{version}}...",
+    "installing": "Installing update & restarting...",
+    "failedTitle": "Update failed",
+    "failedDesc": "Could not finish installing v{{version}}. Check your connection and try again.",
+    "retry": "Retry Update",
+    "pleaseWait": "Please wait...",
+    "preparing": "Preparing download...",
+    "restarting": "Relaunching Bommel Gacha..."
+  },
   "auth": {
     "tagline": "Private multiplayer gacha card-collecting game.",
     "signInDiscord": "Sign in with Discord",

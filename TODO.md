@@ -1,10 +1,11 @@
 # Bommel Gacha — TODO
 
+## FIXED STUFF / CHANGED STUFF (FOR CHANGELOG)
+
+
+
 ## KNOWN BUGS / CHANGES NEEDED
 
-- [ ] Favourited Cards on a profile should be displayed as the rarest to least rarest (in terms of rank placement!)
-- [ ] Add an easy way to change to my alt account for testing purposes
-  - [ ] Add an option to make an account basically fully invisible to other people, as in they dont show on leaderboard, on the owner tab of cards etc.
 
 ## Roadmap
 
@@ -24,7 +25,6 @@
 - [ ] Add optional per-card audio clips (`cards.audio_path`) playback in `CardDetailModal`.
 - [ ] Daily/Weekly Quests
 - [ ] Live events (e.g. 2× HOLO weekend) with an active event banner on the Home screen.
-- [ ] When uploading an image, checks for if that image was already posted once (could be a different name tho, so metadata comparison or smth?), also gives warning in adminpanel if already existing card dupes exist
 
 ### v1.3 — Minigames & Community Submissions
 - [ ] Daily **"Guess the Card"**:

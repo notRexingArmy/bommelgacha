@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Bug } from "lucide-react";
 import { TopNav } from "@/components/layout/TopNav";
 import { UpdateBanner } from "@/components/layout/UpdateBanner";
+import { UpdateSplashScreen } from "@/components/layout/UpdateSplashScreen";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { BannedScreen } from "@/features/auth/BannedScreen";
 import { LoginScreen } from "@/features/auth/LoginScreen";
@@ -14,6 +15,7 @@ import { isGameBanned, isTradeBanned } from "@/features/profile/banUtils";
 import { LoginStreakClaimPopup } from "@/features/profile/LoginStreakClaimPopup";
 import { ProfileRevertNoticeModal } from "@/features/profile/ProfileRevertNoticeModal";
 import { TradeBannedNotice } from "@/features/trading/TradeBannedNotice";
+import { useAppUpdater } from "@/hooks/useAppUpdater";
 import { useAuth } from "@/hooks/useAuth";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
@@ -42,6 +44,7 @@ const GameUpdatesPage = lazy(() => import("@/features/updates/GameUpdatesPage").
 
 export function App() {
   const { t } = useTranslation();
+  const updater = useAppUpdater();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const { profile, isLoading, refetch, authError, clearAuthError } = useAuth();
@@ -57,7 +60,9 @@ export function App() {
   const [streakClaimPopup, setStreakClaimPopup] = useState<LoginStreakClaimResult | null>(null);
 
   const gameBanned = isGameBanned(profile);
-  const isApprovedActive = Boolean(profile && profile.status === "approved" && !gameBanned);
+  const isApprovedActive = Boolean(
+    updater.phase === "ready" && profile && profile.status === "approved" && !gameBanned,
+  );
 
   useRealtimeSync(profile?.id, isApprovedActive);
 
@@ -173,6 +178,24 @@ export function App() {
       .catch(() => {});
   }, [profile?.id, isApprovedActive, pushToast, queryClient, t]);
 
+  if (updater.phase !== "ready") {
+    return (
+      <>
+        <UpdateSplashScreen
+          phase={updater.phase}
+          version={updater.activeVersion}
+          currentVersion={updater.currentVersion}
+          progress={updater.progress}
+          downloadedBytes={updater.downloadedBytes}
+          totalBytes={updater.totalBytes}
+          error={updater.error}
+          onRetry={() => void updater.retryUpdate()}
+        />
+        <ReconnectOverlay />
+      </>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-950 text-sm text-slate-400">
@@ -250,7 +273,10 @@ export function App() {
           </button>
         </div>
       )}
-      <UpdateBanner />
+      <UpdateBanner
+        update={updater.pendingUpdate}
+        onInstall={() => void updater.installPendingUpdate()}
+      />
       <TopNav profile={profile} onSignedOut={() => void refetch()} />
       <main className="mx-auto w-full max-w-[1440px]">
         <Suspense fallback={<p className="p-6 text-sm text-slate-400">Loading...</p>}>

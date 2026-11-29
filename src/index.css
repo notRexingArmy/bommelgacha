@@ -37,3 +37,16 @@ body {
 .window-hidden *::after {
   animation-play-state: paused !important;
 }
+
+@keyframes bommel-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.animate-bommel-indeterminate {
+  animation: bommel-indeterminate 1.4s ease-in-out infinite;
+}

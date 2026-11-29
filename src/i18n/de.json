@@ -87,6 +87,17 @@
     "tagFix": "Behoben",
     "tagBalance": "Balance"
   },
+  "updater": {
+    "checking": "Suche nach Updates...",
+    "downloading": "Lade Update v{{version}} herunter...",
+    "installing": "Installiere Update & starte neu...",
+    "failedTitle": "Update fehlgeschlagen",
+    "failedDesc": "Update v{{version}} konnte nicht installiert werden. Prüfe deine Verbindung und versuche es erneut.",
+    "retry": "Erneut versuchen",
+    "pleaseWait": "Bitte warten...",
+    "preparing": "Download wird vorbereitet...",
+    "restarting": "Bommel Gacha wird neu gestartet..."
+  },
   "admin": {
     "title": "Admin-Panel",
     "tabApprovals": "Freischaltungen",

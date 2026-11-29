@@ -72,11 +72,12 @@ export const gachaService = {
     };
   },
 
-  async fetchRecentTrades(limit = 10): Promise<RecentTradeEntry[]> {
+  async fetchRecentTrades(userId: string, limit = 10): Promise<RecentTradeEntry[]> {
     const supabase = getSupabaseClient();
     const { data: trades, error } = await supabase
       .from("trades")
       .select("*")
+      .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
       .in("status", ["accepted", "declined", "cancelled", "reverted"])
       .order("updated_at", { ascending: false })
       .limit(limit);
@@ -87,13 +88,11 @@ export const gachaService = {
     const userIds = Array.from(new Set(trades.flatMap((t) => [t.sender_id, t.receiver_id])));
 
     const [profilesRes, itemsRes] = await Promise.all([
-      supabase.from("profiles").select("id, username, is_invisible").in("id", userIds),
+      supabase.from("profiles").select("id, username").in("id", userIds),
       supabase.from("trade_items").select("trade_id, owner_side").in("trade_id", tradeIds),
     ]);
 
-    const profileMap = new Map(
-      (profilesRes.data ?? []).map((p) => [p.id, { username: p.username, is_invisible: Boolean(p.is_invisible) }]),
-    );
+    const nameMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p.username]));
     const counts = new Map<string, { sender: number; receiver: number }>();
     for (const item of itemsRes.data ?? []) {
       const c = counts.get(item.trade_id) ?? { sender: 0, receiver: 0 };
@@ -102,22 +101,16 @@ export const gachaService = {
       counts.set(item.trade_id, c);
     }
 
-    return trades
-      .filter((t) => {
-        const sender = profileMap.get(t.sender_id);
-        const receiver = profileMap.get(t.receiver_id);
-        return Boolean(sender && receiver && !sender.is_invisible && !receiver.is_invisible);
-      })
-      .map((t) => ({
-        id: t.id,
-        status: t.status as RecentTradeEntry["status"],
-        sender_username: profileMap.get(t.sender_id)?.username ?? "Player",
-        receiver_username: profileMap.get(t.receiver_id)?.username ?? "Player",
-        sender_card_count: counts.get(t.id)?.sender ?? 0,
-        receiver_card_count: counts.get(t.id)?.receiver ?? 0,
-        sender_total_value: t.sender_total_value,
-        receiver_total_value: t.receiver_total_value,
-        completed_at: t.completed_at ?? t.updated_at,
-      }));
+    return trades.map((t) => ({
+      id: t.id,
+      status: t.status as RecentTradeEntry["status"],
+      sender_username: nameMap.get(t.sender_id) ?? "Player",
+      receiver_username: nameMap.get(t.receiver_id) ?? "Player",
+      sender_card_count: counts.get(t.id)?.sender ?? 0,
+      receiver_card_count: counts.get(t.id)?.receiver ?? 0,
+      sender_total_value: t.sender_total_value,
+      receiver_total_value: t.receiver_total_value,
+      completed_at: t.completed_at ?? t.updated_at,
+    }));
   },
 };

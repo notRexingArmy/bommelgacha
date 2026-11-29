@@ -1,10 +1,14 @@
 import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useAppUpdater } from "@/hooks/useAppUpdater";
+import type { PendingUpdateInfo } from "@/hooks/useAppUpdater";
 
-export function UpdateBanner() {
+interface UpdateBannerProps {
+  update: PendingUpdateInfo | null;
+  onInstall: () => void;
+}
+
+export function UpdateBanner({ update, onInstall }: UpdateBannerProps) {
   const { t } = useTranslation();
-  const { update, installing, progress, error } = useAppUpdater();
 
   if (!update) return null;
 
@@ -13,18 +17,12 @@ export function UpdateBanner() {
       <span className="font-semibold">{t("admin.updateAvailable", { version: update.version })}</span>
       <button
         type="button"
-        disabled={installing}
-        onClick={() => void update.install()}
-        className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1 font-bold text-surface-950 hover:bg-amber-300 disabled:opacity-50"
+        onClick={onInstall}
+        className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1 font-bold text-surface-950 hover:bg-amber-300"
       >
         <Download className="h-3.5 w-3.5" />
-        {installing
-          ? progress !== null
-            ? `${t("admin.installingUpdate")} ${progress}%`
-            : t("admin.installingUpdate")
-          : t("admin.installUpdate")}
+        {t("admin.installUpdate")}
       </button>
-      {error && <span className="text-rose-300">{error}</span>}
     </div>
   );
 }

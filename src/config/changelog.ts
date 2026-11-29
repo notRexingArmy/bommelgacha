@@ -26,6 +26,27 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.1.1",
+    date: "2026-11-30",
+    title: {
+      en: "Minor Update",
+      de: "Kleines Update",
+    },
+    summary: {
+      en: "Minor update with bug fixes.",
+      de: "Kleines Update mit Bugfixes.",
+    },
+    changes: [
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed the wishlist cards not showing up in a proper order.",
+          de: "Behebt ein Problem, bei dem die Karten in der Wunschliste nicht in der richtigen Reihenfolge angezeigt werden.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.1.0",
     date: "2026-11-29",
     title: {

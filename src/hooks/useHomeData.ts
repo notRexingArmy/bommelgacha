@@ -33,8 +33,8 @@ export function useHomeData(userId: string) {
   });
 
   const recentTrades = useQuery({
-    queryKey: ["recent-trades"],
-    queryFn: () => gachaService.fetchRecentTrades(10),
+    queryKey: ["recent-trades", userId],
+    queryFn: () => gachaService.fetchRecentTrades(userId, 10),
     staleTime: 1000 * 30,
   });
 
