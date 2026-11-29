@@ -1,8 +1,10 @@
 # Bommel Gacha — TODO
 
-## KNOWN BUGS
+## KNOWN BUGS / CHANGES NEEDED
 
-- (None currently tracked)
+- [ ] Favourited Cards on a profile should be displayed as the rarest to least rarest (in terms of rank placement!)
+- [ ] Add an easy way to change to my alt account for testing purposes
+  - [ ] Add an option to make an account basically fully invisible to other people, as in they dont show on leaderboard, on the owner tab of cards etc.
 
 ## Roadmap
 

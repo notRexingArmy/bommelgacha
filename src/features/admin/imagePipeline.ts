@@ -14,6 +14,7 @@ export interface NormalizedImageResult {
   blob: Blob;
   previewUrl: string;
   imageHash: string;
+  imageDHash: string;
   width: number;
   height: number;
   autoBlurRecommended: boolean;
@@ -90,6 +91,71 @@ async function computeSha256Hex(buffer: ArrayBuffer) {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("")
     .slice(0, 16);
+}
+
+export function computePerceptualDHash(
+  source: HTMLCanvasElement | HTMLImageElement | ImageBitmap,
+): string {
+  const w = 9;
+  const h = 8;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return "";
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "medium";
+  ctx.drawImage(source, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  const gray = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i += 1) {
+    const p = i * 4;
+    gray[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+  }
+
+  let hex = "";
+  for (let y = 0; y < h; y += 1) {
+    let byte = 0;
+    for (let x = 0; x < 8; x += 1) {
+      const idx = y * w + x;
+      if (gray[idx] > gray[idx + 1]) {
+        byte |= 1 << (7 - x);
+      }
+    }
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+export async function computeDHashFromImageUrl(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const hash = computePerceptualDHash(img);
+        resolve(hash || null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+export function hammingDistanceHex64(a: string, b: string): number {
+  if (!a || !b || a.length !== 16 || b.length !== 16) return 64;
+  let dist = 0;
+  for (let i = 0; i < 16; i += 2) {
+    let xor = parseInt(a.slice(i, i + 2), 16) ^ parseInt(b.slice(i, i + 2), 16);
+    while (xor > 0) {
+      dist += xor & 1;
+      xor >>= 1;
+    }
+  }
+  return dist;
 }
 
 function loadBitmap(file: File) {
@@ -297,6 +363,7 @@ export async function normalizeCardImage(file: File, options: NormalizeOptions):
     );
   });
 
+  const imageDHash = computePerceptualDHash(canvas);
   const imageHash = await computeSha256Hex(await blob.arrayBuffer());
   const previewUrl = URL.createObjectURL(blob);
 
@@ -304,6 +371,7 @@ export async function normalizeCardImage(file: File, options: NormalizeOptions):
     blob,
     previewUrl,
     imageHash,
+    imageDHash,
     width: W,
     height: H,
     autoBlurRecommended,

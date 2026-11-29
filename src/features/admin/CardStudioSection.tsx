@@ -1,15 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Edit3, Save, Search, Trash2, Upload, X } from "lucide-react";
+import { AlertTriangle, Edit3, Save, Search, Trash2, Upload, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import { computeCardDropProbability } from "@/features/collection/collectionUtils";
+import { useCardImage } from "@/hooks/useCardImage";
 import { adminService } from "@/services/adminService";
 import { catalogService } from "@/services/catalogService";
 import { storageService } from "@/services/storageService";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot } from "@/types/domain";
+import { DuplicateCardsBanner } from "./DuplicateCardsBanner";
+import { findUploadDuplicates, ignoreDuplicatePair } from "./duplicateCheckUtils";
 import { detectRecommendedFitMode, filenameToCardName, normalizeCardImage, type FitMode } from "./imagePipeline";
+
+function ExistingMatchThumb({ card }: { card: CardRecord }) {
+  const { src } = useCardImage(card, "thumb");
+  return (
+    <div className="aspect-video w-full overflow-hidden rounded-lg bg-surface-900 ring-1 ring-white/10">
+      {src ? (
+        <img src={src} alt={card.name} className="h-full w-full object-cover" />
+      ) : (
+        <div className="h-full w-full animate-pulse bg-surface-800" />
+      )}
+    </div>
+  );
+}
 
 export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const { t } = useTranslation();
@@ -34,8 +50,14 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [zoom, setZoom] = useState(1);
   const [offsetX, setOffsetX] = useState(0);
   const [offsetY, setOffsetY] = useState(0);
-  const [normalized, setNormalized] = useState<{ blob: Blob; previewUrl: string; hash: string } | null>(null);
+  const [normalized, setNormalized] = useState<{
+    blob: Blob;
+    previewUrl: string;
+    hash: string;
+    dhash: string;
+  } | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [visualHashesVersion, setVisualHashesVersion] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -45,7 +67,14 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     if (!rawFile) return;
     let active = true;
     void normalizeCardImage(rawFile, { fitMode, zoom, offsetX, offsetY }).then((res) => {
-      if (active) setNormalized({ blob: res.blob, previewUrl: res.previewUrl, hash: res.imageHash });
+      if (active) {
+        setNormalized({
+          blob: res.blob,
+          previewUrl: res.previewUrl,
+          hash: res.imageHash,
+          dhash: res.imageDHash,
+        });
+      }
     });
     return () => {
       active = false;
@@ -148,6 +177,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         custom_point_value: editingCard?.custom_point_value ?? null,
         custom_border_color: activeRarity?.allow_per_card_border_color ? borderColor : null,
         is_hidden: editingCard?.is_hidden ?? false,
+        image_dhash: normalized?.dhash ?? null,
       });
     },
     onSuccess: () => {
@@ -177,6 +207,19 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   });
 
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+
+  const uploadDuplicateMatches = useMemo(() => {
+    if (!normalized && !name.trim()) return [];
+    return findUploadDuplicates(
+      {
+        imageHash: normalized?.hash ?? null,
+        imageDHash: normalized?.dhash ?? null,
+        name: name.trim() || null,
+        excludeCardId: editingCard?.id ?? null,
+      },
+      catalog.cards,
+    );
+  }, [normalized, name, editingCard?.id, catalog.cards, visualHashesVersion]);
 
   const filteredCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -266,6 +309,12 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
 
   return (
     <div className="space-y-6">
+      <DuplicateCardsBanner
+        catalog={catalog}
+        onEditCard={loadCardForEdit}
+        onHashesUpdated={setVisualHashesVersion}
+      />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
         <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
           {editingCard && (
@@ -478,6 +527,86 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
 
             {normalized && (
               <img src={normalized.previewUrl} alt="" className="aspect-video w-full max-w-md rounded-lg object-cover ring-1 ring-white/10" />
+            )}
+
+            {uploadDuplicateMatches.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-rose-500/45 bg-rose-950/35 p-3 text-xs text-rose-100">
+                <div className="flex items-center gap-2 font-extrabold text-rose-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>{t("admin.uploadDupeWarningTitle")}</span>
+                </div>
+                <div className="space-y-2.5">
+                  {uploadDuplicateMatches.map((m) => {
+                    const r = rarityMap.get(m.card.rarity_id);
+                    return (
+                      <div
+                        key={m.card.id}
+                        className="space-y-2 rounded-xl border border-rose-400/25 bg-surface-950/85 p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-amber-300">#{m.card.rank}</span>
+                            <span className="font-bold text-white">{m.card.name}</span>
+                            {r && (
+                              <span className="text-[10px] text-slate-400">
+                                ({language === "de" ? r.name_de : r.name_en})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-200">
+                              {m.reason === "exact_image"
+                                ? t("admin.dupeReasonExactImage")
+                                : m.reason === "visual_image"
+                                  ? t("admin.dupeReasonVisualMatch", { pct: m.similarityPct ?? 95 })
+                                  : t("admin.dupeReasonSameName")}
+                            </span>
+                            {editingCard && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  ignoreDuplicatePair(editingCard.id, m.card.id);
+                                  setVisualHashesVersion((v) => v + 1);
+                                }}
+                                className="rounded border border-white/15 bg-surface-800 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:text-white"
+                              >
+                                {t("admin.ignoreDupePairBtn")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              {language === "de" ? "Aktuelles Bild" : "Current Upload"}
+                            </p>
+                            {normalized ? (
+                              <img
+                                src={normalized.previewUrl}
+                                alt=""
+                                className="aspect-video w-full rounded-lg object-cover ring-1 ring-white/10"
+                              />
+                            ) : editingCard ? (
+                              <ExistingMatchThumb card={editingCard} />
+                            ) : (
+                              <div className="flex aspect-video w-full items-center justify-center rounded-lg bg-surface-900 text-[10px] text-slate-500">
+                                —
+                              </div>
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <p className="truncate text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                              #{m.card.rank} {m.card.name}
+                            </p>
+                            <ExistingMatchThumb card={m.card} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 

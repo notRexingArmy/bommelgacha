@@ -210,6 +210,7 @@ export interface StagedImportCard {
   previewUrl: string;
   webpBlob: Blob;
   imageHash: string;
+  imageDHash?: string;
   fileName: string;
 }
 

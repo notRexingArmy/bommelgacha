@@ -271,6 +271,7 @@ AS $$
     SELECT GREATEST(1, COUNT(*)::INTEGER) AS cnt
     FROM public.profiles
     WHERE status = 'approved'
+      AND NOT COALESCE(is_invisible, false)
   )
   SELECT
     ub.badge_key,
@@ -278,7 +279,10 @@ AS $$
     pt.cnt AS total_players,
     ROUND((COUNT(DISTINCT ub.user_id)::NUMERIC * 100.0) / pt.cnt)::INTEGER AS pct
   FROM public.user_badges ub
-  JOIN public.profiles p ON p.id = ub.user_id AND p.status = 'approved'
+  JOIN public.profiles p
+    ON p.id = ub.user_id
+   AND p.status = 'approved'
+   AND NOT COALESCE(p.is_invisible, false)
   CROSS JOIN player_total pt
   GROUP BY ub.badge_key, pt.cnt;
 $$;

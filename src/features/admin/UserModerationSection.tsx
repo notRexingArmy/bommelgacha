@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, Ban, Clock, Coins, Flame, Gift, History, RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { Award, Ban, Clock, Coins, Eye, EyeOff, Flame, Gift, History, RotateCcw, Sparkles, Trophy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BADGE_FAMILIES, pickBadgeText } from "@/config/badges";
 import { getActiveProfileBans } from "@/features/profile/banUtils";
@@ -155,7 +155,7 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
           <option value="">Select user...</option>
           {users.map((u) => (
             <option key={u.id} value={u.id}>
-              {u.username} ({u.role}) · {u.bommel_coins} coins
+              {u.username} ({u.role}{u.is_invisible ? " · INVISIBLE" : ""}) · {u.bommel_coins} coins
             </option>
           ))}
         </select>
@@ -205,6 +205,36 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
             <span className="font-mono text-xs text-slate-400">
               {t("admin.userDismantledSummary", { count: selected.dismantled_total ?? 0 })}
             </span>
+            <button
+              type="button"
+              disabled={moderate.isPending}
+              onClick={() =>
+                moderate.mutate({
+                  action: "set_invisible",
+                  payload: { is_invisible: !selected.is_invisible },
+                  successMessage: selected.is_invisible
+                    ? t("admin.userVisibleToast", { name: selected.username })
+                    : t("admin.userInvisibleToast", { name: selected.username }),
+                })
+              }
+              className={`ml-auto inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-bold transition disabled:opacity-50 ${
+                selected.is_invisible
+                  ? "border-fuchsia-400/55 bg-fuchsia-500/20 text-fuchsia-200 hover:bg-fuchsia-500/30"
+                  : "border-white/15 bg-surface-800 text-slate-200 hover:bg-surface-700"
+              }`}
+            >
+              {selected.is_invisible ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" />
+                  {t("admin.invisibleOnBtn")}
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3.5 w-3.5" />
+                  {t("admin.invisibleOffBtn")}
+                </>
+              )}
+            </button>
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

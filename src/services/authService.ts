@@ -37,7 +37,7 @@ export const authService = {
     return data;
   },
 
-  async signInWithDiscord(): Promise<void> {
+  async signInWithDiscord(opts?: { forceAccountPicker?: boolean }): Promise<void> {
     if (!hasSupabaseEnv()) {
       throw formatAuthError("AUTH-01", "Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY");
     }
@@ -55,7 +55,11 @@ export const authService = {
     }
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "discord",
-      options: { redirectTo, skipBrowserRedirect: isTauriRuntime() },
+      options: {
+        redirectTo,
+        skipBrowserRedirect: isTauriRuntime(),
+        ...(opts?.forceAccountPicker ? { queryParams: { prompt: "consent" } } : {}),
+      },
     });
     if (error) throw formatAuthError("AUTH-03", error);
     if (isTauriRuntime()) {

@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   dry_streak_no_rare INTEGER NOT NULL DEFAULT 0,
   debug_mode_active BOOLEAN NOT NULL DEFAULT false,
   debug_unlimited_packs BOOLEAN NOT NULL DEFAULT false,
+  is_invisible BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -357,13 +358,16 @@ CREATE POLICY system_config_read ON public.system_config
   FOR SELECT TO authenticated
   USING (public.is_approved_user());
 
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS is_invisible BOOLEAN NOT NULL DEFAULT false;
+
 DROP POLICY IF EXISTS profiles_read_own_or_approved ON public.profiles;
 CREATE POLICY profiles_read_own_or_approved ON public.profiles
   FOR SELECT TO authenticated
   USING (
     id = (SELECT auth.uid())
-    OR public.is_approved_user()
     OR public.is_admin_user()
+    OR (public.is_approved_user() AND NOT COALESCE(is_invisible, false))
   );
 
 DROP POLICY IF EXISTS profiles_update_own ON public.profiles;

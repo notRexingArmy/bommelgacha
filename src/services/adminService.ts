@@ -117,6 +117,7 @@ export const adminService = {
     custom_point_value: number | null;
     custom_border_color: string | null;
     is_hidden: boolean;
+    image_dhash?: string | null;
   }): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_upsert_card", {
       p_id: input.id,
@@ -133,6 +134,7 @@ export const adminService = {
       p_custom_point_value: input.custom_point_value,
       p_custom_border_color: input.custom_border_color,
       p_is_hidden: input.is_hidden,
+      p_image_dhash: input.image_dhash ?? null,
     });
     if (error) throw error;
   },
@@ -146,6 +148,7 @@ export const adminService = {
       description: string;
       image_path: string;
       image_hash: string;
+      image_dhash?: string;
       custom_border_color: string;
     }>,
   ): Promise<void> {

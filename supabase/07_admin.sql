@@ -193,6 +193,10 @@ $$;
 DROP FUNCTION IF EXISTS public.admin_upsert_card(UUID, TEXT, UUID, INTEGER, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, BOOLEAN);
 DROP FUNCTION IF EXISTS public.admin_upsert_card(UUID, TEXT, UUID, INTEGER, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, BOOLEAN, NUMERIC);
 
+DROP FUNCTION IF EXISTS public.admin_upsert_card(
+  UUID, TEXT, UUID, INTEGER, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, BOOLEAN, NUMERIC
+);
+
 CREATE OR REPLACE FUNCTION public.admin_upsert_card(
   p_id UUID,
   p_name TEXT,
@@ -207,7 +211,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_card(
   p_custom_point_value INTEGER,
   p_custom_border_color TEXT,
   p_is_hidden BOOLEAN,
-  p_custom_drop_rate NUMERIC DEFAULT NULL
+  p_custom_drop_rate NUMERIC DEFAULT NULL,
+  p_image_dhash TEXT DEFAULT NULL
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -234,12 +239,17 @@ BEGIN
     INSERT INTO public.cards (
       rank, name, rarity_id, source_label, description, image_path, image_hash,
       custom_drop_weight, custom_drop_rate, custom_dismantle_coins, custom_point_value, custom_border_color,
-      is_hidden, status
+      is_hidden, status, metadata
     )
     VALUES (
       v_target_rank, p_name, p_rarity_id, p_source_label, NULLIF(trim(COALESCE(p_description, '')), ''),
       p_image_path, p_image_hash, p_custom_drop_weight, p_custom_drop_rate, p_custom_dismantle_coins,
-      p_custom_point_value, p_custom_border_color, COALESCE(p_is_hidden, false), 'active'
+      p_custom_point_value, p_custom_border_color, COALESCE(p_is_hidden, false), 'active',
+      CASE
+        WHEN NULLIF(trim(COALESCE(p_image_dhash, '')), '') IS NOT NULL
+        THEN jsonb_build_object('image_dhash', trim(p_image_dhash))
+        ELSE '{}'::jsonb
+      END
     )
     RETURNING id INTO v_id;
   ELSE
@@ -267,6 +277,11 @@ BEGIN
         custom_point_value = p_custom_point_value,
         custom_border_color = p_custom_border_color,
         is_hidden = COALESCE(p_is_hidden, false),
+        metadata = CASE
+          WHEN NULLIF(trim(COALESCE(p_image_dhash, '')), '') IS NOT NULL
+          THEN COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('image_dhash', trim(p_image_dhash))
+          ELSE metadata
+        END,
         updated_at = now()
     WHERE id = p_id
     RETURNING id INTO v_id;
@@ -307,7 +322,7 @@ BEGIN
     v_next_rank := v_next_rank + 1;
     INSERT INTO public.cards (
       rank, name, rarity_id, source_label, description, image_path, image_hash,
-      custom_border_color, is_hidden, status, batch_id
+      custom_border_color, is_hidden, status, batch_id, metadata
     )
     VALUES (
       v_next_rank,
@@ -320,7 +335,12 @@ BEGIN
       NULLIF(v_item ->> 'custom_border_color', ''),
       false,
       'active',
-      v_batch_id
+      v_batch_id,
+      CASE
+        WHEN NULLIF(trim(COALESCE(v_item ->> 'image_dhash', '')), '') IS NOT NULL
+        THEN jsonb_build_object('image_dhash', trim(v_item ->> 'image_dhash'))
+        ELSE '{}'::jsonb
+      END
     );
     v_count := v_count + 1;
   END LOOP;
@@ -695,6 +715,12 @@ BEGIN
           WHEN p_payload ? 'is_permanently_banned' THEN COALESCE((p_payload ->> 'is_permanently_banned')::BOOLEAN, false)
           ELSE is_permanently_banned
         END,
+        updated_at = now()
+    WHERE id = p_target_user_id;
+
+  ELSIF p_action = 'set_invisible' THEN
+    UPDATE public.profiles
+    SET is_invisible = COALESCE((p_payload ->> 'is_invisible')::BOOLEAN, false),
         updated_at = now()
     WHERE id = p_target_user_id;
 
@@ -1360,20 +1386,24 @@ BEGIN
   SELECT COALESCE(SUM(bommel_coins), 0)::BIGINT, COUNT(*)::INTEGER
   INTO v_total_coins, v_active_players
   FROM public.profiles
-  WHERE status = 'approved';
+  WHERE status = 'approved' AND NOT COALESCE(is_invisible, false);
 
-  SELECT COALESCE(SUM(packs_opened), 0)::BIGINT
+  SELECT COALESCE(SUM(us.packs_opened), 0)::BIGINT
   INTO v_total_packs
-  FROM public.user_stats;
+  FROM public.user_stats us
+  JOIN public.profiles p ON p.id = us.user_id AND NOT COALESCE(p.is_invisible, false);
 
   SELECT COUNT(*)::BIGINT
   INTO v_total_cards
-  FROM public.user_cards;
+  FROM public.user_cards uc
+  JOIN public.profiles p ON p.id = uc.user_id AND NOT COALESCE(p.is_invisible, false);
 
   SELECT COUNT(*)::INTEGER
   INTO v_total_trades
-  FROM public.trades
-  WHERE status = 'accepted';
+  FROM public.trades tr
+  JOIN public.profiles ps ON ps.id = tr.sender_id AND NOT COALESCE(ps.is_invisible, false)
+  JOIN public.profiles pr ON pr.id = tr.receiver_id AND NOT COALESCE(pr.is_invisible, false)
+  WHERE tr.status = 'accepted';
 
   SELECT COUNT(*)::INTEGER
   INTO v_unpulled_count
@@ -1387,7 +1417,7 @@ BEGIN
   FROM (
     SELECT id AS user_id, username, bommel_coins, packs_stored
     FROM public.profiles
-    WHERE status = 'approved'
+    WHERE status = 'approved' AND NOT COALESCE(is_invisible, false)
     ORDER BY bommel_coins DESC, username ASC
     LIMIT 8
   ) t;
@@ -1454,7 +1484,9 @@ BEGIN
     LEFT JOIN public.cards c ON c.id = uc.card_id AND c.status = 'active'
     LEFT JOIN public.rarities r ON r.id = c.rarity_id
     LEFT JOIN public.finish_variants fv ON fv.id = uc.finish_id
-    WHERE p.status = 'approved' AND COALESCE(us.packs_opened, 0) >= 1
+    WHERE p.status = 'approved'
+      AND NOT COALESCE(p.is_invisible, false)
+      AND COALESCE(us.packs_opened, 0) >= 1
     GROUP BY p.id, p.username, us.packs_opened, p.dry_streak_no_epic
   ),
   scored AS (

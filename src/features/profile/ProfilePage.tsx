@@ -121,7 +121,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
 
   if (!catalog || !profile) return <p className="p-6 text-sm text-slate-400">Loading profile...</p>;
 
-  if (!isOwn && blockedBetweenQuery.data && !isBlockedByMe) {
+  if (!isOwn && ((blockedBetweenQuery.data && !isBlockedByMe) || (profile.is_invisible && currentProfile.role !== "admin"))) {
     return (
       <div className="mx-auto max-w-xl px-6 py-16 text-center">
         <p className="text-base font-bold text-white">Profile unavailable</p>
@@ -144,7 +144,19 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   const existingFriend = (friends.data ?? []).find((f) => f.other_profile.id === profile.id);
   const rarityMap = new Map(catalog.rarities.map((r) => [r.id, r]));
   const finishMap = new Map(catalog.finishes.map((f) => [f.id, f]));
-  const favorites = (cardsQuery.data ?? []).filter((uc) => uc.is_favorite).slice(0, 8);
+  const cardById = new Map(catalog.cards.map((c) => [c.id, c]));
+  const favorites = (cardsQuery.data ?? [])
+    .filter((uc) => uc.is_favorite && cardById.has(uc.card_id))
+    .sort((a, b) => {
+      const rankA = cardById.get(a.card_id)?.rank ?? Number.MAX_SAFE_INTEGER;
+      const rankB = cardById.get(b.card_id)?.rank ?? Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+      const tierA = finishMap.get(a.finish_id)?.tier_order ?? 0;
+      const tierB = finishMap.get(b.finish_id)?.tier_order ?? 0;
+      if (tierA !== tierB) return tierB - tierA;
+      return new Date(a.obtained_at).getTime() - new Date(b.obtained_at).getTime();
+    })
+    .slice(0, 8);
   const joinedDate = new Date(profile.created_at).toLocaleDateString();
 
   return (
@@ -251,6 +263,11 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                 {profile.role === "admin" && (
                   <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
                     <Shield className="h-3 w-3" /> ADMIN
+                  </span>
+                )}
+                {profile.is_invisible && (
+                  <span className="inline-flex items-center gap-1 rounded bg-fuchsia-500/20 px-2 py-0.5 text-[11px] font-bold text-fuchsia-200 ring-1 ring-fuchsia-400/40">
+                    {t("admin.invisibleBadge")}
                   </span>
                 )}
                 {isOnline ? (

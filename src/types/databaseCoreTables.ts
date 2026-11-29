@@ -69,6 +69,7 @@ type ProfilesRow = {
   dry_streak_no_rare: number;
   debug_mode_active: boolean;
   debug_unlimited_packs: boolean;
+  is_invisible: boolean;
   created_at: string;
   updated_at: string;
 };

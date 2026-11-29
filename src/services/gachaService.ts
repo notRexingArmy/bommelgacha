@@ -30,20 +30,31 @@ export const gachaService = {
     if (error) throw error;
 
     const userIds = Array.from(new Set(data.map((r) => r.user_id)));
-    const profileMap = new Map<string, { username: string; name_color: string | null }>();
+    const profileMap = new Map<string, { username: string; name_color: string | null; is_invisible: boolean }>();
     if (userIds.length > 0) {
       const { data: profiles } = await supabase
         .from("profiles")
-        .select("id, username, name_color")
+        .select("id, username, name_color, is_invisible")
         .in("id", userIds);
-      (profiles ?? []).forEach((p) => profileMap.set(p.id, { username: p.username, name_color: p.name_color }));
+      (profiles ?? []).forEach((p) =>
+        profileMap.set(p.id, {
+          username: p.username,
+          name_color: p.name_color,
+          is_invisible: Boolean(p.is_invisible),
+        }),
+      );
     }
 
-    return data.map((row) => ({
-      ...row,
-      username: profileMap.get(row.user_id)?.username ?? "Player",
-      name_color: profileMap.get(row.user_id)?.name_color ?? null,
-    }));
+    return data
+      .filter((row) => {
+        const p = profileMap.get(row.user_id);
+        return Boolean(p && !p.is_invisible);
+      })
+      .map((row) => ({
+        ...row,
+        username: profileMap.get(row.user_id)?.username ?? "Player",
+        name_color: profileMap.get(row.user_id)?.name_color ?? null,
+      }));
   },
 
   subscribeRarePulls(onNewPull: () => void): () => void {
@@ -76,11 +87,13 @@ export const gachaService = {
     const userIds = Array.from(new Set(trades.flatMap((t) => [t.sender_id, t.receiver_id])));
 
     const [profilesRes, itemsRes] = await Promise.all([
-      supabase.from("profiles").select("id, username").in("id", userIds),
+      supabase.from("profiles").select("id, username, is_invisible").in("id", userIds),
       supabase.from("trade_items").select("trade_id, owner_side").in("trade_id", tradeIds),
     ]);
 
-    const nameMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p.username]));
+    const profileMap = new Map(
+      (profilesRes.data ?? []).map((p) => [p.id, { username: p.username, is_invisible: Boolean(p.is_invisible) }]),
+    );
     const counts = new Map<string, { sender: number; receiver: number }>();
     for (const item of itemsRes.data ?? []) {
       const c = counts.get(item.trade_id) ?? { sender: 0, receiver: 0 };
@@ -89,16 +102,22 @@ export const gachaService = {
       counts.set(item.trade_id, c);
     }
 
-    return trades.map((t) => ({
-      id: t.id,
-      status: t.status as RecentTradeEntry["status"],
-      sender_username: nameMap.get(t.sender_id) ?? "Player",
-      receiver_username: nameMap.get(t.receiver_id) ?? "Player",
-      sender_card_count: counts.get(t.id)?.sender ?? 0,
-      receiver_card_count: counts.get(t.id)?.receiver ?? 0,
-      sender_total_value: t.sender_total_value,
-      receiver_total_value: t.receiver_total_value,
-      completed_at: t.completed_at ?? t.updated_at,
-    }));
+    return trades
+      .filter((t) => {
+        const sender = profileMap.get(t.sender_id);
+        const receiver = profileMap.get(t.receiver_id);
+        return Boolean(sender && receiver && !sender.is_invisible && !receiver.is_invisible);
+      })
+      .map((t) => ({
+        id: t.id,
+        status: t.status as RecentTradeEntry["status"],
+        sender_username: profileMap.get(t.sender_id)?.username ?? "Player",
+        receiver_username: profileMap.get(t.receiver_id)?.username ?? "Player",
+        sender_card_count: counts.get(t.id)?.sender ?? 0,
+        receiver_card_count: counts.get(t.id)?.receiver ?? 0,
+        sender_total_value: t.sender_total_value,
+        receiver_total_value: t.receiver_total_value,
+        completed_at: t.completed_at ?? t.updated_at,
+      }));
   },
 };

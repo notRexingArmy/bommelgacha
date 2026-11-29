@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Settings } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeftRight, Settings, UserPlus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useClickOutside } from "@/hooks/useClickOutside";
+import { accountSwitcherService, type SavedAccountEntry } from "@/services/accountSwitcherService";
 import { authService } from "@/services/authService";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
 
@@ -19,8 +22,12 @@ export function AvatarDropdown({
   onSignedOut: () => void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
   const [open, setOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>([]);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -29,6 +36,12 @@ export function AvatarDropdown({
       .then((v) => setAppVersion(v))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setSavedAccounts(accountSwitcherService.listSavedAccounts());
+  }, [open, profile.id]);
+
   const openSettings = useUiStore((s) => s.openSettings);
   const openUpdates = useUiStore((s) => s.openUpdates);
   const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
@@ -36,11 +49,53 @@ export function AvatarDropdown({
   const openFriends = useUiStore((s) => s.openFriends);
   const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
   const openProfile = useUiStore((s) => s.openProfile);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
 
   useClickOutside(containerRef, open, () => setOpen(false));
 
+  const isAdmin = profile.role === "admin";
+  const hasAdminSaved = savedAccounts.some((a) => a.role === "admin");
+  const otherSavedAccounts = savedAccounts.filter(
+    (a) => a.userId !== profile.id && (isAdmin || a.role === "admin"),
+  );
+  const showAccountSwitcher = isAdmin || (hasAdminSaved && otherSavedAccounts.length > 0);
+
+  const handleSwitchAccount = async (target: SavedAccountEntry) => {
+    if (switchingId) return;
+    setSwitchingId(target.userId);
+    try {
+      await accountSwitcherService.switchToAccount(target.userId, profile);
+      setOpen(false);
+      queryClient.clear();
+      setActiveTab("home");
+      pushToast(t("menu.switchedAccountToast", { name: target.username }), "success");
+      onSignedOut();
+    } catch (err) {
+      setSavedAccounts(accountSwitcherService.listSavedAccounts());
+      pushToast(err instanceof Error ? err.message : "Switch failed", "error");
+    } finally {
+      setSwitchingId(null);
+    }
+  };
+
+  const handleAddAccount = async () => {
+    try {
+      await accountSwitcherService.syncCurrentAccount(profile);
+      setOpen(false);
+      await authService.signInWithDiscord({ forceAccountPicker: true });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to start login", "error");
+    }
+  };
+
+  const handleRemoveSaved = (userId: string) => {
+    accountSwitcherService.removeSavedAccount(userId);
+    setSavedAccounts(accountSwitcherService.listSavedAccounts());
+  };
+
   const handleLogout = async () => {
     setOpen(false);
+    accountSwitcherService.removeSavedAccount(profile.id);
     await authService.signOut();
     onSignedOut();
   };
@@ -169,6 +224,72 @@ export function AvatarDropdown({
           </div>
 
           <div className="my-1.5 border-t border-white/[0.08]" />
+
+          {showAccountSwitcher && (
+            <>
+              <div className="space-y-1 px-1 py-1">
+                <p className="flex items-center gap-1.5 px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <ArrowLeftRight className="h-3 w-3 text-amber-400" />
+                  {t("menu.switchAccount")}
+                </p>
+
+                {otherSavedAccounts.map((acc) => (
+                  <div
+                    key={acc.userId}
+                    className="flex items-center gap-1 rounded-xl px-1.5 py-1 hover:bg-white/[0.06]"
+                  >
+                    <button
+                      type="button"
+                      disabled={Boolean(switchingId)}
+                      onClick={() => void handleSwitchAccount(acc)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-50"
+                    >
+                      {acc.avatarUrl ? (
+                        <img src={acc.avatarUrl} alt="" className="h-6 w-6 shrink-0 rounded-md object-cover" />
+                      ) : (
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface-800 text-[10px] font-bold text-white">
+                          {acc.username.slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="truncate text-xs font-bold text-slate-200">{acc.username}</span>
+                      {acc.role === "admin" && (
+                        <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-extrabold text-amber-300">
+                          ADM
+                        </span>
+                      )}
+                      {acc.isInvisible && (
+                        <span className="shrink-0 rounded bg-fuchsia-500/20 px-1 py-0.5 text-[9px] font-extrabold text-fuchsia-200">
+                          INV
+                        </span>
+                      )}
+                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSaved(acc.userId)}
+                        title={t("menu.removeSavedAccount")}
+                        className="rounded p-1 text-slate-500 hover:bg-white/10 hover:text-rose-300"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAddAccount()}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold text-sky-300 hover:bg-sky-500/10"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    {t("menu.addAccount")}
+                  </button>
+                )}
+              </div>
+              <div className="my-1.5 border-t border-white/[0.08]" />
+            </>
+          )}
 
           <button
             type="button"

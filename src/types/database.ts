@@ -180,6 +180,7 @@ type DatabaseFunctions = {
       p_custom_point_value: number | null;
       p_custom_border_color: string | null;
       p_is_hidden: boolean;
+      p_image_dhash?: string | null;
     };
     Returns: string;
   };

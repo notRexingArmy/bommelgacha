@@ -1,17 +1,20 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { FolderOpen, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, FolderOpen, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { adminService } from "@/services/adminService";
 import { catalogService } from "@/services/catalogService";
 import { storageService } from "@/services/storageService";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, StagedImportCard } from "@/types/domain";
+import { DuplicateCardsBanner } from "./DuplicateCardsBanner";
+import { findUploadDuplicates, VISUAL_DUPLICATE_MAX_DISTANCE } from "./duplicateCheckUtils";
 import {
   detectRecommendedFitMode,
   filenameToCardName,
+  hammingDistanceHex64,
   matchFolderToRarityId,
   normalizeCardImage,
   parseOptionalManifest,
@@ -60,6 +63,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [confirmStep, setConfirmStep] = useState(false);
   const [rollbackId, setRollbackId] = useState<string | null>(null);
   const [rollbackReason, setRollbackReason] = useState("");
+  const [visualHashesVersion, setVisualHashesVersion] = useState(0);
 
   const batchesQuery = useQuery({
     queryKey: ["admin-batches"],
@@ -105,6 +109,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
           previewUrl: norm.previewUrl,
           webpBlob: norm.blob,
           imageHash: norm.imageHash,
+          imageDHash: norm.imageDHash,
           fileName: file.name,
         });
         setProcessing({ done: i + 1, total: imageItems.length });
@@ -161,6 +166,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
           description: item.description,
           image_path: path,
           image_hash: item.imageHash,
+          image_dhash: item.imageDHash,
           custom_border_color: item.customBorderColor,
         });
       }
@@ -221,6 +227,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
         previewUrl: norm.previewUrl,
         webpBlob: norm.blob,
         imageHash: norm.imageHash,
+        imageDHash: norm.imageDHash,
       });
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err));
@@ -238,8 +245,64 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
     setStaged((prev) => prev.map((row) => ({ ...row, sourceLabel: value })));
   };
 
+  const stagedDuplicateMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 0; i < staged.length; i += 1) {
+      const item = staged[i];
+      const catalogMatches = findUploadDuplicates(
+        {
+          imageHash: item.imageHash,
+          imageDHash: item.imageDHash ?? null,
+          name: item.name,
+        },
+        catalog.cards,
+      );
+      if (catalogMatches.length > 0) {
+        const m = catalogMatches[0];
+        const tag =
+          m.reason === "exact_image"
+            ? t("admin.dupeTagExact", { rank: m.card.rank, name: m.card.name })
+            : m.reason === "visual_image"
+              ? t("admin.dupeTagVisual", { rank: m.card.rank, name: m.card.name })
+              : t("admin.dupeTagName", { rank: m.card.rank, name: m.card.name });
+        map.set(item.tempId, tag);
+        continue;
+      }
+
+      for (let j = 0; j < i; j += 1) {
+        const prev = staged[j];
+        const sameHash = Boolean(item.imageHash && item.imageHash === prev.imageHash);
+        const similarVisual = Boolean(
+          item.imageDHash &&
+            prev.imageDHash &&
+            hammingDistanceHex64(item.imageDHash, prev.imageDHash) <= VISUAL_DUPLICATE_MAX_DISTANCE,
+        );
+        if (sameHash || similarVisual) {
+          map.set(item.tempId, t("admin.dupeTagInBatch", { name: prev.name }));
+          break;
+        }
+      }
+    }
+    return map;
+  }, [staged, catalog.cards, visualHashesVersion, t]);
+
+  const removeDuplicateStagedRows = () => {
+    setStaged((prev) =>
+      prev.filter((row) => {
+        if (stagedDuplicateMap.has(row.tempId)) {
+          URL.revokeObjectURL(row.previewUrl);
+          sourceFilesRef.current.delete(row.tempId);
+          return false;
+        }
+        return true;
+      }),
+    );
+  };
+
   return (
     <div className="space-y-5 text-xs">
+      <DuplicateCardsBanner catalog={catalog} onHashesUpdated={setVisualHashesVersion} />
+
       <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <label className="min-w-[200px] flex-1 space-y-1">
@@ -332,6 +395,22 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
 
         {staged.length > 0 && (
           <>
+            {stagedDuplicateMap.size > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/45 bg-rose-950/35 px-3.5 py-2.5 text-rose-100">
+                <span className="inline-flex items-center gap-2 font-bold">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                  {t("admin.batchDupesDetected", { count: stagedDuplicateMap.size })}
+                </span>
+                <button
+                  type="button"
+                  onClick={removeDuplicateStagedRows}
+                  className="rounded-lg border border-rose-400/50 bg-rose-500/20 px-3 py-1 font-extrabold text-rose-100 hover:bg-rose-500/35"
+                >
+                  {t("admin.removeDuplicateRowsBtn")}
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold text-white">{t("admin.stagedQueue", { count: staged.length })}</p>
               <div className="flex items-center gap-2">
@@ -360,19 +439,29 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
               <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
                 {virtualizer.getVirtualItems().map((vRow) => {
                   const item = staged[vRow.index];
+                  const dupeWarn = stagedDuplicateMap.get(item.tempId);
                   return (
                     <div
                       key={item.tempId}
-                      className="absolute left-0 top-0 flex w-full items-center gap-2.5 border-b border-white/[0.06] px-3 py-2"
+                      className={`absolute left-0 top-0 flex w-full items-center gap-2.5 border-b border-white/[0.06] px-3 py-2 ${
+                        dupeWarn ? "bg-rose-950/30" : ""
+                      }`}
                       style={{ height: `${vRow.size}px`, transform: `translateY(${vRow.start}px)` }}
                     >
                       <img src={item.previewUrl} alt="" className="h-14 w-24 shrink-0 rounded object-cover ring-1 ring-white/10" />
-                      <input
-                        value={item.name}
-                        onChange={(e) => updateRow(item.tempId, { name: e.target.value })}
-                        placeholder="Card name"
-                        className="min-w-[140px] flex-[1.2] rounded border border-white/10 bg-surface-900 px-2.5 py-1.5 text-white"
-                      />
+                      <div className="min-w-[140px] flex-[1.2] space-y-1">
+                        <input
+                          value={item.name}
+                          onChange={(e) => updateRow(item.tempId, { name: e.target.value })}
+                          placeholder="Card name"
+                          className="w-full rounded border border-white/10 bg-surface-900 px-2.5 py-1.5 text-white"
+                        />
+                        {dupeWarn && (
+                          <p className="truncate text-[10px] font-bold text-amber-300" title={dupeWarn}>
+                            ⚠ {dupeWarn}
+                          </p>
+                        )}
+                      </div>
                       <input
                         value={item.sourceLabel}
                         onChange={(e) => updateRow(item.tempId, { sourceLabel: e.target.value })}

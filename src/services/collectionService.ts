@@ -105,6 +105,7 @@ export const collectionService = {
 
     const now = Date.now();
     const visibleProfiles = profiles.filter((p) => {
+      if (p.is_invisible) return false;
       if (p.is_permanently_banned || p.is_leaderboard_permanently_banned) return false;
       if (p.game_banned_until && new Date(p.game_banned_until).getTime() > now) return false;
       if (p.leaderboard_banned_until && new Date(p.leaderboard_banned_until).getTime() > now) return false;
@@ -146,7 +147,7 @@ export const collectionService = {
     const byUser = new Map<string, CardOwnerEntry>();
     for (const copy of copies) {
       const profile = profileMap.get(copy.user_id);
-      if (!profile) continue;
+      if (!profile || profile.is_invisible) continue;
       const entry = byUser.get(copy.user_id) ?? { profile, totalCopies: 0, finishCounts: {} };
       entry.totalCopies += 1;
       const slug = finishSlugById.get(copy.finish_id) ?? "normal";

@@ -482,7 +482,9 @@ BEGIN
       VALUES (v_uid, v_card.id, v_finish.id, v_mint_number, v_card.rank, v_uid, 'pack')
       RETURNING id INTO v_user_card_id;
 
-      IF v_rarity.triggers_announcement AND v_profile.announce_rare_pulls THEN
+      IF v_rarity.triggers_announcement
+         AND v_profile.announce_rare_pulls
+         AND NOT COALESCE(v_profile.is_invisible, false) THEN
         INSERT INTO public.rare_pulls_feed (user_id, card_id, finish_id, rarity_id, mint_number)
         VALUES (v_uid, v_card.id, v_finish.id, v_rarity.id, v_mint_number);
       END IF;

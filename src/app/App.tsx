@@ -17,6 +17,7 @@ import { TradeBannedNotice } from "@/features/trading/TradeBannedNotice";
 import { useAuth } from "@/hooks/useAuth";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+import { accountSwitcherService } from "@/services/accountSwitcherService";
 import { sessionService } from "@/services/sessionService";
 import { soundService } from "@/services/soundService";
 import { streakService } from "@/services/streakService";
@@ -65,6 +66,13 @@ export function App() {
   useEffect(() => {
     soundService.setActiveSoundTheme(ownEquipped.soundPack?.soundTheme ?? "default");
   }, [ownEquipped.soundPack?.soundTheme]);
+
+  useEffect(() => {
+    if (!profile) return;
+    if (profile.role === "admin" || accountSwitcherService.hasAdminSavedAccount()) {
+      void accountSwitcherService.syncCurrentAccount(profile);
+    }
+  }, [profile]);
 
   useEffect(() => {
     if (!profile?.id) {
