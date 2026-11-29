@@ -193,6 +193,11 @@ export function OwnersModal({ card, catalog, currentUserId, onClose }: OwnersMod
                           <Shield className="h-2.5 w-2.5" />
                         </span>
                       )}
+                      {entry.profile.role === "helper" && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">
+                          <Shield className="h-2.5 w-2.5" />
+                        </span>
+                      )}
 
                       <span className="font-mono text-xs text-slate-400">{entry.totalCopies}×</span>
 

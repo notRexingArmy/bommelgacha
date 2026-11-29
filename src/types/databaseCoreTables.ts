@@ -206,6 +206,7 @@ type CardRequestsRow = {
   image_hash: string;
   image_dhash: string | null;
   status: "pending" | "approved" | "rejected";
+  was_reverted?: boolean;
   reviewed_by: string | null;
   reviewed_by_username: string | null;
   reviewed_by_role: string | null;

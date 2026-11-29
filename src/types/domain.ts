@@ -23,6 +23,7 @@ export interface CatalogSnapshot {
   finishes: FinishVariantRecord[];
   packTypes: PackTypeRecord[];
   cards: CardRecord[];
+  sourceUsers?: Record<string, string>;
   source: "supabase";
 }
 
@@ -392,6 +393,8 @@ export interface EconomyDashboardData {
   total_packs_opened: number;
   total_cards_owned: number;
   total_accepted_trades: number;
+  total_players?: number;
+  online_players?: number;
   total_active_players: number;
   unpulled_card_count: number;
   top_coin_holders: Array<{

@@ -55,6 +55,8 @@ export const CardFace = memo(function CardFace({
   const rarityName = language === "de" ? rarity.name_de : rarity.name_en;
   const badgeText = copyBadgeText ?? (copyCount && copyCount > 1 ? `×${copyCount}` : null);
   const hasIntenseFinish = !isUndiscovered && finish.tier_order >= 1;
+  const isBommelFinish = finish.slug === "bommel" || finish.tier_order >= 2;
+  const bommelCornerIconSrc = finish.badge_icon_url || "/bommel-finish-icon.png";
 
   return (
     <div
@@ -283,14 +285,25 @@ export const CardFace = memo(function CardFace({
         </div>
 
         <div className="relative z-20 mt-auto flex min-h-[28px] items-center justify-between gap-2 pt-2">
-          <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {isBommelFinish && (
+              <img
+                src={bommelCornerIconSrc}
+                alt="Bommel"
+                decoding="async"
+                draggable={false}
+                className={`${compact ? "h-7 w-7" : "h-9 w-9"} shrink-0 rounded-md object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] ${
+                  isUndiscovered ? "opacity-40 grayscale" : ""
+                }`}
+              />
+            )}
             {finish.tier_order >= 1 && finishFx.badgeLabel && (
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wider ${
                   isUndiscovered ? "bg-white/15 text-slate-300" : finishFx.badgeClassName
                 }`}
               >
-                {finish.badge_icon_url && (
+                {!isBommelFinish && finish.badge_icon_url && (
                   <img src={finish.badge_icon_url} alt="" decoding="async" className="h-3 w-3 object-contain" />
                 )}
                 {finishFx.badgeLabel}

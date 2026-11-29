@@ -20,6 +20,15 @@ export const notificationService = {
     if (error) throw error;
   },
 
+  async deleteOne(userId: string, notificationId: string): Promise<void> {
+    const { error } = await getSupabaseClient()
+      .from("notifications")
+      .delete()
+      .eq("id", notificationId)
+      .eq("user_id", userId);
+    if (error) throw error;
+  },
+
   async clearAll(userId: string): Promise<void> {
     const { error } = await getSupabaseClient()
       .from("notifications")

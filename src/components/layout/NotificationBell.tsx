@@ -58,7 +58,7 @@ export function NotificationBell({ userId }: { userId: string }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<NotificationCategory>("all");
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const { notifications, unreadCount, markAllRead, clearAll } = useNotifications(userId);
+  const { notifications, unreadCount, markAllRead, deleteNotification, clearAll } = useNotifications(userId);
 
   useClickOutside(containerRef, open, () => setOpen(false));
 
@@ -84,6 +84,7 @@ export function NotificationBell({ userId }: { userId: string }) {
   }, [notifications, filter]);
 
   const handleNotificationClick = (n: NotificationRecord) => {
+    deleteNotification(n.id);
     const payload =
       n.payload && typeof n.payload === "object" && !Array.isArray(n.payload)
         ? (n.payload as Record<string, unknown>)
@@ -188,28 +189,19 @@ export function NotificationBell({ userId }: { userId: string }) {
             </p>
           ) : (
             <ul className="bommel-scroll max-h-72 space-y-1.5 overflow-y-auto pr-1">
-              {filteredNotifications.map((n) => {
-                const clickable =
-                  n.type === "friend_request_received" ||
-                  n.type === "friend_request_accepted" ||
-                  n.type.startsWith("trade_") ||
-                  n.type === "badge_earned" ||
-                  n.type.startsWith("badge_");
-                return (
-                  <li key={n.id}>
-                    <button
-                      type="button"
-                      disabled={!clickable}
-                      onClick={() => handleNotificationClick(n)}
-                      className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                        n.is_read ? "bg-surface-800/40 text-slate-400" : "bg-amber-500/15 text-slate-100"
-                      } ${clickable ? "hover:bg-surface-800" : "cursor-default"}`}
-                    >
-                      {formatNotificationText(n, t, language)}
-                    </button>
-                  </li>
-                );
-              })}
+              {filteredNotifications.map((n) => (
+                <li key={n.id}>
+                  <button
+                    type="button"
+                    onClick={() => handleNotificationClick(n)}
+                    className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-surface-800 ${
+                      n.is_read ? "bg-surface-800/40 text-slate-400" : "bg-amber-500/15 text-slate-100"
+                    }`}
+                  >
+                    {formatNotificationText(n, t, language)}
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
         </div>

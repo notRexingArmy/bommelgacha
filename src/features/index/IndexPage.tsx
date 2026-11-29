@@ -71,7 +71,18 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
       })
       .filter((row): row is IndexRowData => {
         if (!row) return false;
-        if (q && !row.card.name.toLowerCase().includes(q) && !String(row.card.rank).includes(q) && !`#${row.card.rank}`.includes(q)) {
+        const sourceLabel = (row.card.source_label ?? "").toLowerCase();
+        const publisherName = (
+          row.card.source_user_id ? catalog.sourceUsers?.[row.card.source_user_id] ?? "" : ""
+        ).toLowerCase();
+        if (
+          q &&
+          !row.card.name.toLowerCase().includes(q) &&
+          !String(row.card.rank).includes(q) &&
+          !`#${row.card.rank}`.includes(q) &&
+          !sourceLabel.includes(q) &&
+          !publisherName.includes(q)
+        ) {
           return false;
         }
         if (filters.selectedRarities.length > 0 && !filters.selectedRarities.includes(row.rarity.id)) {
@@ -126,6 +137,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
       <VirtualizedIndexTable
         rows={rows}
         finishes={catalog.finishes}
+        sourceUsers={catalog.sourceUsers}
         onSelectCard={setDetailCard}
         onOpenOwners={setOwnersCard}
       />

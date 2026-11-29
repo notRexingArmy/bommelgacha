@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Coins, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cardRequestService } from "@/services/cardRequestService";
 import { gachaService } from "@/services/gachaService";
 import { useUiStore, type NavTab } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
@@ -31,8 +32,19 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     staleTime: 1000 * 30,
   });
 
-  const tabs: NavTab[] =
-    profile.role === "admin" || profile.role === "helper" ? [...BASE_TABS, "admin"] : BASE_TABS;
+  const isReviewer = profile.role === "admin" || profile.role === "helper";
+
+  const pendingRequestsQuery = useQuery({
+    queryKey: ["pending-card-requests-count"],
+    queryFn: () => cardRequestService.getPendingCount(),
+    enabled: isReviewer,
+    staleTime: 1000 * 15,
+    refetchInterval: 1000 * 30,
+  });
+
+  const pendingRequestCount = pendingRequestsQuery.data ?? 0;
+
+  const tabs: NavTab[] = isReviewer ? [...BASE_TABS, "admin"] : BASE_TABS;
   const packsStored = packStatus.data?.packs_stored ?? profile.packs_stored;
   const packCap = packStatus.data?.pack_cap ?? 10;
 
@@ -66,9 +78,12 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
             onClick={() => setActiveTab("home")}
             className="flex items-center gap-2 text-left"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-400 text-surface-950 shadow">
-              <Sparkles className="h-4 w-4" />
-            </span>
+            <img
+              src="/app-icon.png"
+              alt="Bommel Gacha"
+              draggable={false}
+              className="h-7 w-7 rounded-lg object-cover shadow"
+            />
             <span className="text-sm font-black tracking-tight text-white">
               Bommel <span className="text-amber-400">Gacha</span>
             </span>
@@ -82,13 +97,18 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
                   key={tab}
                   type="button"
                   onClick={() => setActiveTab(tab)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     active
                       ? "bg-white/10 text-white"
                       : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
                   }`}
                 >
-                  {tab === "admin" && profile.role === "helper" ? t("nav.helper") : t(`nav.${tab}`)}
+                  <span>{tab === "admin" && profile.role === "helper" ? t("nav.helper") : t(`nav.${tab}`)}</span>
+                  {tab === "admin" && pendingRequestCount > 0 && (
+                    <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
+                      {pendingRequestCount > 99 ? "99+" : pendingRequestCount}
+                    </span>
+                  )}
                 </button>
               );
             })}

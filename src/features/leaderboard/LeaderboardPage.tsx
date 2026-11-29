@@ -167,6 +167,11 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
                           <Shield className="h-2.5 w-2.5" /> ADMIN
                         </span>
                       )}
+                      {entry.profile.role === "helper" && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-extrabold text-cyan-300">
+                          <Shield className="h-2.5 w-2.5" /> HELPER
+                        </span>
+                      )}
                     </div>
                   </div>
 

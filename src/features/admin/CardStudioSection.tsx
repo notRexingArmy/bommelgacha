@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Edit3, Save, Search, Trash2, Upload, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowUpDown, CheckSquare, Edit3, Link2, Save, Search, Square, Trash2, Upload, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import {
@@ -11,6 +11,7 @@ import {
 import { computeCardDropProbability } from "@/features/collection/collectionUtils";
 import { useCardImage } from "@/hooks/useCardImage";
 import { adminService } from "@/services/adminService";
+import { cardRequestService } from "@/services/cardRequestService";
 import { catalogService } from "@/services/catalogService";
 import { storageService } from "@/services/storageService";
 import { useUiStore } from "@/stores/uiStore";
@@ -32,6 +33,15 @@ function ExistingMatchThumb({ card }: { card: CardRecord }) {
   );
 }
 
+function StudioRowThumb({ card }: { card: CardRecord }) {
+  const { src } = useCardImage(card, "thumb");
+  return src ? (
+    <img src={src} alt={card.name} className="h-8 w-14 shrink-0 rounded object-cover ring-1 ring-white/10" />
+  ) : (
+    <div className="h-8 w-14 shrink-0 rounded bg-surface-800" />
+  );
+}
+
 export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
@@ -41,6 +51,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [name, setName] = useState("");
   const [rarityId, setRarityId] = useState(catalog.rarities[0]?.id ?? "");
   const [rankInput, setRankInput] = useState("");
+  const [sourceUserId, setSourceUserId] = useState("");
   const [sourceLabel, setSourceLabel] = useState("");
   const [description, setDescription] = useState("");
   const [borderColor, setBorderColor] = useState("#38bdf8");
@@ -70,6 +81,12 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [visualHashesVersion, setVisualHashesVersion] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [sourceGroupFilter, setSourceGroupFilter] = useState<string>("__all__");
+  const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
+  const [bulkPublisherValue, setBulkPublisherValue] = useState<string>("__keep__");
+  const [bulkSourceMode, setBulkSourceMode] = useState<"account" | "custom" | "keep">("account");
+  const [bulkSourceLabel, setBulkSourceLabel] = useState("");
+  const [bulkStatusMsg, setBulkStatusMsg] = useState<string | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
 
@@ -91,11 +108,18 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     };
   }, [rawFile, fitMode, zoom, offsetX, offsetY]);
 
+  const profilesQuery = useQuery({
+    queryKey: ["card-source-profile-options"],
+    queryFn: () => cardRequestService.listProfileOptions(),
+    staleTime: 1000 * 60 * 5,
+  });
+
   const resetForm = () => {
     setEditingCard(null);
     setName("");
     setRarityId(catalog.rarities[0]?.id ?? "");
     setRankInput("");
+    setSourceUserId("");
     setSourceLabel("");
     setDescription("");
     setBorderColor("#38bdf8");
@@ -121,6 +145,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     setName(card.name);
     setRarityId(card.rarity_id);
     setRankInput(String(card.rank));
+    setSourceUserId(card.source_user_id ?? "");
     setSourceLabel(card.source_label ?? "");
     setDescription(card.description ?? "");
     const existingStyle = extractCardCustomStyle(card);
@@ -208,6 +233,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         name: name.trim(),
         rarity_id: rarityId,
         rank: rankInput ? Number(rankInput) : null,
+        source_user_id: sourceUserId || null,
         source_label: sourceLabel.trim() || null,
         description: description.trim() || null,
         image_path: imagePath,
@@ -231,6 +257,20 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     },
   });
 
+  const rebalanceRanksMutation = useMutation({
+    mutationFn: () => adminService.rebalanceCardRanks(),
+    onSuccess: (count) => {
+      catalogService.clearCache();
+      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+      setSavedMsg(
+        language === "de"
+          ? `${count} Kartenränge sauber nach Seltenheit neu sortiert.`
+          : `Re-sorted ${count} card ranks cleanly by rarity.`,
+      );
+    },
+  });
+
   const deleteCardMutation = useMutation({
     mutationFn: (vars: { id: string; reason: string }) => adminService.deleteCard(vars.id, vars.reason),
     onSuccess: (_data, vars) => {
@@ -248,7 +288,70 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     },
   });
 
+  const bulkSourceMutation = useMutation({
+    mutationFn: async () => {
+      const ids = Array.from(selectedCardIds);
+      if (ids.length === 0) return 0;
+      const updatePublisher = bulkPublisherValue !== "__keep__";
+      const sourceUserId =
+        bulkPublisherValue === "__keep__" || bulkPublisherValue === "__clear__" ? null : bulkPublisherValue;
+      const updateSourceLabel = bulkSourceMode !== "keep";
+      const sourceLabel = bulkSourceMode === "custom" ? bulkSourceLabel.trim() || null : null;
+      return adminService.bulkUpdateCardSources({
+        cardIds: ids,
+        sourceUserId,
+        sourceLabel,
+        updatePublisher,
+        updateSourceLabel,
+      });
+    },
+    onSuccess: (count) => {
+      setSelectedCardIds(new Set());
+      setBulkStatusMsg(
+        language === "de"
+          ? `Quelle & Veröffentlicher für ${count} Karten aktualisiert.`
+          : `Updated source & publisher for ${count} cards.`,
+      );
+      catalogService.clearCache();
+      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+    },
+  });
+
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+
+  const sourceGroups = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; count: number; unlinkedCount: number }>();
+    let unlinkedTotal = 0;
+    let noSourceTotal = 0;
+    for (const c of catalog.cards) {
+      if (!c.source_user_id) unlinkedTotal += 1;
+      const pub = c.source_user_id ? catalog.sourceUsers?.[c.source_user_id] ?? "" : "";
+      const rawLabel = (c.source_label ?? "").trim() || pub.trim();
+      if (!rawLabel) {
+        noSourceTotal += 1;
+        continue;
+      }
+      const normKey = rawLabel.toLowerCase();
+      const existing = map.get(normKey);
+      if (existing) {
+        existing.count += 1;
+        if (!c.source_user_id) existing.unlinkedCount += 1;
+      } else {
+        map.set(normKey, {
+          key: normKey,
+          label: rawLabel,
+          count: 1,
+          unlinkedCount: c.source_user_id ? 0 : 1,
+        });
+      }
+    }
+    return {
+      groups: Array.from(map.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+      unlinkedTotal,
+      noSourceTotal,
+    };
+  }, [catalog.cards, catalog.sourceUsers]);
 
   const uploadDuplicateMatches = useMemo(() => {
     if (!normalized && !name.trim()) return [];
@@ -265,14 +368,61 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
 
   const filteredCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return catalog.cards;
-    return catalog.cards.filter(
-      (c) =>
+    return catalog.cards.filter((c) => {
+      const pub = c.source_user_id ? catalog.sourceUsers?.[c.source_user_id] ?? "" : "";
+      const effSource = ((c.source_label ?? "").trim() || pub.trim()).toLowerCase();
+      if (sourceGroupFilter === "__unlinked__" && c.source_user_id) return false;
+      if (sourceGroupFilter === "__none__" && effSource !== "") return false;
+      if (
+        sourceGroupFilter !== "__all__" &&
+        sourceGroupFilter !== "__unlinked__" &&
+        sourceGroupFilter !== "__none__" &&
+        effSource !== sourceGroupFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         c.name.toLowerCase().includes(q) ||
         String(c.rank).includes(q) ||
-        (c.source_label ?? "").toLowerCase().includes(q),
-    );
-  }, [catalog.cards, searchQuery]);
+        (c.source_label ?? "").toLowerCase().includes(q) ||
+        pub.toLowerCase().includes(q)
+      );
+    });
+  }, [catalog.cards, catalog.sourceUsers, searchQuery, sourceGroupFilter]);
+
+  const toggleCardSelected = (id: string) => {
+    setSelectedCardIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    setSelectedCardIds(new Set(filteredCards.map((c) => c.id)));
+  };
+
+  const clearSelection = () => {
+    setSelectedCardIds(new Set());
+  };
+
+  const selectSourceGroup = (groupKey: string) => {
+    setSourceGroupFilter(groupKey);
+    setBulkStatusMsg(null);
+    if (groupKey === "__all__") return;
+    const matchingIds = catalog.cards
+      .filter((c) => {
+        const pub = c.source_user_id ? catalog.sourceUsers?.[c.source_user_id] ?? "" : "";
+        const effSource = ((c.source_label ?? "").trim() || pub.trim()).toLowerCase();
+        if (groupKey === "__unlinked__") return !c.source_user_id;
+        if (groupKey === "__none__") return effSource === "";
+        return effSource === groupKey;
+      })
+      .map((c) => c.id);
+    setSelectedCardIds(new Set(matchingIds));
+  };
 
   const activeRarity = catalog.rarities.find((r) => r.id === rarityId) ?? catalog.rarities[0];
   const activeFinish = catalog.finishes.find((f) => f.id === previewFinishId) ?? catalog.finishes[0];
@@ -294,8 +444,10 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     rank: rankInput ? Number(rankInput) : catalog.cards.length + 1,
     name: name || "Card Preview",
     rarity_id: rarityId,
-    source_user_id: null,
-    source_label: sourceLabel || "Admin",
+    source_user_id: sourceUserId || null,
+    source_label:
+      sourceLabel ||
+      (sourceUserId ? (profilesQuery.data ?? []).find((p) => p.id === sourceUserId)?.username ?? "Admin" : "Admin"),
     description: description || null,
     image_path: editingCard?.image_path ?? "preview",
     image_hash: normalized?.hash ?? editingCard?.image_hash ?? "preview",
@@ -421,10 +573,38 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-400">Source Username / Label</span>
+              <span className="text-slate-400">
+                {language === "de" ? "Veröffentlicht von (Account)" : "Published by (Account)"}
+              </span>
+              <select
+                value={sourceUserId}
+                onChange={(e) => setSourceUserId(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+              >
+                <option value="">{language === "de" ? "— Kein Account —" : "— No Account —"}</option>
+                {(profilesQuery.data ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.username}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 sm:col-span-2">
+              <span className="text-slate-400">
+                {language === "de"
+                  ? "Quelle (optional — Standard: Accountname)"
+                  : "Source Name (optional — defaults to account)"}
+              </span>
               <input
                 value={sourceLabel}
                 onChange={(e) => setSourceLabel(e.target.value)}
+                placeholder={
+                  sourceUserId
+                    ? (profilesQuery.data ?? []).find((p) => p.id === sourceUserId)?.username ?? ""
+                    : language === "de"
+                      ? "z. B. Spielername oder Quelle"
+                      : "e.g. username or custom source"
+                }
                 className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
               />
             </label>
@@ -801,9 +981,26 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
 
       <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-extrabold text-white">
-            Manage Active Cards ({catalog.cards.length})
-          </h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="text-sm font-extrabold text-white">
+              Manage Active Cards ({catalog.cards.length})
+            </h3>
+            <button
+              type="button"
+              disabled={rebalanceRanksMutation.isPending}
+              onClick={() => rebalanceRanksMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+            >
+              <ArrowUpDown className="h-3 w-3" />
+              {rebalanceRanksMutation.isPending
+                ? language === "de"
+                  ? "Sortiere..."
+                  : "Sorting..."
+                : language === "de"
+                  ? "Ränge nach Seltenheit fixen"
+                  : "Fix Ranks by Rarity"}
+            </button>
+          </div>
           <div className="relative min-w-[240px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
@@ -815,23 +1012,257 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
           </div>
         </div>
 
+        <div className="space-y-2 rounded-xl border border-white/[0.07] bg-surface-950/70 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+              <Users className="h-3.5 w-3.5 text-amber-400" />
+              {language === "de"
+                ? "Nach Quelle filtern & massenauswählen"
+                : "Filter & Mass-Select by Source"}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={selectAllVisible}
+                disabled={filteredCards.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+              >
+                <CheckSquare className="h-3 w-3 text-amber-300" />
+                {language === "de"
+                  ? `Alle sichtbaren auswählen (${filteredCards.length})`
+                  : `Select All Visible (${filteredCards.length})`}
+              </button>
+              {selectedCardIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-400 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                  {language === "de" ? "Auswahl aufheben" : "Clear"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="bommel-scroll flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSourceGroupFilter("__all__");
+                setBulkStatusMsg(null);
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                sourceGroupFilter === "__all__"
+                  ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                  : "border-white/10 bg-surface-900 text-slate-300 hover:text-white"
+              }`}
+            >
+              {language === "de" ? "Alle" : "All"} ({catalog.cards.length})
+            </button>
+            {sourceGroups.unlinkedTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => selectSourceGroup("__unlinked__")}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                  sourceGroupFilter === "__unlinked__"
+                    ? "border-rose-400/60 bg-rose-500/20 text-rose-200"
+                    : "border-rose-500/25 bg-surface-900 text-rose-300 hover:border-rose-400/50"
+                }`}
+              >
+                {language === "de" ? "Ohne Account" : "Unlinked"} ({sourceGroups.unlinkedTotal})
+              </button>
+            )}
+            {sourceGroups.noSourceTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => selectSourceGroup("__none__")}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                  sourceGroupFilter === "__none__"
+                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                    : "border-white/10 bg-surface-900 text-slate-400 hover:text-white"
+                }`}
+              >
+                {language === "de" ? "(Keine Quelle)" : "(No Source)"} ({sourceGroups.noSourceTotal})
+              </button>
+            )}
+            {sourceGroups.groups.map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => selectSourceGroup(g.key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  sourceGroupFilter === g.key
+                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                    : "border-white/10 bg-surface-900 text-slate-300 hover:text-white"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    g.unlinkedCount === 0 ? "bg-emerald-400" : "bg-amber-400"
+                  }`}
+                />
+                <span>{g.label}</span>
+                <span className="font-mono text-[10px] opacity-75">({g.count})</span>
+              </button>
+            ))}
+          </div>
+
+          {selectedCardIds.size > 0 && (
+            <div className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-amber-200">
+                  {language === "de"
+                    ? `${selectedCardIds.size} Karten ausgewählt — Quelle & Veröffentlicher ändern`
+                    : `${selectedCardIds.size} cards selected — Bulk Edit Source & Publisher`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-300">
+                    {language === "de" ? "Veröffentlicht von (Account)" : "Published by (Account)"}
+                  </span>
+                  <select
+                    value={bulkPublisherValue}
+                    onChange={(e) => setBulkPublisherValue(e.target.value)}
+                    className="w-full rounded-lg border border-white/15 bg-surface-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="__keep__">
+                      {language === "de" ? "— Unverändert lassen —" : "— Keep unchanged —"}
+                    </option>
+                    <option value="__clear__">
+                      {language === "de" ? "— Account entfernen —" : "— Clear Account —"}
+                    </option>
+                    {(profilesQuery.data ?? []).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.username}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-300">
+                    {language === "de" ? "Quellen-Modus" : "Source Mode"}
+                  </span>
+                  <select
+                    value={bulkSourceMode}
+                    onChange={(e) => setBulkSourceMode(e.target.value as "account" | "custom" | "keep")}
+                    className="w-full rounded-lg border border-white/15 bg-surface-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="account">
+                      {language === "de"
+                        ? "Account als Quelle nutzen (klickbar)"
+                        : "Use Account as Source (clickable)"}
+                    </option>
+                    <option value="custom">
+                      {language === "de" ? "Eigener Quellenname" : "Custom Source Name"}
+                    </option>
+                    <option value="keep">
+                      {language === "de" ? "Quelle unverändert lassen" : "Keep Source unchanged"}
+                    </option>
+                  </select>
+                </label>
+
+                {bulkSourceMode === "custom" ? (
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-300">
+                      {language === "de" ? "Eigener Quellenname" : "Custom Source Name"}
+                    </span>
+                    <input
+                      value={bulkSourceLabel}
+                      onChange={(e) => setBulkSourceLabel(e.target.value)}
+                      placeholder={language === "de" ? "z. B. YouTube, Stream..." : "e.g. YouTube, Stream..."}
+                      className="w-full rounded-lg border border-white/15 bg-surface-950 px-2.5 py-1.5 text-white"
+                    />
+                  </label>
+                ) : (
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={
+                        bulkSourceMutation.isPending ||
+                        (bulkPublisherValue === "__keep__" && bulkSourceMode === "keep")
+                      }
+                      onClick={() => bulkSourceMutation.mutate()}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-extrabold text-surface-950 hover:bg-amber-400 disabled:opacity-45"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      {bulkSourceMutation.isPending
+                        ? language === "de"
+                          ? "Wird gespeichert..."
+                          : "Applying..."
+                        : language === "de"
+                          ? `Auf ${selectedCardIds.size} Karten anwenden`
+                          : `Apply to ${selectedCardIds.size} Cards`}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {bulkSourceMode === "custom" && (
+                <button
+                  type="button"
+                  disabled={bulkSourceMutation.isPending}
+                  onClick={() => bulkSourceMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 font-extrabold text-surface-950 hover:bg-amber-400 disabled:opacity-45"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  {bulkSourceMutation.isPending
+                    ? language === "de"
+                      ? "Wird gespeichert..."
+                      : "Applying..."
+                    : language === "de"
+                      ? `Auf ${selectedCardIds.size} Karten anwenden`
+                      : `Apply to ${selectedCardIds.size} Cards`}
+                </button>
+              )}
+
+              {bulkSourceMutation.error && (
+                <p className="text-rose-300">{bulkSourceMutation.error.message}</p>
+              )}
+            </div>
+          )}
+
+          {bulkStatusMsg && <p className="text-emerald-300">{bulkStatusMsg}</p>}
+        </div>
+
         {deleteCardMutation.error && (
           <p className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-rose-200">
             {deleteCardMutation.error.message}
           </p>
         )}
 
-        <div className="bommel-scroll max-h-[360px] space-y-1.5 overflow-y-auto pr-1">
+        <div className="bommel-scroll max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
           {filteredCards.map((card) => {
             const rarity = rarityMap.get(card.rarity_id);
             const isDeleting = deleteTargetId === card.id;
+            const isSelected = selectedCardIds.has(card.id);
+            const publisherName = card.source_user_id ? catalog.sourceUsers?.[card.source_user_id] ?? null : null;
             return (
               <div
                 key={card.id}
-                className="space-y-2 rounded-xl border border-white/[0.06] bg-surface-950/70 px-3 py-2"
+                className={`space-y-2 rounded-xl border px-3 py-2 transition ${
+                  isSelected
+                    ? "border-amber-400/55 bg-amber-500/10"
+                    : "border-white/[0.06] bg-surface-950/70"
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleCardSelected(card.id)}
+                      className="shrink-0 text-slate-400 hover:text-amber-300"
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="h-4 w-4 text-amber-400" />
+                      ) : (
+                        <Square className="h-4 w-4" />
+                      )}
+                    </button>
+                    <StudioRowThumb card={card} />
                     <span className="font-mono font-bold text-slate-400">#{card.rank}</span>
                     <span className="truncate font-bold text-white">{card.name}</span>
                     {rarity && (
@@ -839,8 +1270,20 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
                         {language === "de" ? rarity.name_de : rarity.name_en}
                       </span>
                     )}
-                    {card.source_label && (
-                      <span className="truncate text-[11px] text-slate-400">· {card.source_label}</span>
+                    {(card.source_label || publisherName) && (
+                      <span className="truncate text-[11px] text-slate-400">
+                        · {card.source_label || publisherName}
+                      </span>
+                    )}
+                    {publisherName ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                        <Link2 className="h-2.5 w-2.5" />
+                        {publisherName}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded bg-surface-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                        {language === "de" ? "Kein Account" : "Unlinked"}
+                      </span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">

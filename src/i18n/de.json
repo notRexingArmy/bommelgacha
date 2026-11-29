@@ -564,7 +564,7 @@
     "title": "Index",
     "subtitle": "{{count}} Karten · Katalog v{{version}}",
     "searchLabel": "Suchen",
-    "search": "Name oder Rang",
+    "search": "Name, Rang oder Quelle",
     "sortLabel": "Sortieren",
     "ownershipLabel": "Besitz",
     "variantLabel": "Variante",

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LogIn, Sparkles } from "lucide-react";
+import { LogIn } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { authService } from "@/services/authService";
 
@@ -32,9 +32,12 @@ export function LoginScreen({ externalError, onStartLogin }: LoginScreenProps) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface-950 p-6">
       <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-surface-900 p-6 text-center shadow-2xl">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white">
-          <Sparkles className="h-6 w-6" />
-        </div>
+        <img
+          src="/app-icon.png"
+          alt={t("app.title")}
+          draggable={false}
+          className="mx-auto h-14 w-14 rounded-xl object-cover shadow-lg"
+        />
         <h1 className="mt-4 text-xl font-extrabold text-white">{t("app.title")}</h1>
         <p className="mt-2 text-xs text-slate-400">{t("auth.tagline")}</p>
 

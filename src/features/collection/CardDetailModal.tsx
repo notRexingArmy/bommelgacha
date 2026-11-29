@@ -234,23 +234,73 @@ export function CardDetailModal({
                 {earliestObtainedRank ? `#${earliestObtainedRank}` : "—"}
               </dd>
 
-              <dt className="text-slate-400">{t("collection.cardFrom")}</dt>
+              <dt className="text-slate-400">{language === "de" ? "Quelle" : "Source"}</dt>
               <dd className="font-semibold text-white">
-                {card.source_user_id ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      openProfile(card.source_user_id!);
-                    }}
-                    className="text-amber-300 hover:underline"
-                  >
-                    {card.source_label ?? "Profile"}
-                  </button>
-                ) : (
-                  <span>{card.source_label ?? "—"}</span>
-                )}
+                {(() => {
+                  const publisherName = card.source_user_id
+                    ? catalog.sourceUsers?.[card.source_user_id] ?? null
+                    : null;
+                  const customSource = card.source_label?.trim() || null;
+                  const sourceMatchesAccount =
+                    Boolean(card.source_user_id) &&
+                    (!customSource ||
+                      (publisherName !== null && customSource.toLowerCase() === publisherName.toLowerCase()));
+                  if (sourceMatchesAccount && card.source_user_id) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          openProfile(card.source_user_id!);
+                        }}
+                        className="text-amber-300 hover:underline"
+                      >
+                        {publisherName ?? customSource ?? "Profile"}
+                      </button>
+                    );
+                  }
+                  const matchedAccountEntry = customSource
+                    ? Object.entries(catalog.sourceUsers ?? {}).find(
+                        ([, uname]) => uname.toLowerCase() === customSource.toLowerCase(),
+                      )
+                    : undefined;
+                  if (matchedAccountEntry) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          openProfile(matchedAccountEntry[0]);
+                        }}
+                        className="text-amber-300 hover:underline"
+                      >
+                        {matchedAccountEntry[1]}
+                      </button>
+                    );
+                  }
+                  return <span>{customSource ?? publisherName ?? "—"}</span>;
+                })()}
               </dd>
+
+              {card.source_user_id && (
+                <>
+                  <dt className="text-slate-400">
+                    {language === "de" ? "Veröffentlicht von" : "Published by"}
+                  </dt>
+                  <dd className="font-semibold text-white">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        openProfile(card.source_user_id!);
+                      }}
+                      className="text-amber-300 hover:underline"
+                    >
+                      {catalog.sourceUsers?.[card.source_user_id] ?? card.source_label ?? "Profile"}
+                    </button>
+                  </dd>
+                </>
+              )}
             </dl>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">

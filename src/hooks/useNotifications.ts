@@ -18,6 +18,20 @@ export function useNotifications(userId: string | undefined) {
     },
   });
 
+  const deleteOne = useMutation({
+    mutationFn: (notificationId: string) => notificationService.deleteOne(userId!, notificationId),
+    onMutate: (notificationId) => {
+      queryClient.setQueryData(
+        ["notifications", userId],
+        (prev: Awaited<ReturnType<typeof notificationService.list>> | undefined) =>
+          (prev ?? []).filter((n) => n.id !== notificationId),
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["notifications", userId] });
+    },
+  });
+
   const clearAll = useMutation({
     mutationFn: () => notificationService.clearAll(userId!),
     onSuccess: () => {
@@ -31,6 +45,7 @@ export function useNotifications(userId: string | undefined) {
     notifications: query.data ?? [],
     unreadCount,
     markAllRead: () => markAllRead.mutate(),
+    deleteNotification: (id: string) => deleteOne.mutate(id),
     clearAll: () => clearAll.mutate(),
   };
 }

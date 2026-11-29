@@ -628,7 +628,7 @@
     "title": "Index",
     "subtitle": "{{count}} cards · Catalog v{{version}}",
     "searchLabel": "Search",
-    "search": "Name or rank",
+    "search": "Name, rank, or source",
     "sortLabel": "Sort",
     "ownershipLabel": "Ownership",
     "variantLabel": "Variant",

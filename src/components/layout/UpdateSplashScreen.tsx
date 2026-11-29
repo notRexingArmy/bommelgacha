@@ -1,4 +1,4 @@
-import { AlertTriangle, Download, RefreshCw, Sparkles } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { UpdaterPhase } from "@/hooks/useAppUpdater";
 
@@ -61,21 +61,18 @@ export function UpdateSplashScreen({
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-surface-950 p-6">
       <section className="flex w-full max-w-md flex-col items-center rounded-3xl border border-slate-800/90 bg-surface-900 p-8 text-center shadow-2xl">
-        <div
-          className={`flex h-14 w-14 items-center justify-center rounded-2xl shadow-lg ${
-            isError
-              ? "border border-rose-500/40 bg-rose-500/15 text-rose-300"
-              : "bg-gradient-to-br from-indigo-500 via-fuchsia-500 to-amber-400 text-white"
-          }`}
-        >
-          {isError ? (
+        {isError ? (
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-500/40 bg-rose-500/15 text-rose-300 shadow-lg">
             <AlertTriangle className="h-7 w-7" />
-          ) : isDownloading || isInstalling ? (
-            <Download className="h-7 w-7" />
-          ) : (
-            <Sparkles className="h-7 w-7" />
-          )}
-        </div>
+          </div>
+        ) : (
+          <img
+            src="/app-icon.png"
+            alt={t("app.title")}
+            draggable={false}
+            className="h-14 w-14 rounded-2xl object-cover shadow-lg"
+          />
+        )}
 
         <h1 className="mt-4 text-xl font-black tracking-tight text-white">{t("app.title")}</h1>
 

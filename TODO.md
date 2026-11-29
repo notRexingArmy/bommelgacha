@@ -6,7 +6,6 @@
 
 ## KNOWN BUGS / CHANGES NEEDED
 
-- add a bommel picture at the bottom left of bommel finishes
 
 
 ## Roadmap
@@ -27,9 +26,8 @@
 - [ ] Add optional per-card audio clips (`cards.audio_path`) playback in `CardDetailModal`.
 - [ ] Daily/Weekly Quests
 - [ ] Live events (e.g. 2× HOLO weekend) with an active event banner on the Home screen.
-- [x] Option to add cards ingame, request cards
-  - admin has to confirm it, can change aspects of it still, like name, rarity etc (make a Helper Role that can access this as well, but it logs accepted cards, when they were accepted and by whom)
 - [ ] Rare Pulls webhook for discord
+- be able to put in a birthday so you get smth special on it maybe?
 
 
 ### v1.3 — Minigames & Community Submissions
@@ -39,7 +37,6 @@
   - [ ] Autocomplete text input supporting rank lookup (so players don't need to recall full names from memory).
   - [ ] Trivia streak badge.
 - [ ] **"Higher or Lower"** minigame (no-reward casual mode guessing if the next card is ranked higher or lower than the previous one).
-- [ ] In-app community card submission box.
 
 ### v1.4 — Security, Infrastructure & Admin Analytics
 - [ ] Short-lived signed URLs + Cloudflare R2 storage toggle.

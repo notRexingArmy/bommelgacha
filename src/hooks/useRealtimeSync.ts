@@ -217,6 +217,11 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
         scheduleInvalidate("bug-reports", ["bug-reports"], 250);
         scheduleInvalidate("admin-reports", ["admin-reports"], 250);
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "card_requests" }, () => {
+        scheduleInvalidate("pending-card-requests-count", ["pending-card-requests-count"], 150);
+        scheduleInvalidate("admin-card-requests", ["admin-card-requests"], 200);
+        scheduleInvalidate("my-card-requests", ["my-card-requests"], 200);
+      })
       .on("postgres_changes", { event: "*", schema: "public", table: "admin_audit_logs" }, () => {
         scheduleInvalidate("admin-audit-logs", ["admin-audit-logs"], 300);
       })

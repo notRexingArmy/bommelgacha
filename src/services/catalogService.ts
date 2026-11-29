@@ -1,7 +1,7 @@
 import type { CatalogSnapshot } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
-const CACHE_KEY = "bommel_catalog_cache_v1";
+const CACHE_KEY = "bommel_catalog_cache_v2";
 
 function readLocalCache(): CatalogSnapshot | null {
   try {
@@ -52,12 +52,38 @@ export const catalogService = {
     if (packTypesRes.error) throw packTypesRes.error;
     if (cardsRes.error) throw cardsRes.error;
 
+    const sourceUserIds = Array.from(
+      new Set(
+        cardsRes.data
+          .map((c) => c.source_user_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const sourceUsers: Record<string, string> = {};
+    if (sourceUserIds.length > 0) {
+      const { data: sourceProfiles } = await supabase
+        .from("profiles")
+        .select("id, username")
+        .in("id", sourceUserIds);
+      for (const p of sourceProfiles ?? []) {
+        sourceUsers[p.id] = p.username;
+      }
+    }
+
+    const hydratedCards = cardsRes.data.map((card) => {
+      if (!card.source_label && card.source_user_id && sourceUsers[card.source_user_id]) {
+        return { ...card, source_label: sourceUsers[card.source_user_id] };
+      }
+      return card;
+    });
+
     const snapshot: CatalogSnapshot = {
       catalogVersion: remoteVersion,
       rarities: raritiesRes.data,
       finishes: finishesRes.data,
       packTypes: packTypesRes.data,
-      cards: cardsRes.data,
+      cards: hydratedCards,
+      sourceUsers,
       source: "supabase",
     };
 

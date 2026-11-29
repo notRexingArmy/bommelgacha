@@ -82,6 +82,7 @@ export function TradeDetailView({
           if (!card || !rarity || !finish) return null;
           const delta = computeCardScoreDelta(card.id, finish.id, myCards, catalog, side === "give" ? "lose" : "gain");
           const owned = myCountByCard.get(card.id) ?? 0;
+          const isNewForMe = side === "get" && owned === 0;
           const pill =
             side === "give"
               ? owned > 1
@@ -107,7 +108,9 @@ export function TradeDetailView({
                 className={`rounded-md border px-2 py-1 text-center text-[11px] font-semibold ${
                   side === "give"
                     ? "border-sky-400/35 bg-sky-500/10 text-sky-200"
-                    : "border-white/10 bg-surface-950/70 text-slate-300"
+                    : isNewForMe
+                      ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
+                      : "border-white/10 bg-surface-950/70 text-slate-300"
                 }`}
               >
                 {pill}

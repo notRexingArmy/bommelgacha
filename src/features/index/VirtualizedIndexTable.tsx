@@ -70,16 +70,19 @@ function finishPillClass(finish: FinishVariantRecord): string {
 export function VirtualizedIndexTable({
   rows,
   finishes,
+  sourceUsers,
   onSelectCard,
   onOpenOwners,
 }: {
   rows: IndexRowData[];
   finishes: FinishVariantRecord[];
+  sourceUsers?: Record<string, string>;
   onSelectCard: (card: CardRecord) => void;
   onOpenOwners: (card: CardRecord) => void;
 }) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
+  const openProfile = useUiStore((s) => s.openProfile);
   const parentRef = useRef<HTMLDivElement | null>(null);
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
 
@@ -192,7 +195,49 @@ export function VirtualizedIndexTable({
 
                 <div className="flex min-w-0 items-center gap-3.5 px-4">
                   <CardThumb card={row.card} />
-                  <span className="truncate text-sm font-bold text-white">{row.card.name}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-bold text-white">{row.card.name}</div>
+                    {(() => {
+                      const pub = row.card.source_user_id ? sourceUsers?.[row.card.source_user_id] ?? null : null;
+                      const src = row.card.source_label?.trim() || pub;
+                      if (!src) return null;
+                      const showPub = Boolean(pub && src.toLowerCase() !== pub.toLowerCase());
+                      const srcIsAccount = Boolean(row.card.source_user_id && !showPub);
+                      return (
+                        <div className="flex min-w-0 items-center gap-1 truncate text-[11px] text-slate-400">
+                          {srcIsAccount && row.card.source_user_id ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openProfile(row.card.source_user_id!);
+                              }}
+                              className="truncate text-amber-300/90 hover:text-amber-200 hover:underline"
+                            >
+                              {src}
+                            </button>
+                          ) : (
+                            <span className="truncate">{src}</span>
+                          )}
+                          {showPub && row.card.source_user_id && (
+                            <>
+                              <span className="shrink-0 text-slate-600">·</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openProfile(row.card.source_user_id!);
+                                }}
+                                className="truncate text-amber-300/90 hover:text-amber-200 hover:underline"
+                              >
+                                {pub}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </div>
 
                 <span

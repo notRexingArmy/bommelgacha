@@ -15,10 +15,22 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
 
-function SignedRequestThumb({ imagePath, alt }: { imagePath: string; alt: string }) {
+function SignedRequestThumb({
+  imagePath,
+  alt,
+  language = "en",
+}: {
+  imagePath: string;
+  alt: string;
+  language?: "en" | "de";
+}) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!imagePath) {
+      setUrl(null);
+      return;
+    }
     let active = true;
     void storageService
       .createSignedCardUrl(imagePath, 600)
@@ -33,7 +45,11 @@ function SignedRequestThumb({ imagePath, alt }: { imagePath: string; alt: string
 
   return (
     <div className="aspect-video w-28 shrink-0 overflow-hidden rounded-lg bg-surface-900 ring-1 ring-white/10">
-      {url ? (
+      {!imagePath ? (
+        <div className="flex h-full w-full items-center justify-center bg-surface-950 px-1.5 text-center text-[10px] font-semibold text-slate-500">
+          {language === "de" ? "Abgelaufen (>7T)" : "Expired (>7d)"}
+        </div>
+      ) : url ? (
         <img src={url} alt={alt} className="h-full w-full object-cover" />
       ) : (
         <div className="h-full w-full animate-pulse bg-surface-800" />
@@ -54,7 +70,7 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
   const [tab, setTab] = useState<"submit" | "mine">("submit");
   const [name, setName] = useState("");
   const [suggestedRarityId, setSuggestedRarityId] = useState("");
-  const [sourceLabel, setSourceLabel] = useState(profile.username);
+  const [sourceLabel, setSourceLabel] = useState("");
 
   const [rawFile, setRawFile] = useState<File | null>(null);
   const [normalized, setNormalized] = useState<{
@@ -110,7 +126,7 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
         userId: profile.id,
         name: name.trim(),
         suggestedRarityId,
-        sourceLabel: sourceLabel.trim() || profile.username,
+        sourceLabel: sourceLabel.trim() || null,
         description: null,
         blob: normalized.blob,
         imageHash: normalized.hash,
@@ -125,11 +141,12 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
         "success",
       );
       setName("");
-      setSourceLabel(profile.username);
+      setSourceLabel("");
       setRawFile(null);
       setNormalized(null);
       void queryClient.invalidateQueries({ queryKey: ["my-card-requests", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["admin-card-requests"] });
+      void queryClient.invalidateQueries({ queryKey: ["pending-card-requests-count"] });
       setTab("mine");
     },
   });
@@ -282,11 +299,14 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
 
                   <label className="space-y-1 sm:col-span-2">
                     <span className="text-slate-400">
-                      {language === "de" ? "Quelle / Ersteller-Label" : "Source / Credit Label"}
+                      {language === "de"
+                        ? `Quelle (optional — Standard: dein Account „${profile.username}“)`
+                        : `Source Name (optional — defaults to your account "${profile.username}")`}
                     </span>
                     <input
                       value={sourceLabel}
                       maxLength={60}
+                      placeholder={profile.username}
                       onChange={(e) => setSourceLabel(e.target.value)}
                       className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
                     />
@@ -396,7 +416,7 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
                       key={req.id}
                       className="flex flex-wrap items-center gap-4 rounded-xl border border-white/[0.08] bg-surface-900 p-3.5"
                     >
-                      <SignedRequestThumb imagePath={req.image_path} alt={req.name} />
+                      <SignedRequestThumb imagePath={req.image_path} alt={req.name} language={language} />
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-white">

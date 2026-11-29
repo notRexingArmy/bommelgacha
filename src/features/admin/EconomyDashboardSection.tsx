@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
@@ -12,18 +13,44 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { adminService } from "@/services/adminService";
+import { getSupabaseClient } from "@/services/supabaseClient";
+import { usePresenceStore } from "@/stores/presenceStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot } from "@/types/domain";
 
-export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot }) {
+export function EconomyDashboardSection({
+  catalog,
+  isAdmin = true,
+}: {
+  catalog: CatalogSnapshot;
+  isAdmin?: boolean;
+}) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
   const openProfile = useUiStore((s) => s.openProfile);
+  const onlineUserIds = usePresenceStore((s) => s.onlineUserIds);
+  const onlineIdsList = useMemo(() => Array.from(onlineUserIds).sort(), [onlineUserIds]);
 
   const dashboardQuery = useQuery({
     queryKey: ["admin-economy-dashboard"],
     queryFn: () => adminService.getEconomyDashboard(),
     staleTime: 30_000,
+  });
+
+  const liveOnlineQuery = useQuery({
+    queryKey: ["economy-live-online", onlineIdsList.join(",")],
+    queryFn: async () => {
+      if (onlineIdsList.length === 0) return 0;
+      const { count, error } = await getSupabaseClient()
+        .from("profiles")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "approved")
+        .eq("is_invisible", false)
+        .in("id", onlineIdsList);
+      if (error) return onlineIdsList.length;
+      return count ?? 0;
+    },
+    staleTime: 10_000,
   });
 
   const rarityStyleMap = new Map(
@@ -43,6 +70,8 @@ export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot 
   }
 
   const data = dashboardQuery.data;
+  const onlinePlayersCount =
+    onlineIdsList.length > 0 ? (liveOnlineQuery.data ?? onlineIdsList.length) : (data.online_players ?? 0);
 
   return (
     <div className="space-y-4 text-xs">
@@ -59,7 +88,7 @@ export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot 
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <div className="rounded-xl border border-amber-500/25 bg-surface-900 p-3.5">
           <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
             <Coins className="h-3.5 w-3.5" /> {t("admin.economyCoinsTotal")}
@@ -110,10 +139,20 @@ export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot 
 
         <div className="rounded-xl border border-white/[0.07] bg-surface-900 p-3.5">
           <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-300">
-            <Users className="h-3.5 w-3.5" /> {t("admin.economyActivePlayers")}
+            <Users className="h-3.5 w-3.5" /> {language === "de" ? "Spieler gesamt" : "Total Players"}
           </span>
           <p className="mt-1 font-mono text-lg font-black text-white">
-            {data.total_active_players.toLocaleString()}
+            {(data.total_players ?? data.total_active_players).toLocaleString()}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-emerald-500/25 bg-surface-900 p-3.5">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+            {language === "de" ? "Spieler online" : "Online Players"}
+          </span>
+          <p className="mt-1 font-mono text-lg font-black text-white">
+            {onlinePlayersCount.toLocaleString()}
           </p>
         </div>
       </div>
@@ -123,11 +162,14 @@ export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot 
           <h3 className="mb-3 flex items-center gap-2 text-sm font-black text-white">
             <Sparkles className="h-4 w-4 text-fuchsia-400" />
             {t("admin.economyRarestUnpulled")}
+            <span className="rounded-full bg-fuchsia-500/15 px-2 py-0.5 font-mono text-[10px] text-fuchsia-300">
+              {data.rarest_unpulled_cards.length}
+            </span>
           </h3>
           {data.rarest_unpulled_cards.length === 0 ? (
             <p className="py-4 text-center text-slate-500">{t("admin.economyNoneUnpulled")}</p>
           ) : (
-            <div className="bommel-scroll max-h-64 space-y-1.5 overflow-y-auto pr-1">
+            <div className="bommel-scroll max-h-80 space-y-1.5 overflow-y-auto pr-1">
               {data.rarest_unpulled_cards.map((c) => {
                 const cfg = rarityStyleMap.get(c.rarity_id) ?? {};
                 return (
@@ -163,7 +205,7 @@ export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot 
           {data.most_traded_cards.length === 0 ? (
             <p className="py-4 text-center text-slate-500">{t("admin.economyNoTrades")}</p>
           ) : (
-            <div className="bommel-scroll max-h-64 space-y-1.5 overflow-y-auto pr-1">
+            <div className="bommel-scroll max-h-80 space-y-1.5 overflow-y-auto pr-1">
               {data.most_traded_cards.map((c) => {
                 const cfg = rarityStyleMap.get(c.rarity_id) ?? {};
                 return (
@@ -194,77 +236,81 @@ export function EconomyDashboardSection({ catalog }: { catalog: CatalogSnapshot 
           )}
         </section>
 
-        <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-black text-white">
-            <Clover className="h-4 w-4 text-emerald-400" />
-            {t("admin.economyLuckiest")}
-          </h3>
-          {data.luckiest_users.length === 0 ? (
-            <p className="py-4 text-center text-slate-500">{t("admin.economyNoLuckData")}</p>
-          ) : (
-            <div className="space-y-1.5">
-              {data.luckiest_users.map((u, idx) => (
-                <div
-                  key={u.user_id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-surface-950/75 px-3 py-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 font-mono text-slate-500">#{idx + 1}</span>
-                    <button
-                      type="button"
-                      onClick={() => openProfile(u.user_id)}
-                      className="font-bold text-sky-300 hover:underline"
+        {isAdmin && (
+          <>
+            <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-black text-white">
+                <Clover className="h-4 w-4 text-emerald-400" />
+                {t("admin.economyLuckiest")}
+              </h3>
+              {data.luckiest_users.length === 0 ? (
+                <p className="py-4 text-center text-slate-500">{t("admin.economyNoLuckData")}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {data.luckiest_users.map((u, idx) => (
+                    <div
+                      key={u.user_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-surface-950/75 px-3 py-2"
                     >
-                      {u.username}
-                    </button>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {u.packs_opened}p · {u.holo_pulls}H · {u.bommel_pulls}B · {u.leg_plus_pulls}L+
-                    </span>
-                  </div>
-                  <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono font-extrabold text-emerald-300">
-                    {u.luck_score}%
-                  </span>
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 font-mono text-slate-500">#{idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => openProfile(u.user_id)}
+                          className="font-bold text-sky-300 hover:underline"
+                        >
+                          {u.username}
+                        </button>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {u.packs_opened}p · {u.holo_pulls}H · {u.bommel_pulls}B · {u.leg_plus_pulls}L+
+                        </span>
+                      </div>
+                      <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono font-extrabold text-emerald-300">
+                        {u.luck_score}%
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              )}
+            </section>
 
-        <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-black text-white">
-            <CloudRain className="h-4 w-4 text-rose-400" />
-            {t("admin.economyUnluckiest")}
-          </h3>
-          {data.unluckiest_users.length === 0 ? (
-            <p className="py-4 text-center text-slate-500">{t("admin.economyNoLuckData")}</p>
-          ) : (
-            <div className="space-y-1.5">
-              {data.unluckiest_users.map((u, idx) => (
-                <div
-                  key={u.user_id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-surface-950/75 px-3 py-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 font-mono text-slate-500">#{idx + 1}</span>
-                    <button
-                      type="button"
-                      onClick={() => openProfile(u.user_id)}
-                      className="font-bold text-sky-300 hover:underline"
+            <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-black text-white">
+                <CloudRain className="h-4 w-4 text-rose-400" />
+                {t("admin.economyUnluckiest")}
+              </h3>
+              {data.unluckiest_users.length === 0 ? (
+                <p className="py-4 text-center text-slate-500">{t("admin.economyNoLuckData")}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {data.unluckiest_users.map((u, idx) => (
+                    <div
+                      key={u.user_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-surface-950/75 px-3 py-2"
                     >
-                      {u.username}
-                    </button>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {u.packs_opened}p · {t("admin.economyDryStreak", { count: u.dry_streak_no_epic })}
-                    </span>
-                  </div>
-                  <span className="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono font-extrabold text-rose-300">
-                    {u.luck_score}%
-                  </span>
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 font-mono text-slate-500">#{idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => openProfile(u.user_id)}
+                          className="font-bold text-sky-300 hover:underline"
+                        >
+                          {u.username}
+                        </button>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {u.packs_opened}p · {t("admin.economyDryStreak", { count: u.dry_streak_no_epic })}
+                        </span>
+                      </div>
+                      <span className="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono font-extrabold text-rose-300">
+                        {u.luck_score}%
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              )}
+            </section>
+          </>
+        )}
       </div>
 
       <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">

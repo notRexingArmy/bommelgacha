@@ -38,17 +38,54 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
   const pendingRequestCount = (requestsQuery.data ?? []).filter((r) => r.status === "pending").length;
 
   if (isHelperOnly) {
+    const helperSection = section === "economy" ? "economy" : "requests";
+    const helperTabs: Array<{ id: "requests" | "economy"; label: string; badge?: number }> = [
+      {
+        id: "requests",
+        label: language === "de" ? "Kartenvorschläge" : "Card Requests",
+        badge: pendingRequestCount > 0 ? pendingRequestCount : undefined,
+      },
+      { id: "economy", label: t("admin.tabEconomy") },
+    ];
+
     return (
       <div className="w-full space-y-5 px-6 py-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-6 w-6 text-cyan-400" />
             <h1 className="text-3xl font-black tracking-tight text-white">
-              {language === "de" ? "Helfer-Panel — Kartenvorschläge" : "Helper Panel — Card Requests"}
+              {language === "de" ? "Helfer-Panel" : "Helper Panel"}
             </h1>
           </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {helperTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSection(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                  helperSection === tab.id
+                    ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-200"
+                    : "border-white/10 bg-surface-900 text-slate-400 hover:text-white"
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-black text-surface-950">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
-        <CardRequestsSection catalog={catalog} isAdmin={false} />
+
+        {helperSection === "requests" ? (
+          <CardRequestsSection catalog={catalog} isAdmin={false} currentUserId={profile.id} />
+        ) : (
+          <EconomyDashboardSection catalog={catalog} isAdmin={false} />
+        )}
       </div>
     );
   }
@@ -101,7 +138,7 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
       </div>
 
       {section === "approvals" && <ApprovalsSection />}
-      {section === "requests" && <CardRequestsSection catalog={catalog} isAdmin />}
+      {section === "requests" && <CardRequestsSection catalog={catalog} isAdmin currentUserId={profile.id} />}
 
       {section === "catalog" && (
         <div className="space-y-4">
@@ -136,7 +173,7 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
       {section === "bulk" && <BulkImporterSection catalog={catalog} />}
       {section === "users" && <UserModerationSection catalog={catalog} />}
       {section === "trades" && <TradeInspectorSection catalog={catalog} />}
-      {section === "economy" && <EconomyDashboardSection catalog={catalog} />}
+      {section === "economy" && <EconomyDashboardSection catalog={catalog} isAdmin />}
       {section === "logs" && <LogsCodesReportsSection />}
       {section === "debug" && <DebugSection profile={profile} />}
     </div>

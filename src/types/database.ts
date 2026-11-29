@@ -182,6 +182,7 @@ type DatabaseFunctions = {
       p_is_hidden: boolean;
       p_image_dhash?: string | null;
       p_custom_style?: Json | null;
+      p_source_user_id?: string | null;
     };
     Returns: string;
   };
@@ -309,6 +310,20 @@ type DatabaseFunctions = {
     Args: { p_target_user_id: string; p_role: "user" | "helper" };
     Returns: undefined;
   };
+  admin_rebalance_card_ranks: {
+    Args: Record<string, never>;
+    Returns: number;
+  };
+  admin_bulk_update_card_sources: {
+    Args: {
+      p_card_ids: string[];
+      p_source_user_id?: string | null;
+      p_source_label?: string | null;
+      p_update_publisher?: boolean;
+      p_update_source_label?: boolean;
+    };
+    Returns: number;
+  };
   submit_card_request: {
     Args: {
       p_name: string;
@@ -335,6 +350,21 @@ type DatabaseFunctions = {
       p_custom_border_color?: string | null;
       p_custom_style?: Json | null;
       p_review_note?: string | null;
+      p_source_user_id?: string | null;
+    };
+    Returns: string;
+  };
+  review_update_accepted_card_request: {
+    Args: {
+      p_request_id: string;
+      p_name: string;
+      p_rarity_id: string;
+      p_rank?: number | null;
+      p_source_label?: string | null;
+      p_source_user_id?: string | null;
+      p_description?: string | null;
+      p_custom_border_color?: string | null;
+      p_custom_style?: Json | null;
     };
     Returns: string;
   };
@@ -344,6 +374,17 @@ type DatabaseFunctions = {
       p_review_note?: string | null;
     };
     Returns: string;
+  };
+  admin_revert_card_request: {
+    Args: {
+      p_request_id: string;
+      p_reason?: string | null;
+    };
+    Returns: Json;
+  };
+  cleanup_expired_rejected_card_requests: {
+    Args: Record<string, never>;
+    Returns: string[];
   };
 };
 

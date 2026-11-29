@@ -76,7 +76,13 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
       if (q && !item.card.name.toLowerCase().includes(q) && !String(item.card.rank).includes(q) && !`#${item.card.rank}`.includes(q)) {
         return false;
       }
-      if (srcQ && !(item.card.source_label ?? "").toLowerCase().includes(srcQ)) return false;
+      if (srcQ) {
+        const srcLabel = (item.card.source_label ?? "").toLowerCase();
+        const pubName = (
+          item.card.source_user_id ? catalog.sourceUsers?.[item.card.source_user_id] ?? "" : ""
+        ).toLowerCase();
+        if (!srcLabel.includes(srcQ) && !pubName.includes(srcQ)) return false;
+      }
       if (minRank !== null && item.card.rank < minRank) return false;
       if (maxRank !== null && item.card.rank > maxRank) return false;
       if (filters.selectedRarities.length > 0 && !filters.selectedRarities.includes(item.rarity.id)) return false;

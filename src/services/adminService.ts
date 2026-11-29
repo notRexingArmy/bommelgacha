@@ -119,6 +119,7 @@ export const adminService = {
     is_hidden: boolean;
     image_dhash?: string | null;
     custom_style?: Record<string, string> | null;
+    source_user_id?: string | null;
   }): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_upsert_card", {
       p_id: input.id,
@@ -137,6 +138,7 @@ export const adminService = {
       p_is_hidden: input.is_hidden,
       p_image_dhash: input.image_dhash ?? null,
       p_custom_style: (input.custom_style ?? null) as Json,
+      p_source_user_id: input.source_user_id ?? null,
     });
     if (error) throw error;
   },
@@ -147,6 +149,7 @@ export const adminService = {
       name: string;
       rarity_id: string;
       source_label: string;
+      source_user_id?: string | null;
       description: string;
       image_path: string;
       image_hash: string;
@@ -209,6 +212,12 @@ export const adminService = {
       p_role: role,
     });
     if (error) throw error;
+  },
+
+  async rebalanceCardRanks(): Promise<number> {
+    const { data, error } = await getSupabaseClient().rpc("admin_rebalance_card_ranks");
+    if (error) throw error;
+    return data ?? 0;
   },
 
   async listGlobalTrades(): Promise<TradeDetail[]> {
@@ -367,6 +376,24 @@ export const adminService = {
       .maybeSingle();
     if (error) return null;
     return data?.started_at ?? null;
+  },
+
+  async bulkUpdateCardSources(input: {
+    cardIds: string[];
+    sourceUserId: string | null;
+    sourceLabel: string | null;
+    updatePublisher: boolean;
+    updateSourceLabel: boolean;
+  }): Promise<number> {
+    const { data, error } = await getSupabaseClient().rpc("admin_bulk_update_card_sources", {
+      p_card_ids: input.cardIds,
+      p_source_user_id: input.sourceUserId,
+      p_source_label: input.sourceLabel,
+      p_update_publisher: input.updatePublisher,
+      p_update_source_label: input.updateSourceLabel,
+    });
+    if (error) throw error;
+    return Number(data ?? 0);
   },
 
   async getEconomyDashboard(): Promise<EconomyDashboardData> {

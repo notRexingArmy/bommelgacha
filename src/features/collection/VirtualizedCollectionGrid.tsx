@@ -50,6 +50,7 @@ function CollectionListRow({
 }) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
+  const openProfile = useUiStore((s) => s.openProfile);
   const styleCfg = (stack.rarity.style_config ?? {}) as Record<string, string | undefined>;
   const badgeBg = styleCfg.badgeBg ?? "#1e2530";
   const badgeText = styleCfg.badgeText ?? "#cbd5e1";
@@ -93,7 +94,20 @@ function CollectionListRow({
           )}
         </div>
         {stack.card.source_label && (
-          <p className="truncate text-[10px] text-slate-400">{stack.card.source_label}</p>
+          stack.card.source_user_id ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openProfile(stack.card.source_user_id!);
+              }}
+              className="block max-w-full truncate text-left text-[10px] text-amber-300/90 hover:text-amber-200 hover:underline"
+            >
+              {stack.card.source_label}
+            </button>
+          ) : (
+            <p className="truncate text-[10px] text-slate-400">{stack.card.source_label}</p>
+          )
         )}
       </div>
 

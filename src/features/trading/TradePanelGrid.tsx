@@ -322,8 +322,8 @@ export function TradePanelGrid({
               </div>
               <span
                 className={`truncate rounded-md border px-2 py-1 text-center text-[10px] font-semibold ${
-                  bestBonus !== "none"
-                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                  bestBonus !== "none" || (side === "get" && ownedByMe === 0)
+                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
                     : "border-white/[0.06] bg-surface-950/75 text-slate-400"
                 }`}
               >
