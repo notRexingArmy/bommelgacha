@@ -3,12 +3,35 @@ import { createPortal } from "react-dom";
 import { Check, ChevronRight, FastForward, Scissors, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { getPackAnimationCssVars, PACK_ANIMATION_CONFIG, scaledPackMs } from "@/config/packAnimationConfig";
 import { formatCopyBadge } from "@/features/collection/copyBadgeUtils";
+import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { soundService } from "@/services/soundService";
 import { usePackSessionStore } from "@/stores/packSessionStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { CatalogSnapshot, RarityRecord, UserCardRecord } from "@/types/domain";
+import type { CatalogSnapshot, FinishVariantRecord, RarityRecord, UserCardRecord } from "@/types/domain";
 import "./packReveal.css";
+
+function resolveNewBadgeText(
+  cardId: string,
+  finish: FinishVariantRecord,
+  newCardIdSet: Set<string>,
+  newVariantKeySet: Set<string>,
+  t: (key: string) => string,
+): string | null {
+  const isNewCard = newCardIdSet.has(cardId);
+  const isNewVariant = newVariantKeySet.has(`${cardId}:${finish.id}`);
+  if (finish.slug === "bommel" && (isNewCard || isNewVariant)) {
+    return t("packReveal.newBommel");
+  }
+  if (finish.slug === "holo" && (isNewCard || isNewVariant)) {
+    return t("packReveal.newHolo");
+  }
+  if (isNewCard) {
+    return t("packReveal.newCard");
+  }
+  return null;
+}
 
 function rarityAccentColor(rarity: RarityRecord): string {
   const cfg = (rarity.style_config ?? {}) as Record<string, unknown>;
@@ -22,12 +45,20 @@ function rarityAccentColor(rarity: RarityRecord): string {
 export function PackOpenerModal({
   catalog,
   userCards = [],
+  userId,
 }: {
   catalog: CatalogSnapshot;
   userCards?: UserCardRecord[];
+  userId?: string;
 }) {
   const { t } = useTranslation();
-  const { isOpen, mode, packCount, pulls, newCardIds, closeSession } = usePackSessionStore();
+  const { equipped } = useEquippedCosmetics(userId);
+  const packSkin = equipped.packWrapper;
+  const cardBackSkin = equipped.cardBack;
+  const { sessionId, isOpen, mode, packCount, pulls, newCardIds, newVariantKeys, closeSession } =
+    usePackSessionStore();
+  const newCardIdSet = useMemo(() => new Set(newCardIds), [newCardIds]);
+  const newVariantKeySet = useMemo(() => new Set(newVariantKeys), [newVariantKeys]);
   const language = useUiStore((s) => s.language);
   const reducedMotion = useUiStore((s) => s.reducedMotion);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
@@ -103,38 +134,53 @@ export function PackOpenerModal({
   const bestCard = bestPull ? cardMap.get(bestPull.card_id) : undefined;
   const bestRarity = bestPull ? rarityMap.get(bestPull.rarity_id) : undefined;
 
+  const sessionSnapshotRef = useRef({
+    mode,
+    reducedMotion,
+    pullCount: orderedPulls.length,
+    spotlightCount: mythicalSpotlights.length,
+  });
+  sessionSnapshotRef.current = {
+    mode,
+    reducedMotion,
+    pullCount: orderedPulls.length,
+    spotlightCount: mythicalSpotlights.length,
+  };
+
   useEffect(() => {
     if (!isOpen) return;
+    const snap = sessionSnapshotRef.current;
     setSpecialBanner(false);
     setSpotlightIndex(0);
     setCutProgress(0);
     setFlippedIndices([]);
 
-    if (reducedMotion) {
-      setFlippedIndices(orderedPulls.map((_, i) => i));
+    if (snap.reducedMotion) {
+      setFlippedIndices(Array.from({ length: snap.pullCount }, (_, i) => i));
       setPhase("done");
       return;
     }
 
-    if (mode === "all") {
+    if (snap.mode === "all") {
       setPhase("slicing");
       soundService.playPackTear();
       const timer = window.setTimeout(() => {
-        if (mythicalSpotlights.length > 0) {
+        const latest = sessionSnapshotRef.current;
+        if (latest.spotlightCount > 0) {
           setSpecialBanner(true);
           setPhase("spotlight");
           soundService.playMythicalReveal();
         } else {
           soundService.playCardFlip();
-          setFlippedIndices(orderedPulls.map((_, i) => i));
+          setFlippedIndices(Array.from({ length: latest.pullCount }, (_, i) => i));
           setPhase("done");
         }
-      }, 950);
+      }, scaledPackMs(PACK_ANIMATION_CONFIG.OPEN_ALL_TEAR_MS));
       return () => window.clearTimeout(timer);
     }
 
     setPhase("sealed");
-  }, [isOpen, mode, orderedPulls, mythicalSpotlights.length, reducedMotion]);
+  }, [isOpen, sessionId]);
 
   const triggerSingleSlice = () => {
     if (phase !== "sealed") return;
@@ -148,7 +194,7 @@ export function PackOpenerModal({
     const t1 = window.setTimeout(() => {
       setPhase("flying");
       soundService.playCardFlip();
-    }, 1050);
+    }, scaledPackMs(PACK_ANIMATION_CONFIG.SINGLE_SLICE_MS));
     return () => window.clearTimeout(t1);
   }, [isOpen, mode, phase]);
 
@@ -156,7 +202,7 @@ export function PackOpenerModal({
     if (!isOpen || mode !== "single" || phase !== "flying") return;
     const t2 = window.setTimeout(() => {
       setPhase("revealing");
-    }, 1150);
+    }, scaledPackMs(PACK_ANIMATION_CONFIG.SINGLE_FLY_MS));
     return () => window.clearTimeout(t2);
   }, [isOpen, mode, phase]);
 
@@ -164,14 +210,22 @@ export function PackOpenerModal({
     if (!isOpen || mode !== "single" || phase !== "revealing") return;
     const nextIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
     if (nextIdx === -1) {
-      const doneTimer = window.setTimeout(() => setPhase("done"), 450);
+      const doneTimer = window.setTimeout(
+        () => setPhase("done"),
+        scaledPackMs(PACK_ANIMATION_CONFIG.DONE_SETTLE_MS),
+      );
       return () => window.clearTimeout(doneTimer);
     }
 
     const nextPull = orderedPulls[nextIdx];
     const nextRarity = nextPull ? rarityMap.get(nextPull.rarity_id) : undefined;
     const isRare = Boolean(nextRarity && (nextRarity.triggers_custom_reveal || nextRarity.sort_order <= 3));
-    const delay = flippedIndices.length === 0 ? 700 : isRare ? 1550 : 1200;
+    const delay =
+      flippedIndices.length === 0
+        ? scaledPackMs(PACK_ANIMATION_CONFIG.FIRST_CARD_FLIP_DELAY_MS)
+        : isRare
+          ? scaledPackMs(PACK_ANIMATION_CONFIG.RARE_CARD_FLIP_DELAY_MS)
+          : scaledPackMs(PACK_ANIMATION_CONFIG.NORMAL_CARD_FLIP_DELAY_MS);
 
     const timer = window.setTimeout(() => {
       if (isRare) {
@@ -241,10 +295,14 @@ export function PackOpenerModal({
 
   const nextUnflippedIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
 
+  const animCssVars = getPackAnimationCssVars();
+  const flipTransitionMs = scaledPackMs(PACK_ANIMATION_CONFIG.CARD_FLIP_TRANSITION_MS);
+
   return createPortal(
     <div
       className="fixed inset-0 z-[100] m-0 flex flex-col items-center justify-center overflow-y-auto p-6 backdrop-blur-md"
       style={{
+        ...(animCssVars as React.CSSProperties),
         background:
           phase === "spotlight"
             ? `radial-gradient(circle at 50% 45%, ${spotAccent}33 0%, rgba(10, 10, 14, 0.98) 65%)`
@@ -261,10 +319,20 @@ export function PackOpenerModal({
             <h2 className="text-lg font-extrabold text-white">
               {t("packReveal.bursting", { count: packCount })}
             </h2>
-            <div className="animate-pack-tear my-10 flex h-60 w-44 flex-col items-center justify-center rounded-xl border border-white/20 bg-gradient-to-b from-[#3b373b] via-[#262328] to-[#1a181c] shadow-[0_0_50px_rgba(245,158,11,0.35)]">
-              <Sparkles className="h-12 w-12 text-amber-300" />
+            <div
+              className="animate-pack-tear my-10 flex h-60 w-44 flex-col items-center justify-center rounded-xl border border-white/20 bg-gradient-to-b from-[#3b373b] via-[#262328] to-[#1a181c] shadow-[0_0_50px_rgba(245,158,11,0.35)]"
+              style={
+                packSkin
+                  ? {
+                      background: packSkin.gradient,
+                      borderColor: packSkin.border,
+                    }
+                  : undefined
+              }
+            >
+              <Sparkles className="h-12 w-12 text-amber-300" style={packSkin ? { color: packSkin.accent } : undefined} />
               <span className="mt-3 text-xs font-black uppercase tracking-[0.25em] text-white">
-                BOMMEL PACK
+                {packSkin?.label ?? "BOMMEL PACK"}
               </span>
             </div>
           </>
@@ -319,18 +387,32 @@ export function PackOpenerModal({
                 <div
                   onClick={phase === "sealed" ? triggerSingleSlice : undefined}
                   className="relative z-10 flex h-[270px] w-full cursor-pointer flex-col items-center justify-between overflow-hidden rounded-b-xl border border-t-0 border-white/15 bg-gradient-to-b from-[#2f2b33] via-[#1f1c24] to-[#131218] px-5 py-6 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+                  style={
+                    packSkin
+                      ? {
+                          background: packSkin.gradient,
+                          borderColor: packSkin.border,
+                        }
+                      : undefined
+                  }
                 >
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.07] to-transparent" />
 
-                  <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-slate-400">
-                    CLASSIC SERIES
+                  <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-slate-300">
+                    {packSkin?.label ?? "CLASSIC SERIES"}
                   </span>
 
                   <div className="flex flex-col items-center text-center">
-                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-surface-950 shadow-xl">
+                    <div
+                      className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-surface-950 shadow-xl"
+                      style={packSkin ? { background: packSkin.accent } : undefined}
+                    >
                       <Sparkles className="h-8 w-8" />
                     </div>
-                    <span className="mt-4 text-xs font-extrabold uppercase tracking-[0.28em] text-amber-300">
+                    <span
+                      className="mt-4 text-xs font-extrabold uppercase tracking-[0.28em] text-amber-300"
+                      style={packSkin ? { color: packSkin.accent } : undefined}
+                    >
                       BOMMEL
                     </span>
                     <span className="text-2xl font-black tracking-wider text-white">GACHA</span>
@@ -377,6 +459,20 @@ export function PackOpenerModal({
             </div>
 
             <div key={activeSpotlight?.user_card_id} className="animate-spotlight-pop relative z-10 w-[260px]">
+              {(() => {
+                const newLabel = resolveNewBadgeText(
+                  spotCard.id,
+                  spotFinish,
+                  newCardIdSet,
+                  newVariantKeySet,
+                  t,
+                );
+                return newLabel ? (
+                  <div className="mb-2 w-full rounded-lg border border-emerald-300/70 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 px-2.5 py-1 text-center text-xs font-black uppercase tracking-wider text-surface-950 shadow-[0_0_16px_rgba(16,185,129,0.55)]">
+                    {newLabel}
+                  </div>
+                ) : null;
+              })()}
               <CardFace
                 card={spotCard}
                 rarity={spotRarity}
@@ -471,98 +567,175 @@ export function PackOpenerModal({
 
             {mode === "single" ? (
               <div className="grid w-full max-w-[820px] grid-cols-1 gap-6 sm:grid-cols-3">
-                {orderedPulls.map((pull, idx) => {
-                  const card = cardMap.get(pull.card_id);
-                  const rarity = rarityMap.get(pull.rarity_id);
-                  const finish = finishMap.get(pull.finish_id);
-                  if (!card || !rarity || !finish) return null;
-                  const isFlipped = flippedIndices.includes(idx);
-                  const isNextToFlip = phase === "revealing" && idx === nextUnflippedIdx;
-                  const dupeBadge = formatCopyBadge(
-                    combinedCopiesByCardId.get(card.id) ?? [],
-                    catalog.finishes,
-                    language,
-                  );
-                  const flyClass = !reducedMotion
-                    ? idx === 0
-                      ? "animate-card-fly-0"
-                      : idx === 1
-                        ? "animate-card-fly-1"
-                        : "animate-card-fly-2"
-                    : "";
+                {(() => {
+                  const seenInPack = new Set<string>();
+                  return orderedPulls.map((pull, idx) => {
+                    const card = cardMap.get(pull.card_id);
+                    const rarity = rarityMap.get(pull.rarity_id);
+                    const finish = finishMap.get(pull.finish_id);
+                    if (!card || !rarity || !finish) return null;
+                    const isFlipped = flippedIndices.includes(idx);
+                    const isNextToFlip = phase === "revealing" && idx === nextUnflippedIdx;
+                    const variantKey = `${pull.card_id}:${pull.finish_id}`;
+                    const rawNewLabel = resolveNewBadgeText(
+                      card.id,
+                      finish,
+                      newCardIdSet,
+                      newVariantKeySet,
+                      t,
+                    );
+                    const newLabel =
+                      rawNewLabel && !seenInPack.has(finish.tier_order === 0 ? card.id : variantKey)
+                        ? rawNewLabel
+                        : null;
+                    seenInPack.add(card.id);
+                    seenInPack.add(variantKey);
+                    const dupeBadge = formatCopyBadge(
+                      combinedCopiesByCardId.get(card.id) ?? [],
+                      catalog.finishes,
+                      language,
+                    );
+                    const flyClass = !reducedMotion
+                      ? idx === 0
+                        ? "animate-card-fly-0"
+                        : idx === 1
+                          ? "animate-card-fly-1"
+                          : "animate-card-fly-2"
+                      : "";
 
-                  return (
-                    <div
-                      key={pull.user_card_id}
-                      className={`${flyClass} w-full select-none`}
-                      style={{ perspective: "1100px" }}
-                    >
-                      <div
-                        className="relative aspect-[5/7] w-full transition-transform duration-700 ease-out"
-                        style={{
-                          transformStyle: "preserve-3d",
-                          transform: isFlipped ? "rotateY(0deg)" : "rotateY(180deg)",
-                        }}
-                      >
-                        <div
-                          className="absolute inset-0"
-                          style={{
-                            backfaceVisibility: "hidden",
-                            WebkitBackfaceVisibility: "hidden",
-                            transform: "rotateY(0deg) translateZ(1px)",
-                            opacity: isFlipped ? 1 : 0,
-                            transition: "opacity 0.08s linear 0.24s",
-                            pointerEvents: isFlipped ? "auto" : "none",
-                          }}
-                        >
-                          <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={dupeBadge} />
+                    return (
+                      <div key={pull.user_card_id} className={`${flyClass} flex w-full flex-col select-none`}>
+                        <div className="mb-1.5 flex h-7 items-center justify-center">
+                          {isFlipped && newLabel && (
+                            <div className="w-full rounded-lg border border-emerald-300/70 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 px-2 py-1 text-center text-[11px] font-black uppercase tracking-wider text-surface-950 shadow-[0_0_14px_rgba(16,185,129,0.5)]">
+                              {newLabel}
+                            </div>
+                          )}
                         </div>
+                        <div className="w-full" style={{ perspective: "1100px" }}>
+                          <div
+                            className="relative aspect-[5/7] w-full transition-transform ease-out"
+                            style={{
+                              transitionDuration: `${flipTransitionMs}ms`,
+                              transformStyle: "preserve-3d",
+                              transform: isFlipped ? "rotateY(0deg)" : "rotateY(180deg)",
+                            }}
+                          >
+                            <div
+                              className="absolute inset-0"
+                              style={{
+                                backfaceVisibility: "hidden",
+                                WebkitBackfaceVisibility: "hidden",
+                                transform: "rotateY(0deg) translateZ(1px)",
+                                opacity: isFlipped ? 1 : 0,
+                                transition: "opacity 0.08s linear 0.24s",
+                                pointerEvents: isFlipped ? "auto" : "none",
+                              }}
+                            >
+                              <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={dupeBadge} />
+                            </div>
 
-                        <div
-                          className={`absolute inset-0 flex flex-col items-center justify-center rounded-[15px] border-2 border-amber-400/45 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-6 shadow-2xl ${
-                            isNextToFlip ? "animate-tension-glow border-amber-300" : ""
-                          }`}
-                          style={{
-                            backfaceVisibility: "hidden",
-                            WebkitBackfaceVisibility: "hidden",
-                            transform: "rotateY(180deg) translateZ(1px)",
-                            opacity: isFlipped ? 0 : 1,
-                            transition: "opacity 0.08s linear 0.24s",
-                          }}
-                        >
-                          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/10 text-amber-300 shadow-inner">
-                            <Sparkles className="h-8 w-8" />
+                            <div
+                              className={`absolute inset-0 flex flex-col items-center justify-center rounded-[15px] border-2 border-amber-400/45 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-6 shadow-2xl ${
+                                isNextToFlip ? "animate-tension-glow border-amber-300" : ""
+                              }`}
+                              style={{
+                                ...(cardBackSkin
+                                  ? {
+                                      background: cardBackSkin.gradient,
+                                      borderColor: cardBackSkin.border,
+                                    }
+                                  : {}),
+                                backfaceVisibility: "hidden",
+                                WebkitBackfaceVisibility: "hidden",
+                                transform: "rotateY(180deg) translateZ(1px)",
+                                opacity: isFlipped ? 0 : 1,
+                                transition: "opacity 0.08s linear 0.24s",
+                              }}
+                            >
+                              <div
+                                className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/10 text-amber-300 shadow-inner"
+                                style={
+                                  cardBackSkin
+                                    ? {
+                                        borderColor: cardBackSkin.border,
+                                        color: cardBackSkin.accent,
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {cardBackSkin ? (
+                                  <span className="text-3xl font-black">{cardBackSkin.emblem}</span>
+                                ) : (
+                                  <Sparkles className="h-8 w-8" />
+                                )}
+                              </div>
+                              <span
+                                className="mt-4 text-xs font-black uppercase tracking-[0.28em] text-amber-300"
+                                style={cardBackSkin ? { color: cardBackSkin.accent } : undefined}
+                              >
+                                BOMMEL
+                              </span>
+                              <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">
+                                GACHA
+                              </span>
+                            </div>
                           </div>
-                          <span className="mt-4 text-xs font-black uppercase tracking-[0.28em] text-amber-300">
-                            BOMMEL
-                          </span>
-                          <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">
-                            GACHA
-                          </span>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
               </div>
             ) : (
               <div className="bommel-scroll grid max-h-[60vh] w-full grid-cols-2 gap-4 overflow-y-auto px-1 py-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                {orderedPulls.map((pull) => {
-                  const card = cardMap.get(pull.card_id);
-                  const rarity = rarityMap.get(pull.rarity_id);
-                  const finish = finishMap.get(pull.finish_id);
-                  if (!card || !rarity || !finish) return null;
-                  const dupeBadge = formatCopyBadge(
-                    combinedCopiesByCardId.get(card.id) ?? [],
-                    catalog.finishes,
-                    language,
-                  );
-                  return (
-                    <div key={pull.user_card_id} className={reducedMotion ? "" : "animate-card-reveal"}>
-                      <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={dupeBadge} compact />
-                    </div>
-                  );
-                })}
+                {(() => {
+                  const stacked = new Map<string, { pull: (typeof orderedPulls)[number]; count: number }>();
+                  for (const pull of orderedPulls) {
+                    const key = `${pull.card_id}:${pull.finish_id}`;
+                    const existing = stacked.get(key);
+                    if (existing) {
+                      existing.count += 1;
+                    } else {
+                      stacked.set(key, { pull, count: 1 });
+                    }
+                  }
+                  const stackedList = Array.from(stacked.values()).map(({ pull, count }) => {
+                    const card = cardMap.get(pull.card_id);
+                    const rarity = rarityMap.get(pull.rarity_id);
+                    const finish = finishMap.get(pull.finish_id);
+                    const newLabel =
+                      card && finish
+                        ? resolveNewBadgeText(card.id, finish, newCardIdSet, newVariantKeySet, t)
+                        : null;
+                    return { pull, count, card, rarity, finish, newLabel };
+                  });
+                  const hasAnyNew = stackedList.some((item) => Boolean(item.newLabel));
+                  return stackedList.map(({ pull, count, card, rarity, finish, newLabel }) => {
+                    if (!card || !rarity || !finish) return null;
+                    const badge =
+                      count > 1
+                        ? `×${count}`
+                        : formatCopyBadge(combinedCopiesByCardId.get(card.id) ?? [], catalog.finishes, language);
+                    return (
+                      <div
+                        key={`${pull.card_id}:${pull.finish_id}`}
+                        className={`flex flex-col ${reducedMotion ? "" : "animate-card-reveal"}`}
+                      >
+                        {hasAnyNew && (
+                          <div className="mb-1.5 flex h-6 items-center justify-center">
+                            {newLabel && (
+                              <div className="w-full rounded-lg border border-emerald-300/70 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-surface-950 shadow-[0_0_12px_rgba(16,185,129,0.5)]">
+                                {newLabel}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={badge} compact />
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             )}
 

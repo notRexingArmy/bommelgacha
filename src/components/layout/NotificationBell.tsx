@@ -1,16 +1,115 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Bell, CheckCheck, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ALL_BADGE_TIERS, pickBadgeText } from "@/config/badges";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useNotifications } from "@/hooks/useNotifications";
+import type { NotificationRecord } from "@/services/notificationService";
+import { useUiStore } from "@/stores/uiStore";
+import type { AppLanguage } from "@/types/domain";
+
+type NotificationCategory = "all" | "trades" | "friends" | "badges" | "other";
+
+const CATEGORY_TABS: NotificationCategory[] = ["all", "trades", "friends", "badges", "other"];
+
+function getNotificationCategory(type: string): Exclude<NotificationCategory, "all"> {
+  if (type.startsWith("trade_")) return "trades";
+  if (type.startsWith("friend_")) return "friends";
+  if (type === "badge_earned" || type.startsWith("badge_")) return "badges";
+  return "other";
+}
+
+function formatNotificationText(
+  notification: NotificationRecord,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  lang: AppLanguage,
+): string {
+  const payload =
+    notification.payload && typeof notification.payload === "object" && !Array.isArray(notification.payload)
+      ? (notification.payload as Record<string, unknown>)
+      : {};
+
+  if (notification.type === "friend_request_received") {
+    const name = typeof payload.from_username === "string" ? payload.from_username : "Player";
+    return t(notification.title_key, { name, defaultValue: notification.title_key });
+  }
+
+  if (notification.type === "friend_request_accepted") {
+    const name = typeof payload.by_username === "string" ? payload.by_username : "Player";
+    return t(notification.title_key, { name, defaultValue: notification.title_key });
+  }
+
+  if (notification.type === "badge_earned") {
+    const badgeKey = typeof payload.badge_key === "string" ? payload.badge_key : "";
+    const found = ALL_BADGE_TIERS.find((b) => b.tier.key === badgeKey);
+    const badgeName = found ? pickBadgeText(found.tier.name, lang) : badgeKey;
+    return t(notification.title_key, { badge: badgeName, defaultValue: notification.title_key });
+  }
+
+  return t(notification.title_key, { ...payload, defaultValue: notification.title_key });
+}
 
 export function NotificationBell({ userId }: { userId: string }) {
   const { t } = useTranslation();
+  const language = useUiStore((s) => s.language);
+  const openFriends = useUiStore((s) => s.openFriends);
+  const openProfile = useUiStore((s) => s.openProfile);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
   const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<NotificationCategory>("all");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { notifications, unreadCount, markAllRead, clearAll } = useNotifications(userId);
 
   useClickOutside(containerRef, open, () => setOpen(false));
+
+  const unreadByCategory = useMemo(() => {
+    const counts: Record<NotificationCategory, number> = {
+      all: 0,
+      trades: 0,
+      friends: 0,
+      badges: 0,
+      other: 0,
+    };
+    for (const n of notifications) {
+      if (n.is_read) continue;
+      counts.all += 1;
+      counts[getNotificationCategory(n.type)] += 1;
+    }
+    return counts;
+  }, [notifications]);
+
+  const filteredNotifications = useMemo(() => {
+    if (filter === "all") return notifications;
+    return notifications.filter((n) => getNotificationCategory(n.type) === filter);
+  }, [notifications, filter]);
+
+  const handleNotificationClick = (n: NotificationRecord) => {
+    const payload =
+      n.payload && typeof n.payload === "object" && !Array.isArray(n.payload)
+        ? (n.payload as Record<string, unknown>)
+        : {};
+    if (n.type === "friend_request_received") {
+      openFriends();
+      setOpen(false);
+      return;
+    }
+    if (n.type === "friend_request_accepted") {
+      const byId = typeof payload.by_user_id === "string" ? payload.by_user_id : null;
+      if (byId) openProfile(byId);
+      else openFriends();
+      setOpen(false);
+      return;
+    }
+    if (n.type.startsWith("trade_")) {
+      setActiveTab("trading");
+      setOpen(false);
+      return;
+    }
+    if (n.type === "badge_earned" || n.type.startsWith("badge_")) {
+      openProfile(userId);
+      setOpen(false);
+    }
+  };
 
   return (
     <div ref={containerRef} className="relative">
@@ -28,7 +127,7 @@ export function NotificationBell({ userId }: { userId: string }) {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 rounded-xl border border-white/10 bg-surface-900 p-3 shadow-2xl">
+        <div className="absolute right-0 z-50 mt-2 w-96 rounded-xl border border-white/10 bg-surface-900 p-3 shadow-2xl">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
               {t("notifications.title")}
@@ -57,20 +156,60 @@ export function NotificationBell({ userId }: { userId: string }) {
             </div>
           </div>
 
-          {notifications.length === 0 ? (
-            <p className="py-5 text-center text-xs text-slate-500">{t("notifications.empty")}</p>
-          ) : (
-            <ul className="bommel-scroll max-h-64 space-y-1.5 overflow-y-auto pr-1">
-              {notifications.map((n) => (
-                <li
-                  key={n.id}
-                  className={`rounded-lg px-2.5 py-2 text-xs ${
-                    n.is_read ? "bg-surface-800/40 text-slate-400" : "bg-amber-500/15 text-slate-100"
+          <div className="mb-2.5 flex flex-wrap gap-1 border-b border-white/[0.07] pb-2">
+            {CATEGORY_TABS.map((cat) => {
+              const active = filter === cat;
+              const unread = unreadByCategory[cat];
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFilter(cat)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
+                    active
+                      ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/40"
+                      : "bg-surface-800/70 text-slate-400 hover:bg-surface-800 hover:text-slate-200"
                   }`}
                 >
-                  {t(n.title_key, { defaultValue: n.title_key })}
-                </li>
-              ))}
+                  <span>{t(`notifications.filter.${cat}`)}</span>
+                  {unread > 0 && cat !== "all" && (
+                    <span className="rounded-full bg-rose-500 px-1 text-[9px] font-extrabold text-white">
+                      {unread}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredNotifications.length === 0 ? (
+            <p className="py-5 text-center text-xs text-slate-500">
+              {filter === "all" ? t("notifications.empty") : t("notifications.emptyCategory")}
+            </p>
+          ) : (
+            <ul className="bommel-scroll max-h-72 space-y-1.5 overflow-y-auto pr-1">
+              {filteredNotifications.map((n) => {
+                const clickable =
+                  n.type === "friend_request_received" ||
+                  n.type === "friend_request_accepted" ||
+                  n.type.startsWith("trade_") ||
+                  n.type === "badge_earned" ||
+                  n.type.startsWith("badge_");
+                return (
+                  <li key={n.id}>
+                    <button
+                      type="button"
+                      disabled={!clickable}
+                      onClick={() => handleNotificationClick(n)}
+                      className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                        n.is_read ? "bg-surface-800/40 text-slate-400" : "bg-amber-500/15 text-slate-100"
+                      } ${clickable ? "hover:bg-surface-800" : "cursor-default"}`}
+                    >
+                      {formatNotificationText(n, t, language)}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

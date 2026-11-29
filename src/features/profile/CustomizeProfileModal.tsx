@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Sparkles, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
 import { ColorSwatchPicker } from "./ColorSwatchPicker";
 import { CustomizeBannerPicker } from "./CustomizeBannerPicker";
@@ -17,6 +18,7 @@ export interface ProfileCustomizationPayload {
   banner_gradient_from: string | null;
   banner_gradient_to: string | null;
   banner_position_y: number;
+  banner_zoom: number;
 }
 
 interface CustomizeProfileModalProps {
@@ -34,6 +36,7 @@ export function CustomizeProfileModal({
   onClose,
   onSave,
 }: CustomizeProfileModalProps) {
+  const { t } = useTranslation();
   const [themeColor, setThemeColor] = useState<string | null>(profile.theme_color ?? null);
   const [nameColor, setNameColor] = useState<string | null>(profile.name_color ?? null);
   const [useGradient, setUseGradient] = useState(Boolean(profile.name_gradient_to));
@@ -46,6 +49,7 @@ export function CustomizeProfileModal({
   const [bannerGradFrom, setBannerGradFrom] = useState(profile.banner_gradient_from ?? "#312e81");
   const [bannerGradTo, setBannerGradTo] = useState(profile.banner_gradient_to ?? "#701a75");
   const [bannerPositionY, setBannerPositionY] = useState(profile.banner_position_y ?? 50);
+  const [bannerZoom, setBannerZoom] = useState(profile.banner_zoom ?? 100);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -70,6 +74,7 @@ export function CustomizeProfileModal({
     setBannerGradFrom("#312e81");
     setBannerGradTo("#701a75");
     setBannerPositionY(50);
+    setBannerZoom(100);
   };
 
   const handleSave = () => {
@@ -83,6 +88,7 @@ export function CustomizeProfileModal({
       banner_gradient_from: bannerMode === "gradient" ? bannerGradFrom : null,
       banner_gradient_to: bannerMode === "gradient" ? bannerGradTo : null,
       banner_position_y: bannerPositionY,
+      banner_zoom: bannerZoom,
     });
   };
 
@@ -96,7 +102,7 @@ export function CustomizeProfileModal({
         className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14151b] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
-          <h2 className="text-lg font-black tracking-tight text-white">Customize your profile</h2>
+          <h2 className="text-lg font-black tracking-tight text-white">{t("customize.title")}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -118,21 +124,23 @@ export function CustomizeProfileModal({
             bannerGradientFrom={bannerGradFrom}
             bannerGradientTo={bannerGradTo}
             bannerPositionY={bannerPositionY}
+            bannerZoom={bannerZoom}
             onChangePositionY={setBannerPositionY}
+            onChangeZoom={setBannerZoom}
           />
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <ColorSwatchPicker
-              title="Theme color"
-              subtitle="Accents across your profile page."
+              title={t("customize.themeColor")}
+              subtitle={t("customize.themeColorSub")}
               value={themeColor}
               onChange={setThemeColor}
             />
 
             <div className="space-y-3">
               <ColorSwatchPicker
-                title="Name color"
-                subtitle="Shows everywhere your name links to your profile."
+                title={t("customize.nameColor")}
+                subtitle={t("customize.nameColorSub")}
                 value={nameColor}
                 onChange={setNameColor}
               />
@@ -140,7 +148,7 @@ export function CustomizeProfileModal({
               <div className="space-y-2.5 rounded-xl border border-fuchsia-500/25 bg-fuchsia-950/15 p-3.5 text-xs">
                 <div className="flex items-center gap-1.5 font-bold text-slate-100">
                   <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
-                  <span>Name effects</span>
+                  <span>{t("customize.nameEffects")}</span>
                 </div>
 
                 <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
@@ -150,7 +158,7 @@ export function CustomizeProfileModal({
                     onChange={() => setUseGradient((v) => !v)}
                     className="h-4 w-4 accent-fuchsia-500"
                   />
-                  <span>Gradient to</span>
+                  <span>{t("customize.gradientTo")}</span>
                   <input
                     type="color"
                     value={gradientTo}
@@ -169,7 +177,7 @@ export function CustomizeProfileModal({
                     onChange={() => setNameGlow((v) => !v)}
                     className="h-4 w-4 accent-fuchsia-500"
                   />
-                  <span>Glow</span>
+                  <span>{t("customize.glow")}</span>
                 </label>
               </div>
             </div>
@@ -199,7 +207,7 @@ export function CustomizeProfileModal({
             onClick={handleResetAll}
             className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-surface-700"
           >
-            Reset all
+            {t("customize.resetAll")}
           </button>
 
           <div className="flex items-center gap-2.5">
@@ -208,7 +216,7 @@ export function CustomizeProfileModal({
               onClick={onClose}
               className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-surface-700"
             >
-              Cancel
+              {t("bulk.cancel")}
             </button>
             <button
               type="button"
@@ -216,7 +224,7 @@ export function CustomizeProfileModal({
               onClick={handleSave}
               className="rounded-xl bg-gradient-to-r from-[#f06449] via-[#f58a3c] to-[#f7b733] px-5 py-2 text-xs font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:opacity-45"
             >
-              Save
+              {t("profile.save")}
             </button>
           </div>
         </div>

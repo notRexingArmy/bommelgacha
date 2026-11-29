@@ -1,9 +1,16 @@
 import { useMemo, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, Heart } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
 import { useUiStore } from "@/stores/uiStore";
-import type { CardRecord, CatalogSnapshot, FinishVariantRecord, RarityRecord, UserCardRecord } from "@/types/domain";
+import type {
+  CardRecord,
+  CatalogSnapshot,
+  FinishVariantRecord,
+  RarityRecord,
+  UserCardRecord,
+  WishlistItemRecord,
+} from "@/types/domain";
 import { TradeCopyPickerModal } from "./TradeCopyPickerModal";
 import { computeCardScoreDelta, computeTradeCardValue, formatSignedDelta } from "./tradeUtils";
 
@@ -15,6 +22,7 @@ interface TradePanelGridProps {
   panelCards: UserCardRecord[];
   myCards: UserCardRecord[];
   partnerCards: UserCardRecord[];
+  recipientWishlist?: WishlistItemRecord[];
   selectedIds: string[];
   pendingSet: Set<string>;
   onToggle: (userCardId: string) => void;
@@ -28,6 +36,7 @@ interface StackedTradeCard {
   pickedCount: number;
   hasTraded: boolean;
   hasPending: boolean;
+  matchesWishlist: boolean;
 }
 
 export function TradePanelGrid({
@@ -38,6 +47,7 @@ export function TradePanelGrid({
   panelCards,
   myCards,
   partnerCards,
+  recipientWishlist = [],
   selectedIds,
   pendingSet,
   onToggle,
@@ -51,6 +61,7 @@ export function TradePanelGrid({
   const [variantFilter, setVariantFilter] = useState("all");
   const [dupesOnly, setDupesOnly] = useState(false);
   const [missingOnly, setMissingOnly] = useState(false);
+  const [wishlistOnly, setWishlistOnly] = useState(false);
   const [pickerCardId, setPickerCardId] = useState<string | null>(null);
 
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
@@ -97,6 +108,13 @@ export function TradePanelGrid({
       const bestFinish = finishMap.get(sortedCopies[0].finish_id);
       if (!bestFinish) continue;
 
+      const matchesWishlist = recipientWishlist.some(
+        (w) =>
+          w.card_id === card.id &&
+          (w.finish_id === null || sortedCopies.some((c) => c.finish_id === w.finish_id)),
+      );
+      if (wishlistOnly && !matchesWishlist) continue;
+
       list.push({
         card,
         rarity,
@@ -105,10 +123,12 @@ export function TradePanelGrid({
         pickedCount: sortedCopies.filter((c) => selectedSet.has(c.id)).length,
         hasTraded: sortedCopies.some((c) => c.is_traded),
         hasPending: sortedCopies.some((c) => pendingSet.has(c.id)),
+        matchesWishlist,
       });
     }
 
     return list.sort((a, b) => {
+      if (a.matchesWishlist !== b.matchesWishlist) return a.matchesWishlist ? -1 : 1;
       if (sortBy === "rank_desc") return b.card.rank - a.card.rank;
       if (sortBy === "name_asc") return a.card.name.localeCompare(b.card.name);
       return a.card.rank - b.card.rank;
@@ -120,6 +140,8 @@ export function TradePanelGrid({
     rarityFilter,
     dupesOnly,
     missingOnly,
+    wishlistOnly,
+    recipientWishlist,
     side,
     partnerOwnedSet,
     myCountByCard,
@@ -207,6 +229,20 @@ export function TradePanelGrid({
                 : t("trading.iDontHaveIt")}
             </span>
           </label>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-rose-300">
+            <input
+              type="checkbox"
+              checked={wishlistOnly}
+              onChange={() => setWishlistOnly((v) => !v)}
+              className="h-4 w-4 accent-rose-500"
+            />
+            <span className="inline-flex items-center gap-1">
+              <Heart className="h-3.5 w-3.5 fill-rose-400 text-rose-400" />
+              {side === "give"
+                ? t("wishlist.partnerWants", { name: partnerName })
+                : t("wishlist.onMyWishlist")}
+            </span>
+          </label>
         </div>
       </div>
 
@@ -271,6 +307,12 @@ export function TradePanelGrid({
                   }}
                   onClick={handleCardClick}
                 />
+                {stack.matchesWishlist && (
+                  <span className="pointer-events-none absolute -left-1.5 -top-1.5 z-30 inline-flex items-center gap-1 rounded-full border border-rose-400/60 bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-lg">
+                    <Heart className="h-2.5 w-2.5 fill-white" />
+                    {t("wishlist.wantedTag")}
+                  </span>
+                )}
                 {picked && (
                   <span className="pointer-events-none absolute -right-1.5 -top-1.5 z-30 inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full bg-amber-400 px-1.5 font-mono text-[11px] font-black text-surface-950 shadow-lg">
                     <Check className="h-3 w-3 stroke-[3]" />

@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./i18n";
 import "./index.css";
+import "./config/cosmetics.css";
 import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { Providers } from "@/app/Providers";
 import { App } from "@/app/App";

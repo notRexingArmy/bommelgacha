@@ -38,11 +38,13 @@ export function ProgressStrip({
   catalog,
   userCards,
   showOpenCollectionLink = true,
+  showPoints = false,
 }: {
   stats: UserStatsRecord;
   catalog: CatalogSnapshot;
   userCards?: UserCardRecord[];
   showOpenCollectionLink?: boolean;
+  showPoints?: boolean;
 }) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
@@ -156,7 +158,20 @@ export function ProgressStrip({
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div
+        className={`mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 ${
+          showPoints ? "lg:grid-cols-6" : "lg:grid-cols-5"
+        }`}
+      >
+        {showPoints && (
+          <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.07] px-4 py-3.5">
+            <p className="font-mono text-2xl font-black text-amber-300">
+              {Math.round(stats.total_points).toLocaleString()}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">{t("profile.totalPoints")}</p>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => setSelectedFinishId(null)}
@@ -171,11 +186,6 @@ export function ProgressStrip({
             {t("home.completionLabel", { owned: stats.unique_cards, total: visibleTotal })}
           </p>
         </button>
-
-        <div className="rounded-xl border border-white/[0.06] bg-surface-800/75 px-4 py-3.5">
-          <p className="font-mono text-2xl font-black text-white">{stats.total_cards.toLocaleString()}</p>
-          <p className="mt-1 text-xs text-slate-400">{t("home.cardsOwned")}</p>
-        </div>
 
         {finishLayers.map(({ finish, uniqueCount, pct }) => {
           const label = (language === "de" ? finish.name_de : finish.name_en).toUpperCase();
@@ -199,6 +209,11 @@ export function ProgressStrip({
             </button>
           );
         })}
+
+        <div className="rounded-xl border border-white/[0.06] bg-surface-800/75 px-4 py-3.5">
+          <p className="font-mono text-2xl font-black text-white">{stats.total_cards.toLocaleString()}</p>
+          <p className="mt-1 text-xs text-slate-400">{t("home.cardsOwned")}</p>
+        </div>
 
         <div className="rounded-xl border border-white/[0.06] bg-surface-800/75 px-4 py-3.5">
           <p className="font-mono text-2xl font-black text-white">{stats.packs_opened.toLocaleString()}</p>

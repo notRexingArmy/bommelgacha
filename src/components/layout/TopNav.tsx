@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Coins, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Coins, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { gachaService } from "@/services/gachaService";
 import { useUiStore, type NavTab } from "@/stores/uiStore";
@@ -16,7 +16,14 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   const viewingFriends = useUiStore((s) => s.viewingFriends);
   const viewingSettings = useUiStore((s) => s.viewingSettings);
   const viewingUpdates = useUiStore((s) => s.viewingUpdates);
+  const historyIndex = useUiStore((s) => s.historyIndex);
+  const historyLength = useUiStore((s) => s.history.length);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
+  const goBack = useUiStore((s) => s.goBack);
+  const goForward = useUiStore((s) => s.goForward);
+
+  const canGoBack = historyIndex > 0;
+  const canGoForward = historyIndex < historyLength - 1;
 
   const packStatus = useQuery({
     queryKey: ["pack-status", profile.id],
@@ -31,7 +38,28 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   return (
     <header className="sticky top-0 z-40 w-full border-b border-white/[0.07] bg-[#101116]/95 backdrop-blur-md">
       <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-4 px-6 py-2.5">
-        <div className="flex flex-wrap items-center gap-5">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={!canGoBack}
+              onClick={goBack}
+              title={t("nav.back")}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-300 transition hover:bg-surface-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={!canGoForward}
+              onClick={goForward}
+              title={t("nav.forward")}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-300 transition hover:bg-surface-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setActiveTab("home")}

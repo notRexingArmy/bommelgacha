@@ -48,7 +48,11 @@ type DatabaseFunctions = {
     Returns: undefined;
   };
   buy_pack: {
-    Args: { p_pack_type_id: string; p_idempotency_key: string };
+    Args: { p_pack_type_id: string; p_idempotency_key: string; p_quantity?: number };
+    Returns: Json;
+  };
+  get_daily_pack_shop_status: {
+    Args: Record<string, never>;
     Returns: Json;
   };
   redeem_promo_code: {
@@ -92,6 +96,7 @@ type DatabaseFunctions = {
       p_banner_gradient_from: string | null;
       p_banner_gradient_to: string | null;
       p_banner_position_y: number;
+      p_banner_zoom?: number;
     };
     Returns: Json;
   };
@@ -170,6 +175,7 @@ type DatabaseFunctions = {
       p_image_path: string;
       p_image_hash: string;
       p_custom_drop_weight: number | null;
+      p_custom_drop_rate?: number | null;
       p_custom_dismantle_coins: number | null;
       p_custom_point_value: number | null;
       p_custom_border_color: string | null;
@@ -208,6 +214,94 @@ type DatabaseFunctions = {
   admin_update_bug_report: {
     Args: { p_report_id: string; p_status: string; p_admin_note: string | null };
     Returns: undefined;
+  };
+  toggle_wishlist_item: {
+    Args: { p_card_id: string; p_finish_id?: string | null };
+    Returns: Json;
+  };
+  toggle_rare_pull_reaction: {
+    Args: { p_pull_id: string; p_emoji: string };
+    Returns: Json;
+  };
+  evaluate_user_badges: {
+    Args: { p_user_id: string };
+    Returns: undefined;
+  };
+  get_badge_percentages: {
+    Args: Record<string, never>;
+    Returns: { badge_key: string; earned_count: number; total_players: number; pct: number }[];
+  };
+  get_user_badge_progress: {
+    Args: { p_user_id: string };
+    Returns: Json;
+  };
+  set_pinned_badge: {
+    Args: { p_family: string | null };
+    Returns: undefined;
+  };
+  admin_set_user_badge: {
+    Args: { p_target_user_id: string; p_badge_key: string; p_grant: boolean };
+    Returns: undefined;
+  };
+  claim_daily_login_streak: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  start_user_session: {
+    Args: Record<string, never>;
+    Returns: string | null;
+  };
+  heartbeat_user_session: {
+    Args: { p_session_id?: string | null };
+    Returns: undefined;
+  };
+  end_user_session: {
+    Args: { p_session_id?: string | null };
+    Returns: undefined;
+  };
+  acknowledge_profile_revert_notice: {
+    Args: { p_notice_id: string };
+    Returns: undefined;
+  };
+  admin_revert_user_to_session: {
+    Args: { p_session_id: string; p_reason?: string | null };
+    Returns: Json;
+  };
+  admin_enter_debug_mode: {
+    Args: { p_unlimited_packs?: boolean };
+    Returns: Json;
+  };
+  admin_exit_debug_mode: {
+    Args: { p_keep_changes?: boolean };
+    Returns: Json;
+  };
+  toggle_card_favorite: {
+    Args: { p_user_card_id: string; p_is_favorite: boolean };
+    Returns: undefined;
+  };
+  refresh_my_avatar: {
+    Args: { p_avatar_url: string };
+    Returns: undefined;
+  };
+  set_accepting_trades: {
+    Args: { p_accepting: boolean };
+    Returns: undefined;
+  };
+  mark_all_notifications_read: {
+    Args: Record<string, never>;
+    Returns: undefined;
+  };
+  buy_cosmetic_item: {
+    Args: { p_shop_item_id: string; p_idempotency_key: string };
+    Returns: Json;
+  };
+  equip_cosmetic_item: {
+    Args: { p_shop_item_id: string; p_equip: boolean };
+    Returns: undefined;
+  };
+  admin_get_economy_dashboard: {
+    Args: Record<string, never>;
+    Returns: Json;
   };
 };
 

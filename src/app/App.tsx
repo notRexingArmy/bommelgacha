@@ -1,40 +1,169 @@
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { Bug } from "lucide-react";
 import { TopNav } from "@/components/layout/TopNav";
 import { UpdateBanner } from "@/components/layout/UpdateBanner";
 import { ToastContainer } from "@/components/ui/ToastContainer";
-import { AdminPage } from "@/features/admin/AdminPage";
 import { BannedScreen } from "@/features/auth/BannedScreen";
 import { LoginScreen } from "@/features/auth/LoginScreen";
 import { PendingApprovalScreen } from "@/features/auth/PendingApprovalScreen";
-import { CollectionPage } from "@/features/collection/CollectionPage";
+import { DebugExitModal } from "@/features/admin/DebugExitModal";
 import { HomePage } from "@/features/home/HomePage";
-import { IndexPage } from "@/features/index/IndexPage";
-import { LeaderboardPage } from "@/features/leaderboard/LeaderboardPage";
 import { isGameBanned, isTradeBanned } from "@/features/profile/banUtils";
-import { BugReportModal } from "@/features/profile/BugReportModal";
-import { FriendsPage } from "@/features/profile/FriendsPage";
-import { ProfilePage } from "@/features/profile/ProfilePage";
-import { SettingsPage } from "@/features/settings/SettingsPage";
-import { RedeemCodeModal } from "@/features/shop/RedeemCodeModal";
-import { ShopPage } from "@/features/shop/ShopPage";
+import { LoginStreakClaimPopup } from "@/features/profile/LoginStreakClaimPopup";
+import { ProfileRevertNoticeModal } from "@/features/profile/ProfileRevertNoticeModal";
 import { TradeBannedNotice } from "@/features/trading/TradeBannedNotice";
-import { TradingPage } from "@/features/trading/TradingPage";
-import { GameUpdatesPage } from "@/features/updates/GameUpdatesPage";
 import { useAuth } from "@/hooks/useAuth";
+import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+import { sessionService } from "@/services/sessionService";
+import { soundService } from "@/services/soundService";
+import { streakService } from "@/services/streakService";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
+import type { LoginStreakClaimResult } from "@/types/domain";
 import { ReconnectOverlay } from "./ReconnectOverlay";
 
+const AdminPage = lazy(() => import("@/features/admin/AdminPage").then((m) => ({ default: m.AdminPage })));
+const CollectionPage = lazy(() => import("@/features/collection/CollectionPage").then((m) => ({ default: m.CollectionPage })));
+const IndexPage = lazy(() => import("@/features/index/IndexPage").then((m) => ({ default: m.IndexPage })));
+const LeaderboardPage = lazy(() => import("@/features/leaderboard/LeaderboardPage").then((m) => ({ default: m.LeaderboardPage })));
+const BugReportModal = lazy(() => import("@/features/profile/BugReportModal").then((m) => ({ default: m.BugReportModal })));
+const FriendsPage = lazy(() => import("@/features/profile/FriendsPage").then((m) => ({ default: m.FriendsPage })));
+const LoginStreakModal = lazy(() => import("@/features/profile/LoginStreakModal").then((m) => ({ default: m.LoginStreakModal })));
+const ProfilePage = lazy(() => import("@/features/profile/ProfilePage").then((m) => ({ default: m.ProfilePage })));
+const SettingsPage = lazy(() => import("@/features/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const RedeemCodeModal = lazy(() => import("@/features/shop/RedeemCodeModal").then((m) => ({ default: m.RedeemCodeModal })));
+const ShopPage = lazy(() => import("@/features/shop/ShopPage").then((m) => ({ default: m.ShopPage })));
+const TradingPage = lazy(() => import("@/features/trading/TradingPage").then((m) => ({ default: m.TradingPage })));
+const GameUpdatesPage = lazy(() => import("@/features/updates/GameUpdatesPage").then((m) => ({ default: m.GameUpdatesPage })));
+
 export function App() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
   const { profile, isLoading, refetch, authError, clearAuthError } = useAuth();
   const activeTab = useUiStore((s) => s.activeTab);
   const viewingProfileId = useUiStore((s) => s.viewingProfileId);
   const viewingFriends = useUiStore((s) => s.viewingFriends);
   const viewingSettings = useUiStore((s) => s.viewingSettings);
   const viewingUpdates = useUiStore((s) => s.viewingUpdates);
+  const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
+  const setDebugExitModalOpen = useUiStore((s) => s.setDebugExitModalOpen);
+  const claimedForUserRef = useRef<string | null>(null);
+  const hydratedPrefsRef = useRef<string | null>(null);
+  const [streakClaimPopup, setStreakClaimPopup] = useState<LoginStreakClaimResult | null>(null);
 
   const gameBanned = isGameBanned(profile);
+  const isApprovedActive = Boolean(profile && profile.status === "approved" && !gameBanned);
 
-  useRealtimeSync(profile?.id, Boolean(profile && profile.status === "approved" && !gameBanned));
+  useRealtimeSync(profile?.id, isApprovedActive);
+
+  const { equipped: ownEquipped } = useEquippedCosmetics(isApprovedActive ? profile?.id : undefined);
+
+  useEffect(() => {
+    soundService.setActiveSoundTheme(ownEquipped.soundPack?.soundTheme ?? "default");
+  }, [ownEquipped.soundPack?.soundTheme]);
+
+  useEffect(() => {
+    if (!profile?.id) {
+      hydratedPrefsRef.current = null;
+      return;
+    }
+    if (hydratedPrefsRef.current === profile.id) return;
+    hydratedPrefsRef.current = profile.id;
+    const store = useUiStore.getState();
+    const layout = profile.default_collection_layout;
+    store.setDefaultCollectionLayout(layout === "large" || layout === "list" ? layout : "compact");
+    store.setSoundEnabled(profile.sound_enabled ?? true);
+    store.setSoundVolume(profile.sound_volume ?? 50);
+    store.setAcceptingTrades(profile.accepting_trades ?? true);
+  }, [profile]);
+
+  const revertNoticesQuery = useQuery({
+    queryKey: ["profile-revert-notices", profile?.id],
+    queryFn: () => sessionService.listUnacknowledgedRevertNotices(profile!.id),
+    enabled: Boolean(profile?.id && isApprovedActive),
+    staleTime: 1000 * 15,
+  });
+
+  const acknowledgeRevertMutation = useMutation({
+    mutationFn: (noticeId: string) => sessionService.acknowledgeRevertNotice(noticeId),
+    onSuccess: () => {
+      if (!profile?.id) return;
+      void queryClient.invalidateQueries({ queryKey: ["profile-revert-notices", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["user-stats", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["user-badges", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
+    },
+  });
+
+  const activeRevertNotice = (revertNoticesQuery.data ?? [])[0] ?? null;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        useUiStore.getState().goBack();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        useUiStore.getState().goForward();
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        useUiStore.getState().goBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        useUiStore.getState().goForward();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!profile?.id || !isApprovedActive) {
+      claimedForUserRef.current = null;
+      return;
+    }
+    if (claimedForUserRef.current === profile.id) return;
+    claimedForUserRef.current = profile.id;
+    void streakService
+      .claimDailyStreak()
+      .then((res) => {
+        if (res.claimed_now) {
+          if (useUiStore.getState().showStreakPopup) {
+            setStreakClaimPopup(res);
+          } else {
+            pushToast(
+              res.reward_packs > 0
+                ? t("streak.claimedWithPacksToast", {
+                    streak: res.streak,
+                    coins: res.reward_coins,
+                    packs: res.reward_packs,
+                  })
+                : t("streak.claimedToast", { streak: res.streak, coins: res.reward_coins }),
+              "success",
+            );
+          }
+          void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+          void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
+          void queryClient.invalidateQueries({ queryKey: ["user-badges", profile.id] });
+          void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", profile.id] });
+        }
+      })
+      .catch(() => {});
+  }, [profile?.id, isApprovedActive, pushToast, queryClient, t]);
 
   if (isLoading) {
     return (
@@ -86,18 +215,60 @@ export function App() {
     if (activeTab === "trading") {
       return isTradeBanned(profile) ? <TradeBannedNotice profile={profile} /> : <TradingPage profile={profile} />;
     }
-    if (activeTab === "shop") return <ShopPage />;
-    if (activeTab === "admin" && profile.role === "admin") return <AdminPage />;
+    if (activeTab === "shop") return <ShopPage profile={profile} />;
+    if (activeTab === "admin" && profile.role === "admin") return <AdminPage profile={profile} />;
     return <HomePage profile={profile} />;
   };
 
   return (
     <div className="min-h-screen bg-surface-950 text-slate-100">
+      {profile.role === "admin" && profile.debug_mode_active && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-fuchsia-400/35 bg-fuchsia-950/75 px-6 py-2 text-xs text-fuchsia-100">
+          <span className="inline-flex items-center gap-2 font-bold">
+            <Bug className="h-4 w-4 text-fuchsia-300" />
+            {t("admin.debugBannerText")}
+            {profile.debug_unlimited_packs && (
+              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200 ring-1 ring-emerald-400/40">
+                {t("admin.debugUnlimitedBadge")}
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDebugExitModalOpen(true)}
+            className="rounded-lg bg-fuchsia-400 px-3 py-1 text-[11px] font-extrabold text-surface-950 hover:bg-fuchsia-300"
+          >
+            {t("admin.debugExitBtn")}
+          </button>
+        </div>
+      )}
       <UpdateBanner />
       <TopNav profile={profile} onSignedOut={() => void refetch()} />
-      <main className="mx-auto w-full max-w-[1440px]">{renderMain()}</main>
-      <RedeemCodeModal userId={profile.id} />
-      <BugReportModal userId={profile.id} />
+      <main className="mx-auto w-full max-w-[1440px]">
+        <Suspense fallback={<p className="p-6 text-sm text-slate-400">Loading...</p>}>
+          {renderMain()}
+        </Suspense>
+      </main>
+      {profile.role === "admin" && <DebugExitModal userId={profile.id} />}
+      <Suspense fallback={null}>
+        <LoginStreakModal profile={profile} />
+        <RedeemCodeModal userId={profile.id} />
+        <BugReportModal userId={profile.id} />
+      </Suspense>
+      {activeRevertNotice && (
+        <ProfileRevertNoticeModal
+          notice={activeRevertNotice}
+          isAcknowledging={acknowledgeRevertMutation.isPending}
+          onAcknowledge={() => acknowledgeRevertMutation.mutate(activeRevertNotice.id)}
+        />
+      )}
+      {streakClaimPopup && (
+        <LoginStreakClaimPopup
+          claim={streakClaimPopup}
+          onOpenCalendar={() => setLoginStreakModalOpen(true)}
+          onClose={() => setStreakClaimPopup(null)}
+        />
+      )}
       <ToastContainer />
       <ReconnectOverlay />
     </div>

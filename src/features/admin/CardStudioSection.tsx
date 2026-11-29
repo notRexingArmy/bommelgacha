@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Edit3, Save, Search, Trash2, Upload, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
+import { computeCardDropProbability } from "@/features/collection/collectionUtils";
 import { adminService } from "@/services/adminService";
 import { catalogService } from "@/services/catalogService";
 import { storageService } from "@/services/storageService";
@@ -23,6 +24,10 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [description, setDescription] = useState("");
   const [borderColor, setBorderColor] = useState("#38bdf8");
   const [previewFinishId, setPreviewFinishId] = useState(catalog.finishes[0]?.id ?? "");
+  const [chanceMode, setChanceMode] = useState<"default" | "weight" | "exact">("default");
+  const [customWeightInput, setCustomWeightInput] = useState("1");
+  const [exactPctInput, setExactPctInput] = useState("");
+  const [exactOneInInput, setExactOneInInput] = useState("");
 
   const [rawFile, setRawFile] = useState<File | null>(null);
   const [fitMode, setFitMode] = useState<FitMode>("cover");
@@ -55,6 +60,10 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     setSourceLabel("");
     setDescription("");
     setBorderColor("#38bdf8");
+    setChanceMode("default");
+    setCustomWeightInput("1");
+    setExactPctInput("");
+    setExactOneInInput("");
     setRawFile(null);
     setNormalized(null);
     setFitMode("cover");
@@ -71,6 +80,24 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     setSourceLabel(card.source_label ?? "");
     setDescription(card.description ?? "");
     setBorderColor(card.custom_border_color ?? "#38bdf8");
+    if (card.custom_drop_rate !== null && card.custom_drop_rate !== undefined) {
+      setChanceMode("exact");
+      setExactPctInput(String(card.custom_drop_rate));
+      setExactOneInInput(
+        card.custom_drop_rate > 0 ? String(Math.round((100 / card.custom_drop_rate) * 100) / 100) : "",
+      );
+      setCustomWeightInput("1");
+    } else if (card.custom_drop_weight !== null && card.custom_drop_weight !== undefined) {
+      setChanceMode("weight");
+      setCustomWeightInput(String(card.custom_drop_weight));
+      setExactPctInput("");
+      setExactOneInInput("");
+    } else {
+      setChanceMode("default");
+      setCustomWeightInput("1");
+      setExactPctInput("");
+      setExactOneInInput("");
+    }
     setRawFile(null);
     setNormalized(null);
     setSavedMsg(null);
@@ -98,6 +125,14 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         imageHash = normalized.hash;
       }
       if (!imagePath) throw new Error("Card image required");
+      const parsedWeight =
+        chanceMode === "weight" && customWeightInput.trim() !== ""
+          ? Math.max(0, Number(customWeightInput))
+          : null;
+      const parsedExactRate =
+        chanceMode === "exact" && exactPctInput.trim() !== ""
+          ? Math.max(0, Math.min(100, Number(exactPctInput)))
+          : null;
       await adminService.upsertCard({
         id: editingCard?.id ?? null,
         name: name.trim(),
@@ -107,7 +142,8 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         description: description.trim() || null,
         image_path: imagePath,
         image_hash: imageHash,
-        custom_drop_weight: editingCard?.custom_drop_weight ?? null,
+        custom_drop_weight: Number.isFinite(parsedWeight) ? parsedWeight : null,
+        custom_drop_rate: Number.isFinite(parsedExactRate) ? parsedExactRate : null,
         custom_dismantle_coins: editingCard?.custom_dismantle_coins ?? null,
         custom_point_value: editingCard?.custom_point_value ?? null,
         custom_border_color: activeRarity?.allow_per_card_border_color ? borderColor : null,
@@ -166,7 +202,12 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     description: description || null,
     image_path: editingCard?.image_path ?? "preview",
     image_hash: normalized?.hash ?? editingCard?.image_hash ?? "preview",
-    custom_drop_weight: null,
+    custom_drop_weight:
+      chanceMode === "weight" && Number.isFinite(Number(customWeightInput)) ? Number(customWeightInput) : null,
+    custom_drop_rate:
+      chanceMode === "exact" && exactPctInput.trim() !== "" && Number.isFinite(Number(exactPctInput))
+        ? Number(exactPctInput)
+        : null,
     custom_dismantle_coins: null,
     custom_point_value: null,
     custom_border_color: activeRarity?.allow_per_card_border_color ? borderColor : null,
@@ -179,6 +220,48 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     mint_counter: 0,
     created_at: "",
     updated_at: "",
+  };
+
+  const effectivePreviewProb = useMemo(() => {
+    const simulatedCards = editingCard
+      ? catalog.cards.map((c) => (c.id === editingCard.id ? previewCard : c))
+      : [...catalog.cards, previewCard];
+    return computeCardDropProbability(previewCard, { ...catalog, cards: simulatedCards });
+  }, [catalog, editingCard, previewCard]);
+
+  const currentStoredProb = useMemo(
+    () => (editingCard ? computeCardDropProbability(editingCard, catalog) : null),
+    [editingCard, catalog],
+  );
+
+  const formatProbSummary = (prob: number) => {
+    if (prob <= 0) return "0% (unpullable)";
+    const pct = prob * 100;
+    const pctStr = pct < 0.01 ? pct.toFixed(6) : pct < 1 ? pct.toFixed(4) : pct.toFixed(2);
+    const oneIn = Math.max(1, Math.round(1 / prob)).toLocaleString();
+    return `${pctStr}% (1 in ${oneIn})`;
+  };
+
+  const handleExactPctChange = (val: string) => {
+    setExactPctInput(val);
+    const n = Number(val);
+    if (val.trim() !== "" && Number.isFinite(n) && n > 0) {
+      const denom = 100 / n;
+      setExactOneInInput(denom >= 100 ? String(Math.round(denom)) : String(Math.round(denom * 100) / 100));
+    } else {
+      setExactOneInInput("");
+    }
+  };
+
+  const handleExactOneInChange = (val: string) => {
+    setExactOneInInput(val);
+    const n = Number(val);
+    if (val.trim() !== "" && Number.isFinite(n) && n > 0) {
+      const pct = 100 / n;
+      setExactPctInput(pct < 0.01 ? pct.toFixed(6) : pct < 1 ? pct.toFixed(5) : pct.toFixed(4));
+    } else {
+      setExactPctInput("");
+    }
   };
 
   return (
@@ -260,6 +343,92 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
               className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
             />
           </label>
+
+          <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-white">{t("admin.dropChanceOverride")}</span>
+              <div className="flex gap-1.5">
+                {(["default", "weight", "exact"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setChanceMode(mode)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                      chanceMode === mode
+                        ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                        : "border-white/10 bg-surface-900 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {mode === "default"
+                      ? t("admin.chanceDefault")
+                      : mode === "weight"
+                        ? t("admin.chanceWeight")
+                        : t("admin.chanceExact")}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+              {currentStoredProb !== null && (
+                <span className="text-slate-400">
+                  {t("admin.currentChance")}:{" "}
+                  <strong className="font-mono text-slate-200">{formatProbSummary(currentStoredProb)}</strong>
+                </span>
+              )}
+              <span className="text-slate-400">
+                {t("admin.newChance")}:{" "}
+                <strong className="font-mono text-amber-300">{formatProbSummary(effectivePreviewProb)}</strong>
+              </span>
+            </div>
+
+            {chanceMode === "weight" && (
+              <label className="block space-y-1">
+                <span className="text-slate-400">{t("admin.weightHint")}</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={customWeightInput}
+                  onChange={(e) => setCustomWeightInput(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-surface-900 px-3 py-2 font-mono text-white"
+                />
+              </label>
+            )}
+
+            {chanceMode === "exact" && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-slate-400">{t("admin.exactPercentLabel")}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.0001"
+                    value={exactPctInput}
+                    onChange={(e) => handleExactPctChange(e.target.value)}
+                    placeholder="e.g. 0.006667"
+                    className="w-full rounded-lg border border-white/10 bg-surface-900 px-3 py-2 font-mono text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-400">{t("admin.exactOneInLabel")}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 font-mono text-slate-400">1 in</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step="1"
+                      value={exactOneInInput}
+                      onChange={(e) => handleExactOneInChange(e.target.value)}
+                      placeholder="e.g. 15000"
+                      className="w-full rounded-lg border border-white/10 bg-surface-900 px-3 py-2 font-mono text-white"
+                    />
+                  </div>
+                </label>
+              </div>
+            )}
+          </div>
 
           <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

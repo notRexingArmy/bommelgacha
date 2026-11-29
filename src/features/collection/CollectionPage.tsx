@@ -39,7 +39,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
   const [filters, setFilters] = useState<CollectionFilterState>({
     search: "",
     sortBy: "rank_asc",
-    showMode: "all",
+    showMode: "owned",
     variantFilter: "all",
     rankFrom: "",
     rankTo: "",
@@ -142,6 +142,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
       ) : (
         <VirtualizedCollectionGrid
           items={items}
+          catalog={catalog}
           density={filters.density}
           isOwnCollection={isOwn}
           onSelect={(s) => setSelectedCardId(s.card.id)}
@@ -161,6 +162,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
           copies={selectedCopies}
           pendingTradeSet={pendingTradeSet}
           isOwnCollection={isOwn}
+          currentUserId={profile.id}
           isMutating={toggleFavorite.isPending || dismantleCard.isPending}
           onClose={() => setSelectedCardId(null)}
           onToggleFavorite={(copy) =>

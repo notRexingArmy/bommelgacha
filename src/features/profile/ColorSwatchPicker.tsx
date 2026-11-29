@@ -1,4 +1,5 @@
 import { Plus, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 export const PRESET_SWATCHES = [
   "#facc15",
@@ -22,6 +23,7 @@ interface ColorSwatchPickerProps {
 }
 
 export function ColorSwatchPicker({ title, subtitle, value, onChange }: ColorSwatchPickerProps) {
+  const { t } = useTranslation();
   const isCustom = Boolean(value && !PRESET_SWATCHES.includes(value.toLowerCase()));
 
   return (
@@ -35,7 +37,7 @@ export function ColorSwatchPicker({ title, subtitle, value, onChange }: ColorSwa
         <button
           type="button"
           onClick={() => onChange(null)}
-          title="Default"
+          title={t("customize.defaultOption")}
           className={`flex h-8 w-8 items-center justify-center rounded-full border bg-surface-950 text-slate-300 transition ${
             value === null
               ? "border-amber-400 ring-2 ring-amber-400/40"
@@ -63,7 +65,7 @@ export function ColorSwatchPicker({ title, subtitle, value, onChange }: ColorSwa
         })}
 
         <label
-          title="Custom color"
+          title={t("customize.customColor")}
           className={`relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full transition ${
             isCustom
               ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#14151b]"

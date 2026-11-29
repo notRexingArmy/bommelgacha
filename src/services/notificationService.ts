@@ -10,17 +10,13 @@ export const notificationService = {
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
-      .limit(30);
+      .limit(60);
     if (error) throw error;
     return data;
   },
 
-  async markAllRead(userId: string): Promise<void> {
-    const { error } = await getSupabaseClient()
-      .from("notifications")
-      .update({ is_read: true })
-      .eq("user_id", userId)
-      .eq("is_read", false);
+  async markAllRead(_userId: string): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("mark_all_notifications_read");
     if (error) throw error;
   },
 

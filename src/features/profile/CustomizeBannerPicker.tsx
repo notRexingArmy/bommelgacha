@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useCardImage } from "@/hooks/useCardImage";
 import type { CardRecord } from "@/types/domain";
 
@@ -61,6 +62,7 @@ export function CustomizeBannerPicker({
   onChangeGradientFrom,
   onChangeGradientTo,
 }: CustomizeBannerPickerProps) {
+  const { t } = useTranslation();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
 
@@ -82,14 +84,14 @@ export function CustomizeBannerPicker({
 
   return (
     <div className="space-y-3">
-      <h3 className="text-sm font-extrabold text-white">Banner</h3>
+      <h3 className="text-sm font-extrabold text-white">{t("customize.banner")}</h3>
 
       <div className="flex flex-wrap items-center gap-2">
         {(
           [
-            { id: "default", label: "Default" },
-            { id: "gradient", label: "Gradient" },
-            { id: "card", label: "Card thumbnail" },
+            { id: "default", label: t("customize.defaultOption") },
+            { id: "gradient", label: t("customize.gradient") },
+            { id: "card", label: t("customize.cardThumbnail") },
           ] as const
         ).map((tab) => (
           <button
@@ -108,13 +110,13 @@ export function CustomizeBannerPicker({
       </div>
 
       {bannerMode === "default" && (
-        <p className="text-xs text-slate-400">Uses the default dark profile header background.</p>
+        <p className="text-xs text-slate-400">{t("customize.defaultBannerDesc")}</p>
       )}
 
       {bannerMode === "gradient" && (
         <div className="flex flex-wrap items-center gap-4 rounded-xl border border-white/10 bg-surface-950/70 p-3.5 text-xs">
           <label className="flex items-center gap-2 text-slate-300">
-            <span>Start color</span>
+            <span>{t("customize.startColor")}</span>
             <input
               type="color"
               value={gradientFrom}
@@ -123,7 +125,7 @@ export function CustomizeBannerPicker({
             />
           </label>
           <label className="flex items-center gap-2 text-slate-300">
-            <span>End color</span>
+            <span>{t("customize.endColor")}</span>
             <input
               type="color"
               value={gradientTo}
@@ -136,9 +138,7 @@ export function CustomizeBannerPicker({
 
       {bannerMode === "card" && (
         <div className="space-y-3">
-          <p className="text-xs text-slate-400">
-            Pick a card, then drag the banner in the preview to choose which part of the thumbnail shows.
-          </p>
+          <p className="text-xs text-slate-400">{t("customize.cardBannerDesc")}</p>
 
           <input
             type="text"
@@ -147,12 +147,12 @@ export function CustomizeBannerPicker({
               setSearch(e.target.value);
               setPage(1);
             }}
-            placeholder="Search your cards by name or rank"
+            placeholder={t("customize.searchCards")}
             className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
           />
 
           {visible.length === 0 ? (
-            <p className="py-6 text-center text-xs text-slate-500">No owned cards match your search.</p>
+            <p className="py-6 text-center text-xs text-slate-500">{t("customize.noMatchingCards")}</p>
           ) : (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5">
               {visible.map((card) => (
@@ -173,7 +173,7 @@ export function CustomizeBannerPicker({
               onClick={() => setPage(1)}
               className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 hover:bg-surface-800 disabled:opacity-40"
             >
-              « First
+              {t("leaderboard.first")}
             </button>
             <button
               type="button"
@@ -181,11 +181,11 @@ export function CustomizeBannerPicker({
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 hover:bg-surface-800 disabled:opacity-40"
             >
-              ‹ Prev
+              {t("leaderboard.prev")}
             </button>
 
             <span className="inline-flex items-center gap-1.5 px-1 text-slate-400">
-              Page
+              {t("leaderboard.pageLabel")}
               <input
                 type="number"
                 min={1}
@@ -197,7 +197,7 @@ export function CustomizeBannerPicker({
                 }}
                 className="w-12 rounded-lg border border-white/10 bg-surface-950 px-2 py-1 text-center font-mono text-white"
               />
-              / {totalPages} · {filtered.length.toLocaleString()} results
+              / {totalPages} · {t("leaderboard.resultsCount", { total: filtered.length.toLocaleString() })}
             </span>
 
             <button
@@ -206,7 +206,7 @@ export function CustomizeBannerPicker({
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 hover:bg-surface-800 disabled:opacity-40"
             >
-              Next ›
+              {t("leaderboard.next")}
             </button>
             <button
               type="button"
@@ -214,7 +214,7 @@ export function CustomizeBannerPicker({
               onClick={() => setPage(totalPages)}
               className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 hover:bg-surface-800 disabled:opacity-40"
             >
-              Last »
+              {t("leaderboard.last")}
             </button>
           </div>
         </div>

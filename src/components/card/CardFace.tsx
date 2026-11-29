@@ -84,6 +84,35 @@ export const CardFace = memo(function CardFace({
           />
         )}
 
+        {finishFx.overlayImage && (
+          finishFx.overlayFit === "tile" ? (
+            <div
+              className="pointer-events-none absolute inset-0 z-[12] rounded-[12px]"
+              style={{
+                backgroundImage: `url(${finishFx.overlayImage})`,
+                backgroundRepeat: "repeat",
+                backgroundSize: "52px 52px",
+                opacity: isUndiscovered ? 0.2 : finishFx.overlayOpacity,
+                mixBlendMode: finishFx.overlayBlendMode,
+              }}
+            />
+          ) : (
+            <img
+              src={finishFx.overlayImage}
+              alt=""
+              decoding="async"
+              draggable={false}
+              className={`pointer-events-none absolute inset-0 z-[12] h-full w-full rounded-[12px] ${
+                finishFx.overlayFit === "contain" ? "object-contain p-2" : "object-cover"
+              }`}
+              style={{
+                opacity: isUndiscovered ? 0.2 : finishFx.overlayOpacity,
+                mixBlendMode: finishFx.overlayBlendMode,
+              }}
+            />
+          )
+        )}
+
         {!isUndiscovered && finishFx.topSheenClassName && (
           <div
             className={`pointer-events-none absolute inset-0 z-30 rounded-[12px] ${finishFx.topSheenClassName}`}

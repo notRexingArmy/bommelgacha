@@ -3,6 +3,7 @@ import type {
   AdminAuditLogRecord,
   BugReportRecord,
   CardBatchRecord,
+  EconomyDashboardData,
   FinishVariantRecord,
   PackHistoryEntry,
   ProfileRecord,
@@ -45,6 +46,16 @@ export const adminService = {
       .from("profiles")
       .select("*")
       .order("username", { ascending: true });
+    if (error) throw error;
+    return data;
+  },
+
+  async getSystemConfig(): Promise<{ pack_cap: number; pack_regen_seconds: number }> {
+    const { data, error } = await getSupabaseClient()
+      .from("system_config")
+      .select("pack_cap, pack_regen_seconds")
+      .eq("id", 1)
+      .single();
     if (error) throw error;
     return data;
   },
@@ -101,6 +112,7 @@ export const adminService = {
     image_path: string;
     image_hash: string;
     custom_drop_weight: number | null;
+    custom_drop_rate: number | null;
     custom_dismantle_coins: number | null;
     custom_point_value: number | null;
     custom_border_color: string | null;
@@ -116,6 +128,7 @@ export const adminService = {
       p_image_path: input.image_path,
       p_image_hash: input.image_hash,
       p_custom_drop_weight: input.custom_drop_weight,
+      p_custom_drop_rate: input.custom_drop_rate,
       p_custom_dismantle_coins: input.custom_dismantle_coins,
       p_custom_point_value: input.custom_point_value,
       p_custom_border_color: input.custom_border_color,
@@ -317,5 +330,35 @@ export const adminService = {
       p_code_id: codeId,
     });
     if (error) throw error;
+  },
+
+  async enterDebugMode(unlimitedPacks: boolean): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_enter_debug_mode", {
+      p_unlimited_packs: unlimitedPacks,
+    });
+    if (error) throw error;
+  },
+
+  async exitDebugMode(keepChanges: boolean): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_exit_debug_mode", {
+      p_keep_changes: keepChanges,
+    });
+    if (error) throw error;
+  },
+
+  async getDebugStartedAt(userId: string): Promise<string | null> {
+    const { data, error } = await getSupabaseClient()
+      .from("admin_debug_states")
+      .select("started_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return null;
+    return data?.started_at ?? null;
+  },
+
+  async getEconomyDashboard(): Promise<EconomyDashboardData> {
+    const { data, error } = await getSupabaseClient().rpc("admin_get_economy_dashboard");
+    if (error) throw error;
+    return data as unknown as EconomyDashboardData;
   },
 };

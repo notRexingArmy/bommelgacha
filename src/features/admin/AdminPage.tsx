@@ -2,17 +2,20 @@ import { useState } from "react";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCatalog } from "@/hooks/useCatalog";
+import type { ProfileRecord } from "@/types/domain";
 import { ApprovalsSection } from "./ApprovalsSection";
 import { BulkImporterSection } from "./BulkImporterSection";
 import { CardStudioSection } from "./CardStudioSection";
+import { DebugSection } from "./DebugSection";
+import { EconomyDashboardSection } from "./EconomyDashboardSection";
 import { LogsCodesReportsSection } from "./LogsCodesReportsSection";
 import { RarityFinishManager } from "./RarityFinishManager";
 import { TradeInspectorSection } from "./TradeInspectorSection";
 import { UserModerationSection } from "./UserModerationSection";
 
-type AdminSection = "approvals" | "catalog" | "bulk" | "users" | "trades" | "logs";
+type AdminSection = "approvals" | "catalog" | "bulk" | "users" | "trades" | "economy" | "logs" | "debug";
 
-export function AdminPage() {
+export function AdminPage({ profile }: { profile: ProfileRecord }) {
   const { t } = useTranslation();
   const catalogQuery = useCatalog();
   const [section, setSection] = useState<AdminSection>("bulk");
@@ -27,7 +30,9 @@ export function AdminPage() {
     { id: "bulk", label: t("admin.tabBulk") },
     { id: "users", label: t("admin.tabUsers") },
     { id: "trades", label: t("admin.tabTrades") },
+    { id: "economy", label: t("admin.tabEconomy") },
     { id: "logs", label: t("admin.tabLogs") },
+    { id: "debug", label: t("admin.tabDebug") },
   ];
 
   return (
@@ -91,7 +96,9 @@ export function AdminPage() {
       {section === "bulk" && <BulkImporterSection catalog={catalog} />}
       {section === "users" && <UserModerationSection catalog={catalog} />}
       {section === "trades" && <TradeInspectorSection catalog={catalog} />}
+      {section === "economy" && <EconomyDashboardSection catalog={catalog} />}
       {section === "logs" && <LogsCodesReportsSection />}
+      {section === "debug" && <DebugSection profile={profile} />}
     </div>
   );
 }

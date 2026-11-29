@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { collectionService } from "@/services/collectionService";
 import { gachaService } from "@/services/gachaService";
@@ -39,35 +38,44 @@ export function useHomeData(userId: string) {
     staleTime: 1000 * 30,
   });
 
-  useEffect(() => {
-    return gachaService.subscribeRarePulls(() => {
-      void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
-    });
-  }, [queryClient]);
-
   const openPacksMutation = useMutation({
     mutationFn: async (vars: { packTypeId: string; packCount: number }) => {
-      const ownedBefore = new Set(
-        (queryClient.getQueryData<UserCardRecord[]>(["user-cards", userId]) ?? []).map((c) => c.card_id),
-      );
+      const existingCopies = queryClient.getQueryData<UserCardRecord[]>(["user-cards", userId]) ?? [];
+      const ownedBefore = new Set(existingCopies.map((c) => c.card_id));
+      const ownedVariantsBefore = new Set(existingCopies.map((c) => `${c.card_id}:${c.finish_id}`));
       const idempotencyKey = crypto.randomUUID();
       const result = await gachaService.openPacks(vars.packTypeId, vars.packCount, idempotencyKey);
       const newCardIds = Array.from(
         new Set(result.pulls.map((p) => p.card_id).filter((id) => !ownedBefore.has(id))),
       );
-      return { result, newCardIds };
+      const newVariantKeys = Array.from(
+        new Set(
+          result.pulls
+            .map((p) => `${p.card_id}:${p.finish_id}`)
+            .filter((k) => !ownedVariantsBefore.has(k)),
+        ),
+      );
+      return { result, newCardIds, newVariantKeys };
     },
-    onSuccess: ({ result, newCardIds }, vars) => {
+    onSuccess: ({ result, newCardIds, newVariantKeys }, vars) => {
       queryClient.setQueryData(["pack-status", userId], {
         packs_stored: result.packs_stored,
         pack_cap: result.pack_cap,
         last_pack_regen_at: result.last_pack_regen_at,
         next_pack_in_seconds: result.next_pack_in_seconds,
       });
-      startSession(vars.packCount > 1 ? "all" : "single", vars.packCount, result.pulls, newCardIds);
+      startSession(
+        vars.packCount > 1 ? "all" : "single",
+        vars.packCount,
+        result.pulls,
+        newCardIds,
+        newVariantKeys,
+      );
       void queryClient.invalidateQueries({ queryKey: ["user-stats", userId] });
       void queryClient.invalidateQueries({ queryKey: ["user-cards", userId] });
       void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-badges", userId] });
+      void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", userId] });
     },
   });
 

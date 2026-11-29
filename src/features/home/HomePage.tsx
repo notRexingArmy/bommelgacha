@@ -73,10 +73,11 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
           catalog={catalog}
           rarePulls={rarePulls.data ?? []}
           recentTrades={recentTrades.data ?? []}
+          currentUserId={profile.id}
         />
       </div>
 
-      <PackOpenerModal catalog={catalog} userCards={userCards.data ?? []} />
+      <PackOpenerModal catalog={catalog} userCards={userCards.data ?? []} userId={profile.id} />
 
       {detailCard && (
         <CardDetailModal
@@ -85,6 +86,7 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
           copies={(userCards.data ?? []).filter((uc) => uc.card_id === detailCard.id)}
           pendingTradeSet={pendingTradeSet}
           isOwnCollection
+          currentUserId={profile.id}
           isMutating={toggleFavorite.isPending || dismantleCard.isPending}
           onClose={() => setDetailCardId(null)}
           onToggleFavorite={(copy) =>

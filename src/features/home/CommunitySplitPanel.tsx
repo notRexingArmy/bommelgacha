@@ -1,11 +1,18 @@
+import { useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SmilePlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { RARE_PULL_EMOJIS, reactionService } from "@/services/reactionService";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, RarePullEntry, RarityRecord, RecentTradeEntry } from "@/types/domain";
+import { ReactionsDetailModal, type PullReactionGroup } from "./ReactionsDetailModal";
 
 interface CommunitySplitPanelProps {
   catalog: CatalogSnapshot;
   rarePulls: RarePullEntry[];
   recentTrades: RecentTradeEntry[];
+  currentUserId: string;
 }
 
 function tradeBadgeStyle(status: RecentTradeEntry["status"]): string {
@@ -48,9 +55,75 @@ function rareRowAccent(rarity?: RarityRecord): { border: string; bg: string; lab
   return { border: "border-white/10", bg: "bg-surface-800/70", label: "text-slate-300" };
 }
 
-export function CommunitySplitPanel({ catalog, rarePulls, recentTrades }: CommunitySplitPanelProps) {
+export function CommunitySplitPanel({
+  catalog,
+  rarePulls,
+  recentTrades,
+  currentUserId,
+}: CommunitySplitPanelProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
   const language = useUiStore((s) => s.language);
+  const openProfile = useUiStore((s) => s.openProfile);
+  const [openPickerPullId, setOpenPickerPullId] = useState<string | null>(null);
+  const [hoveredReaction, setHoveredReaction] = useState<{ pullId: string; emoji: string } | null>(null);
+  const [modalState, setModalState] = useState<{ groups: PullReactionGroup[]; emoji: string } | null>(null);
+  const hoverCloseTimer = useRef<number | null>(null);
+
+  const openHover = (pullId: string, emoji: string) => {
+    if (hoverCloseTimer.current !== null) {
+      window.clearTimeout(hoverCloseTimer.current);
+      hoverCloseTimer.current = null;
+    }
+    setHoveredReaction({ pullId, emoji });
+  };
+
+  const scheduleCloseHover = () => {
+    if (hoverCloseTimer.current !== null) window.clearTimeout(hoverCloseTimer.current);
+    hoverCloseTimer.current = window.setTimeout(() => {
+      setHoveredReaction(null);
+      hoverCloseTimer.current = null;
+    }, 180);
+  };
+
+  const pullIds = useMemo(() => rarePulls.map((p) => p.id), [rarePulls]);
+  const reactionsQuery = useQuery({
+    queryKey: ["rare-pull-reactions", pullIds.join(",")],
+    queryFn: () => reactionService.fetchReactionsForPulls(pullIds),
+    enabled: pullIds.length > 0,
+  });
+
+  const reactMutation = useMutation({
+    mutationFn: (vars: { pullId: string; emoji: string }) =>
+      reactionService.toggleReaction(vars.pullId, vars.emoji),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["rare-pull-reactions"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
+  });
+
+  const reactionsByPull = useMemo(() => {
+    const map = new Map<string, Map<string, PullReactionGroup>>();
+    for (const r of reactionsQuery.data ?? []) {
+      let emojiMap = map.get(r.pull_id);
+      if (!emojiMap) {
+        emojiMap = new Map();
+        map.set(r.pull_id, emojiMap);
+      }
+      const existing = emojiMap.get(r.emoji) ?? {
+        emoji: r.emoji,
+        count: 0,
+        mine: false,
+        reactors: [],
+      };
+      existing.count += 1;
+      if (r.user_id === currentUserId) existing.mine = true;
+      existing.reactors.push(r);
+      emojiMap.set(r.emoji, existing);
+    }
+    return map;
+  }, [reactionsQuery.data, currentUserId]);
 
   const cardMap = new Map(catalog.cards.map((c) => [c.id, c]));
   const rarityMap = new Map(catalog.rarities.map((r) => [r.id, r]));
@@ -120,35 +193,175 @@ export function CommunitySplitPanel({ catalog, rarePulls, recentTrades }: Commun
               const finishName =
                 finish && finish.tier_order >= 1 ? (language === "de" ? finish.name_de : finish.name_en) : null;
               const accent = rareRowAccent(rarity);
+              const pullReactions = reactionsByPull.get(entry.id);
+              const reactionGroups = pullReactions ? Array.from(pullReactions.values()) : [];
+              const pickerOpen = openPickerPullId === entry.id;
               return (
                 <li
                   key={entry.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${accent.border} ${accent.bg}`}
+                  className={`space-y-2 rounded-xl border px-3.5 py-2.5 text-xs ${accent.border} ${accent.bg}`}
                 >
-                  <div className="flex min-w-0 items-center gap-2.5 truncate">
-                    <span className={`shrink-0 font-mono text-[11px] font-black uppercase tracking-wider ${accent.label}`}>
-                      {rarityName}
-                    </span>
-                    <span className="truncate text-slate-300">
-                      <strong style={{ color: entry.name_color ?? "#ffffff" }}>{entry.username}</strong>{" "}
-                      {t("home.pulled")}{" "}
-                      <strong className="text-white">
-                        #{card?.rank ?? "?"} {card?.name ?? entry.card_id}
-                      </strong>
-                      {finishName && (
-                        <span className="ml-1.5 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          {finishName}
-                        </span>
-                      )}
-                    </span>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5 truncate">
+                      <span className={`shrink-0 font-mono text-[11px] font-black uppercase tracking-wider ${accent.label}`}>
+                        {rarityName}
+                      </span>
+                      <span className="truncate text-slate-300">
+                        <strong style={{ color: entry.name_color ?? "#ffffff" }}>{entry.username}</strong>{" "}
+                        {t("home.pulled")}{" "}
+                        <strong className="text-white">
+                          #{card?.rank ?? "?"} {card?.name ?? entry.card_id}
+                        </strong>
+                        {finishName && (
+                          <span className="ml-1.5 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {finishName}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-slate-400">{formatAgo(entry.created_at)}</span>
                   </div>
-                  <span className="shrink-0 text-[11px] text-slate-400">{formatAgo(entry.created_at)}</span>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {reactionGroups.map((group) => {
+                      const isHovered =
+                        hoveredReaction?.pullId === entry.id && hoveredReaction?.emoji === group.emoji;
+                      const previewReactors = group.reactors.slice(0, 3);
+                      const hasMore = group.reactors.length > 3;
+                      return (
+                        <div
+                          key={group.emoji}
+                          className="relative"
+                          onMouseEnter={() => openHover(entry.id, group.emoji)}
+                          onMouseLeave={scheduleCloseHover}
+                        >
+                          <button
+                            type="button"
+                            disabled={reactMutation.isPending}
+                            onClick={() => reactMutation.mutate({ pullId: entry.id, emoji: group.emoji })}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold transition ${
+                              group.mine
+                                ? "border-amber-400/65 bg-amber-500/20 text-amber-200"
+                                : "border-white/10 bg-black/35 text-slate-200 hover:bg-black/55"
+                            }`}
+                          >
+                            <span>{group.emoji}</span>
+                            <span className="font-mono text-[10px]">{group.count}</span>
+                          </button>
+
+                          {isHovered && (
+                            <div
+                              onMouseEnter={() => openHover(entry.id, group.emoji)}
+                              onMouseLeave={scheduleCloseHover}
+                              className="absolute bottom-full left-0 z-50 mb-1.5 w-max max-w-[260px] rounded-xl border border-white/15 bg-[#12131a] px-3 py-2 text-[11px] leading-snug text-slate-300 shadow-2xl"
+                            >
+                              <span className="mr-1.5">{group.emoji}</span>
+                              {previewReactors.map((r, rIdx) => (
+                                <span key={r.id}>
+                                  {rIdx > 0 && ", "}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setHoveredReaction(null);
+                                      openProfile(r.user_id);
+                                    }}
+                                    className="font-bold text-sky-400 hover:text-sky-300 hover:underline"
+                                  >
+                                    {r.username ?? "Player"}
+                                  </button>
+                                </span>
+                              ))}
+                              {hasMore ? (
+                                <>
+                                  {" "}
+                                  {t("home.and")}{" "}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setHoveredReaction(null);
+                                      setModalState({ groups: reactionGroups, emoji: group.emoji });
+                                    }}
+                                    className="font-bold text-sky-400 hover:text-sky-300 hover:underline"
+                                  >
+                                    {t("home.moreReactors", { count: group.reactors.length - 3 })}
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {" · "}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setHoveredReaction(null);
+                                      setModalState({ groups: reactionGroups, emoji: group.emoji });
+                                    }}
+                                    className="font-semibold text-sky-400/90 hover:text-sky-300 hover:underline"
+                                  >
+                                    {t("home.viewAllReactions")}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() => setOpenPickerPullId(pickerOpen ? null : entry.id)}
+                      title={t("home.addReaction")}
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full border text-slate-300 transition ${
+                        pickerOpen
+                          ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                          : "border-white/10 bg-black/30 hover:bg-black/55 hover:text-white"
+                      }`}
+                    >
+                      <SmilePlus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {pickerOpen && (
+                    <div className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-[#12131a]/95 p-2">
+                      {RARE_PULL_EMOJIS.map((emoji) => {
+                        const mine = pullReactions?.get(emoji)?.mine ?? false;
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            disabled={reactMutation.isPending}
+                            onClick={() => {
+                              reactMutation.mutate({ pullId: entry.id, emoji });
+                              setOpenPickerPullId(null);
+                            }}
+                            className={`flex h-7 w-7 items-center justify-center rounded-lg text-sm transition ${
+                              mine
+                                ? "bg-amber-500/25 ring-1 ring-amber-400/70"
+                                : "hover:bg-white/10"
+                            }`}
+                          >
+                            {emoji}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
       </div>
+      {modalState && (
+        <ReactionsDetailModal
+          groups={modalState.groups}
+          initialEmoji={modalState.emoji}
+          onClose={() => setModalState(null)}
+        />
+      )}
     </section>
   );
 }

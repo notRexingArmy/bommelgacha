@@ -1,14 +1,16 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { appCacheDir, join } from "@tauri-apps/api/path";
-import { BaseDirectory, exists, mkdir, readDir, remove, writeFile } from "@tauri-apps/plugin-fs";
+import { invoke } from "@tauri-apps/api/core";
 import type { CardRecord } from "@/types/domain";
 import { createThumbnailBytes, LruUrlCache } from "./imageThumbUtils";
 import { getSupabaseClient } from "./supabaseClient";
 
 export type CardImageVariant = "full" | "thumb";
 
-const CACHE_SUBDIR = "cards";
-const THUMB_SUBDIR = "cards/thumbs";
+interface EncryptedCacheInit {
+  base_url: string;
+  full_files: string[];
+  thumb_files: string[];
+}
+
 const MAX_CONCURRENT = 5;
 
 const memoryUrlCache = new LruUrlCache();
@@ -16,8 +18,7 @@ const inflightMap = new Map<string, Promise<string>>();
 const pendingQueue: Array<() => void> = [];
 let activeDownloads = 0;
 
-let cacheRootDir: string | null = null;
-let pathSep = "/";
+let cacheBaseUrl: string | null = null;
 const cachedFullFiles = new Set<string>();
 const cachedThumbFiles = new Set<string>();
 let initPromise: Promise<void> | null = null;
@@ -31,28 +32,19 @@ function getFileName(card: CardRecord): string {
   return `${card.id}_${safeHash}.webp`;
 }
 
-function buildAssetUrlSync(subdir: string, fileName: string): string | null {
-  if (!cacheRootDir) return null;
-  const trimmedRoot = cacheRootDir.replace(/[\\/]+$/, "");
-  const normalizedSub = subdir.replace(/\//g, pathSep);
-  return convertFileSrc(`${trimmedRoot}${pathSep}${normalizedSub}${pathSep}${fileName}`);
+function buildEncryptedUrlSync(variant: CardImageVariant, fileName: string): string | null {
+  if (!cacheBaseUrl) return null;
+  return `${cacheBaseUrl}/${variant}/${fileName}`;
 }
 
 async function ensureCacheReady(): Promise<void> {
-  if (cacheRootDir) return;
+  if (cacheBaseUrl) return;
   if (!initPromise) {
     initPromise = (async () => {
-      await mkdir(THUMB_SUBDIR, { baseDir: BaseDirectory.AppCache, recursive: true });
-      const [root, probe] = await Promise.all([appCacheDir(), join("a", "b")]);
-      pathSep = probe.includes("\\") ? "\\" : "/";
-      cacheRootDir = root;
-
-      const [fullEntries, thumbEntries] = await Promise.all([
-        readDir(CACHE_SUBDIR, { baseDir: BaseDirectory.AppCache }).catch(() => []),
-        readDir(THUMB_SUBDIR, { baseDir: BaseDirectory.AppCache }).catch(() => []),
-      ]);
-      for (const e of fullEntries) if (e.isFile) cachedFullFiles.add(e.name);
-      for (const e of thumbEntries) if (e.isFile) cachedThumbFiles.add(e.name);
+      const res = await invoke<EncryptedCacheInit>("init_encrypted_cache");
+      cacheBaseUrl = res.base_url.replace(/\/+$/, "");
+      for (const name of res.full_files) cachedFullFiles.add(name);
+      for (const name of res.thumb_files) cachedThumbFiles.add(name);
     })().catch((err) => {
       initPromise = null;
       throw err;
@@ -78,6 +70,19 @@ function enqueueDownload<T>(task: () => Promise<T>): Promise<T> {
   });
 }
 
+async function writeEncryptedImage(
+  variant: CardImageVariant,
+  fileName: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  await invoke("write_encrypted_cache_image", bytes, {
+    headers: {
+      "x-cache-variant": variant,
+      "x-cache-name": fileName,
+    },
+  });
+}
+
 async function resolveInTauri(card: CardRecord, variant: CardImageVariant): Promise<string> {
   await ensureCacheReady();
   const fileName = getFileName(card);
@@ -85,13 +90,13 @@ async function resolveInTauri(card: CardRecord, variant: CardImageVariant): Prom
   const thumbKey = `${card.id}:${card.image_hash}:thumb`;
 
   if (variant === "thumb" && cachedThumbFiles.has(fileName)) {
-    const url = buildAssetUrlSync(THUMB_SUBDIR, fileName)!;
+    const url = buildEncryptedUrlSync("thumb", fileName)!;
     memoryUrlCache.set(thumbKey, url);
     return url;
   }
 
   if (cachedFullFiles.has(fileName)) {
-    const url = buildAssetUrlSync(CACHE_SUBDIR, fileName)!;
+    const url = buildEncryptedUrlSync("full", fileName)!;
     memoryUrlCache.set(fullKey, url);
     if (variant === "thumb") memoryUrlCache.set(thumbKey, url);
     return url;
@@ -102,16 +107,16 @@ async function resolveInTauri(card: CardRecord, variant: CardImageVariant): Prom
   if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
   const bytes = new Uint8Array(await response.arrayBuffer());
 
-  await writeFile(`${CACHE_SUBDIR}/${fileName}`, bytes, { baseDir: BaseDirectory.AppCache });
+  await writeEncryptedImage("full", fileName, bytes);
   cachedFullFiles.add(fileName);
-  const fullUrl = buildAssetUrlSync(CACHE_SUBDIR, fileName)!;
+  const fullUrl = buildEncryptedUrlSync("full", fileName)!;
   memoryUrlCache.set(fullKey, fullUrl);
 
   const thumbBytes = await createThumbnailBytes(bytes);
   if (thumbBytes) {
-    await writeFile(`${THUMB_SUBDIR}/${fileName}`, thumbBytes, { baseDir: BaseDirectory.AppCache });
+    await writeEncryptedImage("thumb", fileName, thumbBytes);
     cachedThumbFiles.add(fileName);
-    const thumbUrl = buildAssetUrlSync(THUMB_SUBDIR, fileName)!;
+    const thumbUrl = buildEncryptedUrlSync("thumb", fileName)!;
     memoryUrlCache.set(thumbKey, thumbUrl);
     return variant === "thumb" ? thumbUrl : fullUrl;
   }
@@ -155,15 +160,15 @@ export const storageService = {
     const hit = memoryUrlCache.get(cacheKey);
     if (hit) return hit;
 
-    if (cacheRootDir) {
+    if (cacheBaseUrl) {
       const fileName = getFileName(card);
       if (variant === "thumb" && cachedThumbFiles.has(fileName)) {
-        const url = buildAssetUrlSync(THUMB_SUBDIR, fileName)!;
+        const url = buildEncryptedUrlSync("thumb", fileName)!;
         memoryUrlCache.set(cacheKey, url);
         return url;
       }
       if (cachedFullFiles.has(fileName)) {
-        const url = buildAssetUrlSync(CACHE_SUBDIR, fileName)!;
+        const url = buildEncryptedUrlSync("full", fileName)!;
         memoryUrlCache.set(cacheKey, url);
         return url;
       }
@@ -200,11 +205,9 @@ export const storageService = {
     cachedFullFiles.clear();
     cachedThumbFiles.clear();
     initPromise = null;
-    cacheRootDir = null;
+    cacheBaseUrl = null;
 
     if (!isTauriRuntime()) return;
-    if (await exists(CACHE_SUBDIR, { baseDir: BaseDirectory.AppCache })) {
-      await remove(CACHE_SUBDIR, { baseDir: BaseDirectory.AppCache, recursive: true });
-    }
+    await invoke("clear_encrypted_cache");
   },
 };

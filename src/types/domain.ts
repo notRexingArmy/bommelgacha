@@ -73,6 +73,18 @@ export interface DismantleResult {
 
 export interface BuyPackResult extends PackStatus {
   new_balance: number;
+  daily_bought?: number;
+  daily_limit?: number;
+  daily_remaining?: number;
+  resets_at?: string;
+}
+
+export interface DailyPackShopStatus {
+  pack_type_id: string;
+  bought_today: number;
+  daily_limit: number;
+  remaining_today: number;
+  resets_at: string;
 }
 
 export interface RedeemCodeResult {
@@ -220,4 +232,208 @@ export interface BlockedUserEntry {
   block_id: string;
   blocked_profile: ProfileRecord;
   created_at: string;
+}
+
+export interface WishlistItemRecord {
+  id: string;
+  user_id: string;
+  card_id: string;
+  finish_id: string | null;
+  created_at: string;
+}
+
+export interface UserBadgeRecord {
+  user_id: string;
+  badge_key: string;
+  earned_at: string;
+  granted_by: string | null;
+}
+
+export interface BadgePercentageEntry {
+  badge_key: string;
+  earned_count: number;
+  total_players: number;
+  pct: number;
+}
+
+export interface UserBadgeProgress {
+  total_active_cards: number;
+  unique_cards: number;
+  min_rank: number | null;
+  top50_unique: number;
+  max_dupes: number;
+  best_self_pull_sort: number | null;
+  holo_unique: number;
+  bommel_unique: number;
+  best_holo_sort: number | null;
+  best_bommel_sort: number | null;
+  packs_opened: number;
+  trades_done: number;
+  dry_streak_no_epic: number;
+  dry_streak_no_rare: number;
+  login_streak: number;
+  dismantled_total: number;
+}
+
+export interface RarePullReactionRecord {
+  id: string;
+  pull_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+  username?: string;
+  avatar_url?: string | null;
+}
+
+export interface LoginStreakClaimResult {
+  claimed_now: boolean;
+  streak: number;
+  longest_streak: number;
+  cycle_day: number;
+  reward_coins: number;
+  reward_packs: number;
+  last_claim_date: string | null;
+  next_reset_at: string;
+}
+
+export type CollectionLayout = "compact" | "large" | "list";
+
+export interface UserSessionSnapshotCard {
+  id: string;
+  card_id: string;
+  finish_id: string;
+  mint_number: number;
+  rank_when_obtained: number | null;
+  original_owner_id: string | null;
+  origin: string;
+  is_traded: boolean;
+  is_favorite: boolean;
+  obtained_at: string;
+}
+
+export interface UserSessionSnapshot {
+  bommel_coins: number;
+  packs_stored: number;
+  last_pack_regen_at?: string;
+  login_streak: number;
+  longest_login_streak: number;
+  last_login_claim_date?: string | null;
+  dismantled_total: number;
+  stats: {
+    total_points: number;
+    unique_cards: number;
+    total_cards: number;
+    finish_counts: Record<string, number>;
+    packs_opened: number;
+  };
+  cards: UserSessionSnapshotCard[];
+  badges: Array<{ badge_key: string; earned_at: string; granted_by: string | null }>;
+}
+
+export interface UserSessionRecord {
+  id: string;
+  user_id: string;
+  started_at: string;
+  last_active_at: string;
+  ended_at: string | null;
+  snapshot: UserSessionSnapshot;
+  snapshot_at: string;
+}
+
+export interface ProfileRevertRestoredStats {
+  total_points: number;
+  unique_cards: number;
+  total_cards: number;
+  packs_opened: number;
+  bommel_coins: number;
+  packs_stored: number;
+  login_streak: number;
+  previous?: {
+    total_points: number;
+    unique_cards: number;
+    total_cards: number;
+    packs_opened: number;
+    bommel_coins: number;
+    packs_stored: number;
+    login_streak: number;
+  };
+}
+
+export interface ProfileRevertNoticeRecord {
+  id: string;
+  user_id: string;
+  admin_id: string | null;
+  session_id: string | null;
+  reverted_to_at: string;
+  reason: string | null;
+  restored_stats: ProfileRevertRestoredStats;
+  created_at: string;
+  acknowledged_at: string | null;
+}
+
+export interface UserCosmeticRecord {
+  id: string;
+  user_id: string;
+  shop_item_id: string;
+  is_equipped: boolean;
+  acquired_at: string;
+}
+
+export interface EconomyDashboardData {
+  total_coins_in_circulation: number;
+  average_coins: number;
+  total_packs_opened: number;
+  total_cards_owned: number;
+  total_accepted_trades: number;
+  total_active_players: number;
+  unpulled_card_count: number;
+  top_coin_holders: Array<{
+    user_id: string;
+    username: string;
+    bommel_coins: number;
+    packs_stored: number;
+  }>;
+  rarest_unpulled_cards: Array<{
+    card_id: string;
+    rank: number;
+    name: string;
+    rarity_id: string;
+    rarity_slug: string;
+    rarity_name_de: string;
+    rarity_name_en: string;
+    sort_order: number;
+    drop_rate: number;
+    custom_drop_rate: number | null;
+  }>;
+  most_traded_cards: Array<{
+    card_id: string;
+    rank: number;
+    name: string;
+    rarity_id: string;
+    rarity_name_de: string;
+    rarity_name_en: string;
+    trade_count: number;
+  }>;
+  luckiest_users: Array<{
+    user_id: string;
+    username: string;
+    packs_opened: number;
+    holo_pulls: number;
+    bommel_pulls: number;
+    leg_plus_pulls: number;
+    dry_streak_no_epic: number;
+    value_per_pack: number;
+    luck_score: number;
+  }>;
+  unluckiest_users: Array<{
+    user_id: string;
+    username: string;
+    packs_opened: number;
+    holo_pulls: number;
+    bommel_pulls: number;
+    leg_plus_pulls: number;
+    dry_streak_no_epic: number;
+    value_per_pack: number;
+    luck_score: number;
+  }>;
 }

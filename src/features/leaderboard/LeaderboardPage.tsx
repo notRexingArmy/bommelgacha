@@ -40,6 +40,7 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
   const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const trackedFinishes = (catalog?.finishes ?? []).filter((f) => f.show_in_stats);
+  const visibleCatalogTotal = (catalog?.cards ?? []).filter((c) => !c.is_hidden).length || 1;
 
   const scoringText = useMemo(() => {
     if (!catalog) return "";
@@ -183,7 +184,7 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
                         (
                         {trackedFinishes.map((f, idx) => {
                           const cnt = entry.stats.finish_counts[f.slug] ?? 0;
-                          const pct = entry.stats.total_cards > 0 ? (cnt / entry.stats.total_cards) * 100 : 0;
+                          const pct = Math.min(100, (cnt / visibleCatalogTotal) * 100);
                           const label = (language === "de" ? f.name_de : f.name_en).toUpperCase();
                           return (
                             <span key={f.id}>

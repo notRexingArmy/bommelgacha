@@ -1,8 +1,13 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import i18n from "@/i18n";
 import { catalogService } from "@/services/catalogService";
+import type { NotificationRecord } from "@/services/notificationService";
+import { sessionService } from "@/services/sessionService";
 import { getSupabaseClient, hasSupabaseEnv } from "@/services/supabaseClient";
 import { usePresenceStore } from "@/stores/presenceStore";
+import { useToastStore } from "@/stores/toastStore";
+import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
 
 const HEARTBEAT_INTERVAL_MS = 90_000;
@@ -133,6 +138,16 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       .on("postgres_changes", { event: "*", schema: "public", table: "rare_pulls_feed" }, () => {
         scheduleInvalidate("rare-pulls-feed", ["rare-pulls-feed"], 200);
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "rare_pull_reactions" }, () => {
+        scheduleInvalidate("rare-pull-reactions", ["rare-pull-reactions"], 150);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_wishlists" }, () => {
+        scheduleInvalidate("user-wishlist", ["user-wishlist"], 200);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_badges" }, () => {
+        scheduleInvalidate("user-badges", ["user-badges"], 250);
+        scheduleInvalidate("badge-percentages", ["badge-percentages"], 400);
+      })
       .on("postgres_changes", { event: "*", schema: "public", table: "trades" }, () => {
         scheduleInvalidate("my-trades", ["my-trades"], 200);
         scheduleInvalidate("pending-trade-card-ids", ["pending-trade-card-ids"], 200);
@@ -142,8 +157,46 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
-        () => {
+        (payload) => {
           scheduleInvalidate("notifications", ["notifications", userId], 150);
+          if (payload.eventType === "INSERT") {
+            const row = payload.new as Partial<NotificationRecord> | null;
+            const data =
+              row?.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
+                ? (row.payload as Record<string, unknown>)
+                : {};
+            if (row?.type === "friend_request_received") {
+              const name = typeof data.from_username === "string" ? data.from_username : "Player";
+              useToastStore.getState().push(
+                i18n.t("notifications.friendRequestReceived", { name }),
+                "info",
+                {
+                  durationMs: 6500,
+                  actionLabel: i18n.t("notifications.openFriends"),
+                  onAction: () => useUiStore.getState().openFriends(),
+                },
+              );
+              scheduleInvalidate("friends", ["friends"], 150);
+            } else if (row?.type === "friend_request_accepted") {
+              const name = typeof data.by_username === "string" ? data.by_username : "Player";
+              const byUserId = typeof data.by_user_id === "string" ? data.by_user_id : null;
+              useToastStore.getState().push(
+                i18n.t("notifications.friendRequestAccepted", { name }),
+                "success",
+                {
+                  durationMs: 6500,
+                  actionLabel: byUserId
+                    ? i18n.t("notifications.viewProfile")
+                    : i18n.t("notifications.openFriends"),
+                  onAction: () => {
+                    if (byUserId) useUiStore.getState().openProfile(byUserId);
+                    else useUiStore.getState().openFriends();
+                  },
+                },
+              );
+              scheduleInvalidate("friends", ["friends"], 150);
+            }
+          }
         },
       )
       .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => {
@@ -163,6 +216,40 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       .on("postgres_changes", { event: "*", schema: "public", table: "admin_audit_logs" }, () => {
         scheduleInvalidate("admin-audit-logs", ["admin-audit-logs"], 300);
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_sessions" }, () => {
+        scheduleInvalidate("admin-user-sessions", ["admin-user-sessions"], 300);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "shop_items" }, () => {
+        scheduleInvalidate("shop-items", ["shop-items"], 300);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_cosmetics" }, (payload) => {
+        const row = (payload.new || payload.old) as { user_id?: string } | null;
+        if (row?.user_id) {
+          scheduleInvalidate(`user-cosmetics-${row.user_id}`, ["user-cosmetics", row.user_id], 200);
+        } else {
+          scheduleInvalidate("user-cosmetics", ["user-cosmetics"], 200);
+        }
+      })
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "user_daily_pack_purchases", filter: `user_id=eq.${userId}` },
+        () => {
+          scheduleInvalidate("daily-pack-shop-status", ["daily-pack-shop-status", userId], 150);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "profile_revert_notices", filter: `user_id=eq.${userId}` },
+        () => {
+          scheduleInvalidate("profile-revert-notices", ["profile-revert-notices", userId], 100);
+          scheduleInvalidate("auth-profile", ["auth-profile"], 150);
+          scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 150);
+          scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 150);
+          scheduleInvalidate("user-badges", ["user-badges"], 150);
+          scheduleInvalidate("pack-status", ["pack-status"], 150);
+          scheduleInvalidate("leaderboard", ["leaderboard"], 300);
+        },
+      )
       .subscribe();
 
     const presenceChannel = supabase.channel("bommel-online-presence", {
@@ -187,12 +274,13 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
         }
       });
 
+    void sessionService.startSession().catch(() => {});
+
     const touchPresence = () => {
       if (!navigator.onLine) return;
-      void supabase.rpc("touch_presence");
+      void sessionService.heartbeatSession().catch(() => {});
     };
 
-    touchPresence();
     const heartbeatId = window.setInterval(touchPresence, HEARTBEAT_INTERVAL_MS);
 
     const onVisibilityChange = () => {
@@ -206,7 +294,7 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       void queryClient.invalidateQueries({ refetchType: "active" });
     };
     const onBeforeUnload = () => {
-      touchPresence();
+      void sessionService.endSession().catch(() => {});
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -220,7 +308,7 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       window.removeEventListener("beforeunload", onBeforeUnload);
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
-      touchPresence();
+      void sessionService.heartbeatSession().catch(() => {});
       usePresenceStore.getState().clear();
       void supabase.removeChannel(presenceChannel);
       void supabase.removeChannel(dbChannel);

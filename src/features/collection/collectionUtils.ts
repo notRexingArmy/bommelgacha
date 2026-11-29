@@ -34,21 +34,41 @@ export interface StackedCollectionCard {
 
 export function computeCardDropProbability(card: CardRecord, catalog: CatalogSnapshot): number {
   const activeCards = catalog.cards.filter((c) => c.status === "active");
-  const eligibleRarities = catalog.rarities.filter((r) => activeCards.some((c) => c.rarity_id === r.id));
+  const activeRarityIds = new Set(catalog.rarities.filter((r) => r.is_active).map((r) => r.id));
+
+  const fixedTotal = activeCards.reduce(
+    (sum, c) =>
+      activeRarityIds.has(c.rarity_id) && c.custom_drop_rate !== null && c.custom_drop_rate > 0
+        ? sum + c.custom_drop_rate
+        : sum,
+    0,
+  );
+  const fixedDenom = Math.max(100, fixedTotal);
+
+  if (card.custom_drop_rate !== null && card.custom_drop_rate !== undefined) {
+    if (card.custom_drop_rate <= 0 || !activeRarityIds.has(card.rarity_id)) return 0;
+    return card.custom_drop_rate / fixedDenom;
+  }
+
+  const cardWeight = card.custom_drop_weight ?? 1;
+  if (cardWeight <= 0) return 0;
+
+  const normalCards = activeCards.filter(
+    (c) => (c.custom_drop_rate === null || c.custom_drop_rate === undefined) && (c.custom_drop_weight ?? 1) > 0,
+  );
+  const eligibleRarities = catalog.rarities.filter(
+    (r) => r.is_active && r.drop_rate > 0 && normalCards.some((c) => c.rarity_id === r.id),
+  );
   const totalRarityWeight = eligibleRarities.reduce((sum, r) => sum + r.drop_rate, 0);
   const rarity = eligibleRarities.find((r) => r.id === card.rarity_id);
   if (!rarity || totalRarityWeight <= 0) return 0;
 
-  const rarityProb = rarity.drop_rate / totalRarityWeight;
-  const pool = activeCards.filter((c) => c.rarity_id === rarity.id);
-  if (pool.length === 0) return 0;
-
-  if (rarity.use_individual_card_weights) {
-    const totalWeight = pool.reduce((sum, c) => sum + (c.custom_drop_weight ?? 1), 0);
-    if (totalWeight <= 0) return 0;
-    return rarityProb * ((card.custom_drop_weight ?? 1) / totalWeight);
-  }
-  return rarityProb * (1 / pool.length);
+  const remainingPoolProb = Math.max(0, 1 - fixedTotal / fixedDenom);
+  const rarityProb = remainingPoolProb * (rarity.drop_rate / totalRarityWeight);
+  const pool = normalCards.filter((c) => c.rarity_id === rarity.id);
+  const totalWeight = pool.reduce((sum, c) => sum + (c.custom_drop_weight ?? 1), 0);
+  if (totalWeight <= 0) return 0;
+  return rarityProb * (cardWeight / totalWeight);
 }
 
 export function computeFinishProbabilities(finishes: FinishVariantRecord[]): Map<string, number> {

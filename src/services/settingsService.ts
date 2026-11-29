@@ -1,4 +1,4 @@
-import type { BlockedUserEntry, ProfileRecord } from "@/types/domain";
+import type { BlockedUserEntry, CollectionLayout, ProfileRecord } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const settingsService = {
@@ -9,7 +9,7 @@ export const settingsService = {
     accepting_trades: boolean;
     sound_enabled: boolean;
     sound_volume: number;
-    default_collection_layout: "compact" | "large";
+    default_collection_layout: CollectionLayout;
   }): Promise<ProfileRecord> {
     const { data, error } = await getSupabaseClient().rpc("update_my_settings", {
       p_username: input.username,
@@ -34,6 +34,7 @@ export const settingsService = {
     banner_gradient_from: string | null;
     banner_gradient_to: string | null;
     banner_position_y: number;
+    banner_zoom: number;
   }): Promise<ProfileRecord> {
     const { data, error } = await getSupabaseClient().rpc("update_my_profile_customization", {
       p_theme_color: input.theme_color,
@@ -45,6 +46,7 @@ export const settingsService = {
       p_banner_gradient_from: input.banner_gradient_from,
       p_banner_gradient_to: input.banner_gradient_to,
       p_banner_position_y: input.banner_position_y,
+      p_banner_zoom: input.banner_zoom,
     });
     if (error) throw error;
     return data as unknown as ProfileRecord;
@@ -103,12 +105,13 @@ export const settingsService = {
     if (error) throw error;
   },
 
-  async refreshDiscordAvatar(userId: string): Promise<void> {
+  async refreshDiscordAvatar(_userId: string): Promise<void> {
     const supabase = getSupabaseClient();
     const { data: userData } = await supabase.auth.getUser();
     const avatarUrl = (userData.user?.user_metadata?.avatar_url as string | undefined) ?? null;
     if (avatarUrl) {
-      await supabase.from("profiles").update({ avatar_url: avatarUrl, updated_at: new Date().toISOString() }).eq("id", userId);
+      const { error } = await supabase.rpc("refresh_my_avatar", { p_avatar_url: avatarUrl });
+      if (error) throw error;
     }
   },
 

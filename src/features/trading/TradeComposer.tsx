@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { collectionService } from "@/services/collectionService";
+import { wishlistService } from "@/services/wishlistService";
 import { useTradeDraftStore } from "@/stores/tradeDraftStore";
 import type { CatalogSnapshot, ProfileRecord, UserCardRecord } from "@/types/domain";
 import { evaluateFairValue } from "./FairValueBar";
@@ -42,6 +43,16 @@ export function TradeComposer({
   const partnerCardsQuery = useQuery({
     queryKey: ["user-cards", partner.id],
     queryFn: () => collectionService.fetchUserCards(partner.id),
+  });
+  const partnerWishlistQuery = useQuery({
+    queryKey: ["user-wishlist", partner.id],
+    queryFn: () => wishlistService.fetchUserWishlist(partner.id),
+  });
+  const myUserId = myCards[0]?.user_id;
+  const myWishlistQuery = useQuery({
+    queryKey: ["user-wishlist", myUserId],
+    queryFn: () => wishlistService.fetchUserWishlist(myUserId!),
+    enabled: Boolean(myUserId),
   });
 
   const partnerCards = partnerCardsQuery.data ?? [];
@@ -112,6 +123,7 @@ export function TradeComposer({
           panelCards={myCards}
           myCards={myCards}
           partnerCards={partnerCards}
+          recipientWishlist={partnerWishlistQuery.data ?? []}
           selectedIds={senderCardIds}
           pendingSet={pendingSet}
           onToggle={toggleSenderCard}
@@ -125,6 +137,7 @@ export function TradeComposer({
           panelCards={partnerCards}
           myCards={myCards}
           partnerCards={partnerCards}
+          recipientWishlist={myWishlistQuery.data ?? []}
           selectedIds={receiverCardIds}
           pendingSet={new Set()}
           onToggle={toggleReceiverCard}

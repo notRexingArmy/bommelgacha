@@ -40,20 +40,6 @@ export const collectionService = {
     return data;
   },
 
-  async updateProfile(
-    userId: string,
-    patch: Partial<Pick<ProfileRecord, "username" | "bio" | "name_color" | "banner_card_id" | "accepting_trades">>,
-  ): Promise<ProfileRecord> {
-    const { data, error } = await getSupabaseClient()
-      .from("profiles")
-      .update({ ...patch, updated_at: new Date().toISOString() })
-      .eq("id", userId)
-      .select("*")
-      .single();
-    if (error) throw error;
-    return data;
-  },
-
   async fetchPendingTradeCardIds(userId: string): Promise<string[]> {
     const supabase = getSupabaseClient();
     const { data: trades, error: tErr } = await supabase
@@ -74,10 +60,10 @@ export const collectionService = {
   },
 
   async toggleFavorite(userCardId: string, nextValue: boolean): Promise<void> {
-    const { error } = await getSupabaseClient()
-      .from("user_cards")
-      .update({ is_favorite: nextValue })
-      .eq("id", userCardId);
+    const { error } = await getSupabaseClient().rpc("toggle_card_favorite", {
+      p_user_card_id: userCardId,
+      p_is_favorite: nextValue,
+    });
     if (error) throw error;
   },
 

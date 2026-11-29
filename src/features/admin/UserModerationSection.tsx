@@ -1,17 +1,55 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Coins, Gift, RotateCcw, Trophy } from "lucide-react";
+import { Award, Ban, Clock, Coins, Flame, Gift, History, RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { BADGE_FAMILIES, pickBadgeText } from "@/config/badges";
 import { getActiveProfileBans } from "@/features/profile/banUtils";
 import { adminService } from "@/services/adminService";
+import { badgeService } from "@/services/badgeService";
+import { sessionService } from "@/services/sessionService";
+import { usePresenceStore } from "@/stores/presenceStore";
 import { useToastStore } from "@/stores/toastStore";
-import type { CatalogSnapshot } from "@/types/domain";
+import { useUiStore } from "@/stores/uiStore";
+import type { CatalogSnapshot, UserSessionRecord } from "@/types/domain";
+import { UserSessionModal } from "./UserSessionModal";
+
+function computeLivePackTimer(
+  packsStored: number,
+  lastRegenIso: string,
+  packCap: number,
+  regenSeconds: number,
+  nowMs: number,
+): { packs: number; nextInSeconds: number } {
+  if (packsStored >= packCap) return { packs: packsStored, nextInSeconds: 0 };
+  const lastMs = new Date(lastRegenIso).getTime();
+  const elapsedSec = Math.max(0, Math.floor((nowMs - lastMs) / 1000));
+  const earned = Math.floor(elapsedSec / regenSeconds);
+  const packs = Math.min(packCap, packsStored + earned);
+  if (packs >= packCap) return { packs, nextInSeconds: 0 };
+  const remainder = elapsedSec % regenSeconds;
+  return { packs, nextInSeconds: Math.max(1, regenSeconds - remainder) };
+}
+
+function formatMmSs(totalSec: number): string {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot }) {
+  const { t } = useTranslation();
+  const language = useUiStore((s) => s.language);
+  const onlineUserIds = usePresenceStore((s) => s.onlineUserIds);
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const usersQuery = useQuery({
     queryKey: ["admin-users"],
     queryFn: () => adminService.listAllUsers(),
+  });
+  const sysCfgQuery = useQuery({
+    queryKey: ["admin-system-config"],
+    queryFn: () => adminService.getSystemConfig(),
+    staleTime: 60_000,
   });
 
   const [selectedUserId, setSelectedUserId] = useState("");
@@ -21,10 +59,58 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
   const [grantFinishId, setGrantFinishId] = useState(catalog.finishes[0]?.id ?? "");
   const [banHours, setBanHours] = useState(24);
   const [permBan, setPermBan] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [inspectingSession, setInspectingSession] = useState<UserSessionRecord | null>(null);
+
+  useEffect(() => {
+    if (!selectedUserId) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [selectedUserId]);
+
+  const selectedBadgesQuery = useQuery({
+    queryKey: ["user-badges", selectedUserId],
+    queryFn: () => badgeService.fetchUserBadges(selectedUserId),
+    enabled: Boolean(selectedUserId),
+  });
+
+  const sessionsQuery = useQuery({
+    queryKey: ["admin-user-sessions", selectedUserId],
+    queryFn: () => sessionService.listUserSessions(selectedUserId),
+    enabled: Boolean(selectedUserId),
+  });
+
+  const isSessionOngoing = (session: UserSessionRecord) => {
+    if (session.ended_at !== null) return false;
+    if (onlineUserIds.has(session.user_id)) return true;
+    return nowMs - new Date(session.last_active_at).getTime() < 3 * 60_000;
+  };
+
+  const selectedBadgeSet = useMemo(
+    () => new Set((selectedBadgesQuery.data ?? []).map((b) => b.badge_key)),
+    [selectedBadgesQuery.data],
+  );
+
+  const toggleBadgeMutation = useMutation({
+    mutationFn: (vars: { badgeKey: string; grant: boolean }) =>
+      badgeService.adminSetUserBadge(selectedUserId, vars.badgeKey, vars.grant),
+    onSuccess: (_data, vars) => {
+      pushToast(vars.grant ? t("admin.badgeGranted") : t("admin.badgeRemoved"), "success");
+      void queryClient.invalidateQueries({ queryKey: ["user-badges", selectedUserId] });
+      void queryClient.invalidateQueries({ queryKey: ["badge-percentages"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
+  });
 
   const users = usersQuery.data ?? [];
   const selected = users.find((u) => u.id === selectedUserId) ?? null;
   const activeBans = selected ? getActiveProfileBans(selected) : [];
+  const packCap = sysCfgQuery.data?.pack_cap ?? 10;
+  const regenSeconds = sysCfgQuery.data?.pack_regen_seconds ?? 600;
+  const livePack = selected
+    ? computeLivePackTimer(selected.packs_stored, selected.last_pack_regen_at, packCap, regenSeconds, nowMs)
+    : null;
 
   const moderate = useMutation({
     mutationFn: (vars: { action: string; payload: Record<string, unknown>; successMessage: string }) =>
@@ -89,7 +175,39 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
       </div>
 
       {selected && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-surface-950 px-4 py-3">
+            <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-amber-300">
+              <Coins className="h-3.5 w-3.5" />
+              {selected.bommel_coins.toLocaleString()} coins
+            </span>
+            {livePack && (
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-orange-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                {livePack.packs} / {packCap} packs
+              </span>
+            )}
+            {livePack && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 font-mono text-xs font-bold text-sky-300">
+                <Clock className="h-3.5 w-3.5" />
+                {livePack.packs >= packCap
+                  ? t("admin.packTimerFull")
+                  : t("admin.packTimerNext", { time: formatMmSs(livePack.nextInSeconds) })}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300">
+              <Flame className="h-3.5 w-3.5 text-amber-400" />
+              {t("admin.userStreakSummary", {
+                current: selected.login_streak ?? 0,
+                longest: selected.longest_login_streak ?? 0,
+              })}
+            </span>
+            <span className="font-mono text-xs text-slate-400">
+              {t("admin.userDismantledSummary", { count: selected.dismantled_total ?? 0 })}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
             <p className="font-bold text-white">Economy &amp; Packs</p>
             <label className="block space-y-1">
@@ -278,6 +396,134 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
               </button>
             </div>
           </div>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-2 font-bold text-white">
+                <History className="h-4 w-4 text-sky-400" />
+                {t("admin.sessionsHeading", { name: selected.username })}
+              </p>
+              <span className="font-mono text-[11px] text-slate-400">
+                {(sessionsQuery.data ?? []).length}
+              </span>
+            </div>
+
+            {(sessionsQuery.data ?? []).length === 0 ? (
+              <p className="py-3 text-xs text-slate-500">{t("admin.sessionsEmpty")}</p>
+            ) : (
+              <div className="bommel-scroll max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                {(sessionsQuery.data ?? []).map((sess) => {
+                  const ongoing = isSessionOngoing(sess);
+                  const locale = language === "de" ? "de-DE" : "en-GB";
+                  const startStr = new Date(sess.started_at).toLocaleString(locale, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  });
+                  const endStr = new Date(sess.ended_at ?? sess.last_active_at).toLocaleString(locale, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  });
+                  return (
+                    <button
+                      key={sess.id}
+                      type="button"
+                      onClick={() => setInspectingSession(sess)}
+                      className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-surface-900/75 px-3 py-2 text-left transition hover:border-amber-400/50 hover:bg-surface-800/80"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {ongoing ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                            {t("admin.sessionOngoing")}
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-white/10 bg-surface-950 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                            {t("admin.sessionFinished")}
+                          </span>
+                        )}
+                        <span className="font-mono text-xs font-bold text-white">{startStr}</span>
+                        {!ongoing && (
+                          <span className="font-mono text-[11px] text-slate-400">→ {endStr}</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400">
+                        <span>{sess.snapshot.stats.total_cards} cards</span>
+                        <span>{sess.snapshot.stats.packs_opened} packs</span>
+                        <span className="text-amber-300">{sess.snapshot.bommel_coins} coins</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-2 font-bold text-white">
+                <Award className="h-4 w-4 text-amber-400" />
+                {t("admin.userBadgesHeading", { name: selected.username })}
+              </p>
+              <span className="font-mono text-[11px] text-slate-400">
+                {selectedBadgeSet.size} / {BADGE_FAMILIES.reduce((s, f) => s + f.tiers.length, 0)}
+              </span>
+            </div>
+
+            <div className="bommel-scroll max-h-80 space-y-2.5 overflow-y-auto pr-1">
+              {BADGE_FAMILIES.map((family) => (
+                <div
+                  key={family.id}
+                  className="rounded-lg border border-white/[0.06] bg-surface-900/70 p-2.5"
+                >
+                  <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {pickBadgeText(family.label, language)}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {family.tiers.map((tier) => {
+                      const hasBadge = selectedBadgeSet.has(tier.key);
+                      return (
+                        <button
+                          key={tier.key}
+                          type="button"
+                          disabled={toggleBadgeMutation.isPending}
+                          onClick={() =>
+                            toggleBadgeMutation.mutate({ badgeKey: tier.key, grant: !hasBadge })
+                          }
+                          className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                            hasBadge
+                              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200"
+                              : "border-white/10 bg-surface-950 text-slate-400 hover:border-amber-400/50 hover:text-amber-200"
+                          }`}
+                        >
+                          {pickBadgeText(tier.name, language)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {inspectingSession && (
+            <UserSessionModal
+              session={inspectingSession}
+              user={selected}
+              catalog={catalog}
+              isOngoing={isSessionOngoing(inspectingSession)}
+              onClose={() => setInspectingSession(null)}
+              onReverted={() => {
+                void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+                void queryClient.invalidateQueries({ queryKey: ["admin-user-sessions", selectedUserId] });
+                void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+                void queryClient.invalidateQueries({ queryKey: ["user-cards", selectedUserId] });
+                void queryClient.invalidateQueries({ queryKey: ["user-stats", selectedUserId] });
+                void queryClient.invalidateQueries({ queryKey: ["user-badges", selectedUserId] });
+                void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+              }}
+            />
+          )}
         </div>
       )}
     </section>

@@ -1,5 +1,5 @@
-const MAX_MEMORY_URLS = 300;
-const THUMB_MAX_WIDTH = 480;
+const MAX_MEMORY_URLS = 180;
+const THUMB_MAX_WIDTH = 300;
 
 export class LruUrlCache {
   private map = new Map<string, string>();

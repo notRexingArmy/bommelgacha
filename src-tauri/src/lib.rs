@@ -1,3 +1,5 @@
+pub mod cache_crypto;
+
 use serde::Serialize;
 use std::fs;
 use std::io::{Read, Write};
@@ -9,6 +11,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 const OAUTH_LOOPBACK_PORT: u16 = 17345;
+const MAX_IMPORT_FILES: usize = 500;
+const MAX_IMPORT_FILE_BYTES: u64 = 25 * 1024 * 1024;
 static LOOPBACK_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize)]
@@ -62,6 +66,9 @@ fn collect_import_files(root: &Path, current: &Path, out: &mut Vec<ImportedDiskF
     paths.sort();
 
     for path in paths {
+        if out.len() >= MAX_IMPORT_FILES {
+            return Err(format!("Folder exceeds maximum of {MAX_IMPORT_FILES} importable files"));
+        }
         if path.is_dir() {
             collect_import_files(root, &path, out)?;
             continue;
@@ -72,6 +79,10 @@ fn collect_import_files(root: &Path, current: &Path, out: &mut Vec<ImportedDiskF
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else {
             continue;
         };
+        let meta = fs::metadata(&path).map_err(|e| format!("Failed to inspect {name}: {e}"))?;
+        if meta.len() > MAX_IMPORT_FILE_BYTES {
+            return Err(format!("File {name} exceeds 25 MB limit"));
+        }
         let bytes = fs::read(&path).map_err(|e| format!("Failed to read {name}: {e}"))?;
         let rel = path.strip_prefix(root).unwrap_or(&path);
         let relative_path = rel.to_string_lossy().replace('\\', "/");
@@ -155,7 +166,7 @@ fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
                         .and_then(|line| line.split_whitespace().nth(1))
                         .unwrap_or("");
 
-                    if path.starts_with("/auth/callback") {
+                    if path.starts_with("/auth/callback") && path.len() <= 2048 {
                         let body = "<!doctype html><html><body style=\"font-family:system-ui;background:#0f1117;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2>Signed in to Bommel Gacha</h2><p>You can close this tab and return to the app.</p></div></body></html>";
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -207,12 +218,21 @@ pub fn run() {
     }
 
     builder
+        .register_uri_scheme_protocol("bommelcache", |ctx, request| {
+            cache_crypto::handle_cache_protocol(ctx.app_handle(), request)
+        })
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![start_oauth_loopback, pick_import_folder])
+        .invoke_handler(tauri::generate_handler![
+            start_oauth_loopback,
+            pick_import_folder,
+            cache_crypto::init_encrypted_cache,
+            cache_crypto::write_encrypted_cache_image,
+            cache_crypto::clear_encrypted_cache
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

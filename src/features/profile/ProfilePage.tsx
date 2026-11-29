@@ -1,18 +1,25 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeftRight, Award, Ban, Check, Edit3, FolderOpen, Shield, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Ban, Check, Edit3, FolderOpen, Heart, Shield, UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { CardDetailModal } from "@/features/collection/CardDetailModal";
+import { ProgressStrip } from "@/features/home/ProgressStrip";
+import { OwnersModal } from "@/features/index/OwnersModal";
 import { useCardImage } from "@/hooks/useCardImage";
 import { useCatalog } from "@/hooks/useCatalog";
+import { useCollectionData } from "@/hooks/useCollectionData";
 import { useEconomyData } from "@/hooks/useEconomyData";
+import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useSocialData } from "@/hooks/useSocialData";
 import { collectionService } from "@/services/collectionService";
 import { settingsService } from "@/services/settingsService";
+import { wishlistService } from "@/services/wishlistService";
 import { usePresenceStore } from "@/stores/presenceStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { BadgesShowcase } from "./BadgesShowcase";
 import { getActiveProfileBans, isTradeBanned } from "./banUtils";
 import {
   getBannerGradientStyle,
@@ -22,14 +29,19 @@ import {
 } from "./nameStyleUtils";
 import { formatLastOnline } from "./presenceUtils";
 
-function BannerBackdrop({ card, positionY }: { card: CardRecord; positionY: number }) {
+function BannerBackdrop({ card, positionY, zoom }: { card: CardRecord; positionY: number; zoom: number }) {
   const { src } = useCardImage(card);
+  const scale = Math.max(100, Math.min(250, zoom || 100)) / 100;
   return src ? (
     <img
       src={src}
       alt={card.name}
-      className="h-full w-full object-cover opacity-65"
-      style={{ objectPosition: `50% ${positionY}%` }}
+      className="h-full w-full object-cover opacity-80"
+      style={{
+        objectPosition: `50% ${positionY}%`,
+        transform: `scale(${scale})`,
+        transformOrigin: `50% ${positionY}%`,
+      }}
     />
   ) : null;
 }
@@ -40,12 +52,17 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   const pushToast = useToastStore((s) => s.push);
   const language = useUiStore((s) => s.language);
   const openUserCollection = useUiStore((s) => s.openUserCollection);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
   const startTradeWith = useUiStore((s) => s.startTradeWith);
   const openSettings = useUiStore((s) => s.openSettings);
   const onlineUserIds = usePresenceStore((s) => s.onlineUserIds);
   const isOwn = currentProfile.id === profileId;
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [detailCardId, setDetailCardId] = useState<string | null>(null);
+  const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
+
+  const { pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profileId);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -53,6 +70,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   }, []);
 
   const catalogQuery = useCatalog();
+  const { equipped } = useEquippedCosmetics(profileId);
   const { leaderboard } = useEconomyData(currentProfile.id);
   const { friends, sendFriend } = useSocialData(currentProfile.id);
 
@@ -67,6 +85,10 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   const cardsQuery = useQuery({
     queryKey: ["user-cards", profileId],
     queryFn: () => collectionService.fetchUserCards(profileId),
+  });
+  const wishlistQuery = useQuery({
+    queryKey: ["user-wishlist", profileId],
+    queryFn: () => wishlistService.fetchUserWishlist(profileId),
   });
 
   const blockedBetweenQuery = useQuery({
@@ -132,7 +154,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
         style={getThemeCardStyle(profile.theme_color)}
       >
         <div
-          className="relative h-48 w-full bg-[#22242e]"
+          className="relative h-72 w-full overflow-hidden bg-[#22242e] sm:h-80"
           style={
             bannerMode === "gradient"
               ? getBannerGradientStyle(
@@ -143,8 +165,14 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
               : undefined
           }
         >
-          {bannerCard && <BannerBackdrop card={bannerCard} positionY={profile.banner_position_y ?? 50} />}
-          <div className="absolute inset-0 bg-gradient-to-t from-surface-900 via-surface-900/30 to-transparent" />
+          {bannerCard && (
+            <BannerBackdrop
+              card={bannerCard}
+              positionY={profile.banner_position_y ?? 50}
+              zoom={profile.banner_zoom ?? 100}
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-surface-900 via-surface-900/15 to-transparent" />
           <div className="absolute right-4 top-3 flex items-center gap-2 text-[11px]">
             {bannerCard && (
               <span className="rounded-full bg-black/65 px-2.5 py-1 font-mono font-semibold text-slate-200 backdrop-blur">
@@ -157,34 +185,69 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
           </div>
         </div>
 
-        <div className="relative -mt-10 flex flex-wrap items-end justify-between gap-4 px-6 pb-6">
-          <div className="flex items-end gap-4">
-            <div className="relative">
-              {profile.avatar_url ? (
-                <img src={profile.avatar_url} alt="" className="h-20 w-20 rounded-2xl border-4 border-surface-900 object-cover" />
-              ) : (
-                <div className="flex h-20 w-20 items-center justify-center rounded-2xl border-4 border-surface-900 bg-indigo-600 text-2xl font-black text-white">
-                  {profile.username.slice(0, 2).toUpperCase()}
-                </div>
-              )}
-              <span
-                title={isOnline ? "Online" : lastOnlineText}
-                className={`absolute -right-1 -top-1 h-4 w-4 rounded-full border-2 border-surface-900 ${
-                  isOnline ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" : "bg-slate-500"
-                }`}
-              />
+        <div className="relative -mt-10 flex flex-wrap items-start justify-between gap-4 px-6 pb-6">
+          <div className="flex items-start gap-4">
+            <div className="flex flex-col items-center gap-2">
+              <div className="relative">
+                {profile.avatar_url ? (
+                  <img
+                    src={profile.avatar_url}
+                    alt=""
+                    className={`h-20 w-20 rounded-2xl border-4 border-surface-900 object-cover ${
+                      equipped.profileFrame?.ringClass ?? ""
+                    }`}
+                  />
+                ) : (
+                  <div
+                    className={`flex h-20 w-20 items-center justify-center rounded-2xl border-4 border-surface-900 bg-indigo-600 text-2xl font-black text-white ${
+                      equipped.profileFrame?.ringClass ?? ""
+                    }`}
+                  >
+                    {profile.username.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <span
+                  title={isOnline ? "Online" : lastOnlineText}
+                  className={`absolute -right-1 -top-1 h-4 w-4 rounded-full border-2 border-surface-900 ${
+                    isOnline ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" : "bg-slate-500"
+                  }`}
+                />
+              </div>
               {lbRank && (
-                <span className="absolute -bottom-2 -right-2 rounded-lg border border-amber-400/50 bg-surface-950 px-2 py-0.5 font-mono text-xs font-black text-amber-300">
-                  #{lbRank}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("leaderboard")}
+                  title={t("nav.leaderboard")}
+                  className="flex w-20 flex-col items-center justify-center rounded-2xl border border-white/10 bg-surface-950/90 px-2 py-1.5 transition hover:border-amber-400/50 hover:bg-surface-800"
+                >
+                  <span className="font-mono text-base font-black leading-none text-white">#{lbRank}</span>
+                  <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                    {t("profile.rankBadge")}
+                  </span>
+                </button>
               )}
             </div>
 
-            <div>
+            <div className="pt-11">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-black" style={getUsernameStyle(profile)}>
+                <h1
+                  className={`text-2xl font-black ${equipped.nameStyle?.className ?? ""}`}
+                  style={equipped.nameStyle ? undefined : getUsernameStyle(profile)}
+                >
                   {profile.username}
                 </h1>
+                {equipped.title && (
+                  <span
+                    className="rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
+                    style={{
+                      borderColor: `${equipped.title.color}66`,
+                      backgroundColor: `${equipped.title.color}1f`,
+                      color: equipped.title.color,
+                    }}
+                  >
+                    {language === "de" ? equipped.title.title_de : equipped.title.title_en}
+                  </span>
+                )}
                 {profile.role === "admin" && (
                   <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
                     <Shield className="h-3 w-3" /> ADMIN
@@ -291,33 +354,20 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
       )}
 
       {statsQuery.data && (
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-            <p className="text-[11px] uppercase text-slate-400">{t("home.points")}</p>
-            <p className="mt-1 font-mono text-xl font-black text-white">{statsQuery.data.total_points.toLocaleString()}</p>
-          </div>
-          <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-            <p className="text-[11px] uppercase text-slate-400">{t("leaderboard.unique")}</p>
-            <p className="mt-1 font-mono text-xl font-black text-amber-300">{statsQuery.data.unique_cards}</p>
-          </div>
-          <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-            <p className="text-[11px] uppercase text-slate-400">{t("home.cardsOwned")}</p>
-            <p className="mt-1 font-mono text-xl font-black text-white">{statsQuery.data.total_cards}</p>
-          </div>
-          <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-            <p className="text-[11px] uppercase text-slate-400">{t("home.packsOpened")}</p>
-            <p className="mt-1 font-mono text-xl font-black text-white">{statsQuery.data.packs_opened}</p>
-          </div>
-        </section>
+        <ProgressStrip
+          stats={statsQuery.data}
+          catalog={catalog}
+          userCards={cardsQuery.data}
+          showOpenCollectionLink={false}
+          showPoints
+        />
       )}
 
-      <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
-        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
-          <Award className="h-4 w-4 text-amber-400" />
-          {t("profile.badges")}
-        </div>
-        <p className="mt-2 text-xs text-slate-500">{t("profile.badgesSoon")}</p>
-      </section>
+      <BadgesShowcase
+        profileId={profile.id}
+        pinnedFamily={profile.pinned_badge_family ?? null}
+        isOwn={isOwn}
+      />
 
       <section className="space-y-3">
         <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">{t("profile.favorites")}</h2>
@@ -332,11 +382,95 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
               const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
               const finish = finishMap.get(uc.finish_id);
               if (!card || !rarity || !finish) return null;
-              return <CardFace key={uc.id} card={card} rarity={rarity} finish={finish} isFavorite />;
+              return (
+                <CardFace
+                  key={uc.id}
+                  card={card}
+                  rarity={rarity}
+                  finish={finish}
+                  isFavorite
+                  onClick={() => setDetailCardId(card.id)}
+                />
+              );
             })}
           </div>
         )}
       </section>
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
+            <Heart className="h-4 w-4 text-rose-400" />
+            {t("wishlist.title")}
+          </h2>
+          <span className="font-mono text-[11px] text-slate-400">
+            {(wishlistQuery.data ?? []).length} / 20
+          </span>
+        </div>
+        {(wishlistQuery.data ?? []).length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
+            {t("wishlist.empty")}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
+            {(wishlistQuery.data ?? []).map((item) => {
+              const card = catalog.cards.find((c) => c.id === item.card_id);
+              const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
+              const baseFinish = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order)[0];
+              const finish = item.finish_id ? finishMap.get(item.finish_id) ?? baseFinish : baseFinish;
+              if (!card || !rarity || !finish) return null;
+              return (
+                <div key={item.id} className="space-y-1.5">
+                  <CardFace
+                    card={card}
+                    rarity={rarity}
+                    finish={finish}
+                    onClick={() => setDetailCardId(card.id)}
+                  />
+                  <p className="truncate text-center text-[11px] font-semibold text-rose-300">
+                    {item.finish_id
+                      ? language === "de"
+                        ? finish.name_de
+                        : finish.name_en
+                      : t("wishlist.anyFinish")}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {detailCardId && (() => {
+        const detailCard = catalog.cards.find((c) => c.id === detailCardId);
+        if (!detailCard) return null;
+        return (
+          <CardDetailModal
+            card={detailCard}
+            catalog={catalog}
+            copies={(cardsQuery.data ?? []).filter((uc) => uc.card_id === detailCard.id)}
+            pendingTradeSet={pendingTradeSet}
+            isOwnCollection={isOwn}
+            currentUserId={currentProfile.id}
+            isMutating={toggleFavorite.isPending || dismantleCard.isPending}
+            onClose={() => setDetailCardId(null)}
+            onToggleFavorite={(copy) =>
+              toggleFavorite.mutate({ userCardId: copy.id, nextValue: !copy.is_favorite })
+            }
+            onDismantle={(copy) => dismantleCard.mutate(copy.id)}
+            onOpenOwners={setOwnersCard}
+          />
+        );
+      })()}
+
+      {ownersCard && (
+        <OwnersModal
+          card={ownersCard}
+          catalog={catalog}
+          currentUserId={currentProfile.id}
+          onClose={() => setOwnersCard(null)}
+        />
+      )}
     </div>
   );
 }

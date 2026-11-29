@@ -148,6 +148,57 @@ type UserBlocksRow = {
   created_at: string;
 };
 
+type UserWishlistsRow = {
+  id: string;
+  user_id: string;
+  card_id: string;
+  finish_id: string | null;
+  created_at: string;
+};
+
+type UserBadgesRow = {
+  user_id: string;
+  badge_key: string;
+  earned_at: string;
+  granted_by: string | null;
+};
+
+type RarePullReactionsRow = {
+  id: string;
+  pull_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+};
+
+type UserSessionsRow = {
+  id: string;
+  user_id: string;
+  started_at: string;
+  last_active_at: string;
+  ended_at: string | null;
+  snapshot: Json;
+  snapshot_at: string;
+};
+
+type ProfileRevertNoticesRow = {
+  id: string;
+  user_id: string;
+  admin_id: string | null;
+  session_id: string | null;
+  reverted_to_at: string;
+  reason: string | null;
+  restored_stats: Json;
+  created_at: string;
+  acknowledged_at: string | null;
+};
+
+type AdminDebugStatesRow = {
+  user_id: string;
+  started_at: string;
+  snapshot: Json;
+};
+
 export type DatabaseSocialTables = {
   idempotency_keys: TableDef<IdempotencyKeysRow, Partial<IdempotencyKeysRow> & { key: string; user_id: string; rpc_name: string; response: Json }>;
   notifications: TableDef<NotificationsRow, Partial<NotificationsRow> & { user_id: string; type: string; title_key: string }>;
@@ -163,4 +214,10 @@ export type DatabaseSocialTables = {
   shop_items: TableDef<ShopItemsRow, Partial<ShopItemsRow> & { slug: string; name_de: string; name_en: string; category: string; coin_price: number }>;
   user_cosmetics: TableDef<UserCosmeticsRow, Partial<UserCosmeticsRow> & { user_id: string; shop_item_id: string }>;
   user_blocks: TableDef<UserBlocksRow, Partial<UserBlocksRow> & { blocker_id: string; blocked_id: string }>;
+  user_wishlists: TableDef<UserWishlistsRow, Partial<UserWishlistsRow> & { user_id: string; card_id: string }>;
+  user_badges: TableDef<UserBadgesRow, Partial<UserBadgesRow> & { user_id: string; badge_key: string }>;
+  rare_pull_reactions: TableDef<RarePullReactionsRow, Partial<RarePullReactionsRow> & { pull_id: string; user_id: string; emoji: string }>;
+  user_sessions: TableDef<UserSessionsRow, Partial<UserSessionsRow> & { user_id: string }>;
+  profile_revert_notices: TableDef<ProfileRevertNoticesRow, Partial<ProfileRevertNoticesRow> & { user_id: string; reverted_to_at: string }>;
+  admin_debug_states: TableDef<AdminDebugStatesRow, Partial<AdminDebugStatesRow> & { user_id: string }>;
 };

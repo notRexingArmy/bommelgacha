@@ -1,6 +1,12 @@
 import type { CSSProperties } from "react";
 import type { ProfileRecord } from "@/types/domain";
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeHexColor(value: string | null | undefined, fallback: string): string {
+  return value && HEX_COLOR_RE.test(value) ? value : fallback;
+}
+
 export interface NameVisualConfig {
   name_color: string | null;
   name_gradient_to?: string | null;
@@ -8,8 +14,8 @@ export interface NameVisualConfig {
 }
 
 export function getUsernameStyle(cfg: NameVisualConfig): CSSProperties {
-  const base = cfg.name_color || "#f8fafc";
-  const gradTo = cfg.name_gradient_to;
+  const base = sanitizeHexColor(cfg.name_color, "#f8fafc");
+  const gradTo = cfg.name_gradient_to && HEX_COLOR_RE.test(cfg.name_gradient_to) ? cfg.name_gradient_to : null;
 
   if (gradTo) {
     return {
@@ -28,10 +34,11 @@ export function getUsernameStyle(cfg: NameVisualConfig): CSSProperties {
 }
 
 export function getThemeCardStyle(themeColor: string | null | undefined): CSSProperties {
-  if (!themeColor) return {};
+  const clean = themeColor && HEX_COLOR_RE.test(themeColor) ? themeColor : null;
+  if (!clean) return {};
   return {
-    borderColor: `${themeColor}99`,
-    boxShadow: `0 10px 35px -10px ${themeColor}40`,
+    borderColor: `${clean}99`,
+    boxShadow: `0 10px 35px -10px ${clean}40`,
   };
 }
 
@@ -40,8 +47,9 @@ export function getBannerGradientStyle(
   toColor: string | null | undefined,
   themeColor: string | null | undefined,
 ): CSSProperties {
-  const from = fromColor || themeColor || "#312e81";
-  const to = toColor || "#18181f";
+  const fallbackFrom = sanitizeHexColor(themeColor, "#312e81");
+  const from = sanitizeHexColor(fromColor, fallbackFrom);
+  const to = sanitizeHexColor(toColor, "#18181f");
   return {
     backgroundImage: `linear-gradient(135deg, ${from}, ${to})`,
   };

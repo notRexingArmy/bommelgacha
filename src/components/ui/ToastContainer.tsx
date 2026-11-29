@@ -29,7 +29,21 @@ export function ToastContainer() {
             ) : (
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             )}
-            <span className="flex-1 leading-snug font-medium">{toast.message}</span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <span className="block leading-snug font-medium">{toast.message}</span>
+              {toast.actionLabel && toast.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toast.onAction?.();
+                    dismiss(toast.id);
+                  }}
+                  className="inline-flex items-center rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-white/20"
+                >
+                  {toast.actionLabel}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => dismiss(toast.id)}

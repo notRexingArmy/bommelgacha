@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ProfileRecord } from "@/types/domain";
+import { sessionService } from "./sessionService";
 import { getSupabaseClient, hasSupabaseEnv } from "./supabaseClient";
 
 function isTauriRuntime(): boolean {
@@ -96,15 +97,15 @@ export const authService = {
     return () => unlisteners.forEach((fn) => fn());
   },
 
-  async updateAcceptingTrades(userId: string, acceptingTrades: boolean): Promise<void> {
-    const { error } = await getSupabaseClient()
-      .from("profiles")
-      .update({ accepting_trades: acceptingTrades })
-      .eq("id", userId);
+  async updateAcceptingTrades(_userId: string, acceptingTrades: boolean): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("set_accepting_trades", {
+      p_accepting: acceptingTrades,
+    });
     if (error) throw error;
   },
 
   async signOut(): Promise<void> {
+    await sessionService.endSession().catch(() => {});
     const { error } = await getSupabaseClient().auth.signOut();
     if (error) throw error;
   },

@@ -1,3 +1,24 @@
+CREATE TABLE IF NOT EXISTS public.admin_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  admin_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id UUID,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON public.admin_audit_logs(created_at DESC);
+
+ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS admin_audit_logs_admin_read ON public.admin_audit_logs;
+CREATE POLICY admin_audit_logs_admin_read ON public.admin_audit_logs
+  FOR SELECT TO authenticated
+  USING (public.is_admin_user());
+
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.admin_audit_logs; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 CREATE OR REPLACE FUNCTION public.admin_approve_user(
   p_target_user_id UUID,
   p_status TEXT
@@ -169,6 +190,9 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_upsert_card(UUID, TEXT, UUID, INTEGER, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, BOOLEAN);
+DROP FUNCTION IF EXISTS public.admin_upsert_card(UUID, TEXT, UUID, INTEGER, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, BOOLEAN, NUMERIC);
+
 CREATE OR REPLACE FUNCTION public.admin_upsert_card(
   p_id UUID,
   p_name TEXT,
@@ -182,7 +206,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_card(
   p_custom_dismantle_coins INTEGER,
   p_custom_point_value INTEGER,
   p_custom_border_color TEXT,
-  p_is_hidden BOOLEAN
+  p_is_hidden BOOLEAN,
+  p_custom_drop_rate NUMERIC DEFAULT NULL
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -208,12 +233,12 @@ BEGIN
 
     INSERT INTO public.cards (
       rank, name, rarity_id, source_label, description, image_path, image_hash,
-      custom_drop_weight, custom_dismantle_coins, custom_point_value, custom_border_color,
+      custom_drop_weight, custom_drop_rate, custom_dismantle_coins, custom_point_value, custom_border_color,
       is_hidden, status
     )
     VALUES (
       v_target_rank, p_name, p_rarity_id, p_source_label, NULLIF(trim(COALESCE(p_description, '')), ''),
-      p_image_path, p_image_hash, p_custom_drop_weight, p_custom_dismantle_coins,
+      p_image_path, p_image_hash, p_custom_drop_weight, p_custom_drop_rate, p_custom_dismantle_coins,
       p_custom_point_value, p_custom_border_color, COALESCE(p_is_hidden, false), 'active'
     )
     RETURNING id INTO v_id;
@@ -237,6 +262,7 @@ BEGIN
         image_path = p_image_path,
         image_hash = p_image_hash,
         custom_drop_weight = p_custom_drop_weight,
+        custom_drop_rate = p_custom_drop_rate,
         custom_dismantle_coins = p_custom_dismantle_coins,
         custom_point_value = p_custom_point_value,
         custom_border_color = p_custom_border_color,
@@ -307,6 +333,8 @@ BEGIN
   RETURN v_batch_id;
 END;
 $$;
+
+DROP FUNCTION IF EXISTS public.admin_rollback_batch(UUID, TEXT);
 
 CREATE OR REPLACE FUNCTION public.admin_rollback_batch(
   p_batch_id UUID,
@@ -450,6 +478,8 @@ BEGIN
   );
 END;
 $$;
+
+DROP FUNCTION IF EXISTS public.admin_delete_card(UUID, TEXT);
 
 CREATE OR REPLACE FUNCTION public.admin_delete_card(
   p_card_id UUID,
@@ -877,5 +907,597 @@ BEGIN
 
   INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
   VALUES (v_admin, 'bug_report_updated', 'bug_report', p_report_id, jsonb_build_object('status', p_status));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_revert_user_to_session(
+  p_session_id UUID,
+  p_reason TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_admin UUID := public.assert_admin();
+  v_session public.user_sessions%ROWTYPE;
+  v_snap JSONB;
+  v_user_id UUID;
+  v_target_time TIMESTAMPTZ;
+  v_current_card_ids UUID[];
+  v_card_elem JSONB;
+  v_badge_elem JSONB;
+  v_clean_reason TEXT := NULLIF(trim(COALESCE(p_reason, '')), '');
+  v_stats public.user_stats%ROWTYPE;
+  v_profile public.profiles%ROWTYPE;
+  v_before_stats JSONB;
+  v_restored_stats JSONB;
+  v_notice_id UUID;
+  v_snap_packs_opened INTEGER;
+BEGIN
+  SELECT * INTO v_session FROM public.user_sessions WHERE id = p_session_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Session not found';
+  END IF;
+
+  v_user_id := v_session.user_id;
+  v_snap := COALESCE(v_session.snapshot, '{}'::jsonb);
+  v_target_time := COALESCE(v_session.ended_at, v_session.snapshot_at, v_session.last_active_at, v_session.started_at);
+
+  SELECT * INTO v_profile FROM public.profiles WHERE id = v_user_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User profile not found';
+  END IF;
+
+  SELECT * INTO v_stats FROM public.user_stats WHERE user_id = v_user_id;
+  v_before_stats := jsonb_build_object(
+    'total_points', COALESCE(v_stats.total_points, 0),
+    'unique_cards', COALESCE(v_stats.unique_cards, 0),
+    'total_cards', COALESCE(v_stats.total_cards, 0),
+    'packs_opened', COALESCE(v_stats.packs_opened, 0),
+    'bommel_coins', COALESCE(v_profile.bommel_coins, 0),
+    'packs_stored', COALESCE(v_profile.packs_stored, 0),
+    'login_streak', COALESCE(v_profile.login_streak, 0)
+  );
+
+  SELECT COALESCE(array_agg(id ORDER BY id ASC), ARRAY[]::UUID[])
+  INTO v_current_card_ids
+  FROM public.user_cards
+  WHERE user_id = v_user_id;
+
+  IF array_length(v_current_card_ids, 1) IS NOT NULL THEN
+    PERFORM public.cancel_pending_trades_for_cards(v_current_card_ids, 'profile_reverted_by_admin');
+  END IF;
+
+  DELETE FROM public.user_cards WHERE user_id = v_user_id;
+
+  IF jsonb_typeof(v_snap -> 'cards') = 'array' THEN
+    FOR v_card_elem IN SELECT * FROM jsonb_array_elements(v_snap -> 'cards') LOOP
+      IF EXISTS (SELECT 1 FROM public.cards WHERE id = (v_card_elem ->> 'card_id')::UUID)
+         AND EXISTS (SELECT 1 FROM public.finish_variants WHERE id = (v_card_elem ->> 'finish_id')::UUID) THEN
+        INSERT INTO public.user_cards (
+          id,
+          user_id,
+          card_id,
+          finish_id,
+          mint_number,
+          rank_when_obtained,
+          original_owner_id,
+          origin,
+          is_traded,
+          is_favorite,
+          obtained_at
+        )
+        VALUES (
+          COALESCE(NULLIF(v_card_elem ->> 'id', '')::UUID, gen_random_uuid()),
+          v_user_id,
+          (v_card_elem ->> 'card_id')::UUID,
+          (v_card_elem ->> 'finish_id')::UUID,
+          GREATEST(1, COALESCE((v_card_elem ->> 'mint_number')::INTEGER, 1)),
+          NULLIF(v_card_elem ->> 'rank_when_obtained', '')::INTEGER,
+          CASE
+            WHEN NULLIF(v_card_elem ->> 'original_owner_id', '') IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM public.profiles WHERE id = (v_card_elem ->> 'original_owner_id')::UUID)
+            THEN (v_card_elem ->> 'original_owner_id')::UUID
+            ELSE NULL
+          END,
+          CASE
+            WHEN v_card_elem ->> 'origin' IN ('pack', 'admin', 'wonder_pick', 'fusion') THEN v_card_elem ->> 'origin'
+            ELSE 'pack'
+          END,
+          COALESCE((v_card_elem ->> 'is_traded')::BOOLEAN, false),
+          COALESCE((v_card_elem ->> 'is_favorite')::BOOLEAN, false),
+          COALESCE(NULLIF(v_card_elem ->> 'obtained_at', '')::TIMESTAMPTZ, v_target_time)
+        )
+        ON CONFLICT (id) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  DELETE FROM public.pack_history
+  WHERE user_id = v_user_id AND created_at > v_target_time;
+
+  UPDATE public.profiles
+  SET bommel_coins = GREATEST(0, COALESCE((v_snap ->> 'bommel_coins')::INTEGER, bommel_coins)),
+      packs_stored = GREATEST(0, COALESCE((v_snap ->> 'packs_stored')::INTEGER, packs_stored)),
+      last_pack_regen_at = COALESCE(NULLIF(v_snap ->> 'last_pack_regen_at', '')::TIMESTAMPTZ, last_pack_regen_at),
+      login_streak = GREATEST(0, COALESCE((v_snap ->> 'login_streak')::INTEGER, 0)),
+      longest_login_streak = GREATEST(0, COALESCE((v_snap ->> 'longest_login_streak')::INTEGER, 0)),
+      last_login_claim_date = NULLIF(v_snap ->> 'last_login_claim_date', '')::DATE,
+      dismantled_total = GREATEST(0, COALESCE((v_snap ->> 'dismantled_total')::INTEGER, 0)),
+      dry_streak_no_epic = GREATEST(0, COALESCE((v_snap ->> 'dry_streak_no_epic')::INTEGER, 0)),
+      dry_streak_no_rare = GREATEST(0, COALESCE((v_snap ->> 'dry_streak_no_rare')::INTEGER, 0)),
+      updated_at = now()
+  WHERE id = v_user_id;
+
+  PERFORM set_config('bommel.skip_badge_notify', '1', true);
+  DELETE FROM public.user_badges WHERE user_id = v_user_id;
+  IF jsonb_typeof(v_snap -> 'badges') = 'array' THEN
+    FOR v_badge_elem IN SELECT * FROM jsonb_array_elements(v_snap -> 'badges') LOOP
+      IF NULLIF(v_badge_elem ->> 'badge_key', '') IS NOT NULL AND (v_badge_elem ->> 'badge_key') <> 'bug_hunter:1' THEN
+        INSERT INTO public.user_badges (user_id, badge_key, earned_at, granted_by)
+        VALUES (
+          v_user_id,
+          v_badge_elem ->> 'badge_key',
+          COALESCE(NULLIF(v_badge_elem ->> 'earned_at', '')::TIMESTAMPTZ, v_target_time),
+          CASE
+            WHEN NULLIF(v_badge_elem ->> 'granted_by', '') IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM public.profiles WHERE id = (v_badge_elem ->> 'granted_by')::UUID)
+            THEN (v_badge_elem ->> 'granted_by')::UUID
+            ELSE NULL
+          END
+        )
+        ON CONFLICT (user_id, badge_key) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  PERFORM public.recalculate_user_stats(v_user_id);
+
+  v_snap_packs_opened := NULLIF(v_snap -> 'stats' ->> 'packs_opened', '')::INTEGER;
+  IF v_snap_packs_opened IS NOT NULL THEN
+    UPDATE public.user_stats
+    SET packs_opened = v_snap_packs_opened, updated_at = now()
+    WHERE user_id = v_user_id;
+  END IF;
+
+  SELECT * INTO v_stats FROM public.user_stats WHERE user_id = v_user_id;
+  SELECT * INTO v_profile FROM public.profiles WHERE id = v_user_id;
+
+  v_restored_stats := jsonb_build_object(
+    'total_points', COALESCE(v_stats.total_points, 0),
+    'unique_cards', COALESCE(v_stats.unique_cards, 0),
+    'total_cards', COALESCE(v_stats.total_cards, 0),
+    'packs_opened', COALESCE(v_stats.packs_opened, 0),
+    'bommel_coins', COALESCE(v_profile.bommel_coins, 0),
+    'packs_stored', COALESCE(v_profile.packs_stored, 0),
+    'login_streak', COALESCE(v_profile.login_streak, 0),
+    'previous', v_before_stats
+  );
+
+  INSERT INTO public.profile_revert_notices (
+    user_id, admin_id, session_id, reverted_to_at, reason, restored_stats
+  )
+  VALUES (
+    v_user_id, v_admin, p_session_id, v_target_time, v_clean_reason, v_restored_stats
+  )
+  RETURNING id INTO v_notice_id;
+
+  INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
+  VALUES (
+    v_admin,
+    'profile_reverted_to_session',
+    'profile',
+    v_user_id,
+    jsonb_build_object(
+      'session_id', p_session_id,
+      'reverted_to_at', v_target_time,
+      'reason', v_clean_reason,
+      'restored_stats', v_restored_stats
+    )
+  );
+
+  RETURN jsonb_build_object(
+    'notice_id', v_notice_id,
+    'reverted_to_at', v_target_time,
+    'restored_stats', v_restored_stats
+  );
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS public.admin_debug_states (
+  user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  snapshot JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+ALTER TABLE public.admin_debug_states ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS admin_debug_states_admin_read ON public.admin_debug_states;
+CREATE POLICY admin_debug_states_admin_read ON public.admin_debug_states
+  FOR SELECT TO authenticated
+  USING (public.is_admin_user() AND user_id = (SELECT auth.uid()));
+
+CREATE OR REPLACE FUNCTION public.admin_enter_debug_mode(
+  p_unlimited_packs BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_admin UUID := public.assert_admin();
+  v_profile public.profiles%ROWTYPE;
+  v_cfg public.system_config%ROWTYPE;
+  v_snap JSONB;
+BEGIN
+  SELECT * INTO v_profile FROM public.profiles WHERE id = v_admin FOR UPDATE;
+  SELECT * INTO v_cfg FROM public.system_config WHERE id = 1;
+
+  IF NOT COALESCE(v_profile.debug_mode_active, false) THEN
+    v_snap := public.build_user_session_snapshot(v_admin);
+    INSERT INTO public.admin_debug_states (user_id, started_at, snapshot)
+    VALUES (v_admin, now(), v_snap)
+    ON CONFLICT (user_id) DO UPDATE
+      SET started_at = EXCLUDED.started_at,
+          snapshot = EXCLUDED.snapshot;
+
+    UPDATE public.profiles
+    SET debug_mode_active = true,
+        debug_unlimited_packs = COALESCE(p_unlimited_packs, false),
+        packs_stored = CASE WHEN COALESCE(p_unlimited_packs, false) THEN GREATEST(packs_stored, v_cfg.pack_cap) ELSE packs_stored END,
+        last_pack_regen_at = CASE WHEN COALESCE(p_unlimited_packs, false) THEN now() ELSE last_pack_regen_at END,
+        updated_at = now()
+    WHERE id = v_admin;
+  ELSE
+    UPDATE public.profiles
+    SET debug_unlimited_packs = COALESCE(p_unlimited_packs, false),
+        packs_stored = CASE WHEN COALESCE(p_unlimited_packs, false) THEN GREATEST(packs_stored, v_cfg.pack_cap) ELSE packs_stored END,
+        last_pack_regen_at = CASE WHEN COALESCE(p_unlimited_packs, false) THEN now() ELSE last_pack_regen_at END,
+        updated_at = now()
+    WHERE id = v_admin;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'debug_mode_active', true,
+    'debug_unlimited_packs', COALESCE(p_unlimited_packs, false)
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_exit_debug_mode(
+  p_keep_changes BOOLEAN DEFAULT true
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_admin UUID := public.assert_admin();
+  v_profile public.profiles%ROWTYPE;
+  v_dbg public.admin_debug_states%ROWTYPE;
+  v_snap JSONB;
+  v_started_at TIMESTAMPTZ;
+  v_current_card_ids UUID[];
+  v_card_elem JSONB;
+  v_badge_elem JSONB;
+  v_cosmetic_elem JSONB;
+  v_snap_packs_opened INTEGER;
+BEGIN
+  SELECT * INTO v_profile FROM public.profiles WHERE id = v_admin FOR UPDATE;
+  IF NOT COALESCE(v_profile.debug_mode_active, false) THEN
+    DELETE FROM public.admin_debug_states WHERE user_id = v_admin;
+    RETURN jsonb_build_object('reverted', false, 'kept', true);
+  END IF;
+
+  SELECT * INTO v_dbg FROM public.admin_debug_states WHERE user_id = v_admin;
+  v_snap := v_dbg.snapshot;
+  v_started_at := COALESCE(v_dbg.started_at, now());
+
+  IF COALESCE(p_keep_changes, true) OR v_snap IS NULL THEN
+    UPDATE public.profiles
+    SET debug_mode_active = false,
+        debug_unlimited_packs = false,
+        updated_at = now()
+    WHERE id = v_admin;
+    DELETE FROM public.admin_debug_states WHERE user_id = v_admin;
+
+    RETURN jsonb_build_object('reverted', false, 'kept', true);
+  END IF;
+
+  SELECT COALESCE(array_agg(id ORDER BY id ASC), ARRAY[]::UUID[])
+  INTO v_current_card_ids
+  FROM public.user_cards
+  WHERE user_id = v_admin;
+
+  IF array_length(v_current_card_ids, 1) IS NOT NULL THEN
+    PERFORM public.cancel_pending_trades_for_cards(v_current_card_ids, 'debug_reverted');
+  END IF;
+
+  DELETE FROM public.user_cards WHERE user_id = v_admin;
+
+  IF jsonb_typeof(v_snap -> 'cards') = 'array' THEN
+    FOR v_card_elem IN SELECT * FROM jsonb_array_elements(v_snap -> 'cards') LOOP
+      IF EXISTS (SELECT 1 FROM public.cards WHERE id = (v_card_elem ->> 'card_id')::UUID)
+         AND EXISTS (SELECT 1 FROM public.finish_variants WHERE id = (v_card_elem ->> 'finish_id')::UUID) THEN
+        INSERT INTO public.user_cards (
+          id,
+          user_id,
+          card_id,
+          finish_id,
+          mint_number,
+          rank_when_obtained,
+          original_owner_id,
+          origin,
+          is_traded,
+          is_favorite,
+          obtained_at
+        )
+        VALUES (
+          COALESCE(NULLIF(v_card_elem ->> 'id', '')::UUID, gen_random_uuid()),
+          v_admin,
+          (v_card_elem ->> 'card_id')::UUID,
+          (v_card_elem ->> 'finish_id')::UUID,
+          GREATEST(1, COALESCE((v_card_elem ->> 'mint_number')::INTEGER, 1)),
+          NULLIF(v_card_elem ->> 'rank_when_obtained', '')::INTEGER,
+          CASE
+            WHEN NULLIF(v_card_elem ->> 'original_owner_id', '') IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM public.profiles WHERE id = (v_card_elem ->> 'original_owner_id')::UUID)
+            THEN (v_card_elem ->> 'original_owner_id')::UUID
+            ELSE NULL
+          END,
+          CASE
+            WHEN v_card_elem ->> 'origin' IN ('pack', 'admin', 'wonder_pick', 'fusion') THEN v_card_elem ->> 'origin'
+            ELSE 'pack'
+          END,
+          COALESCE((v_card_elem ->> 'is_traded')::BOOLEAN, false),
+          COALESCE((v_card_elem ->> 'is_favorite')::BOOLEAN, false),
+          COALESCE(NULLIF(v_card_elem ->> 'obtained_at', '')::TIMESTAMPTZ, v_started_at)
+        )
+        ON CONFLICT (id) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  DELETE FROM public.pack_history WHERE user_id = v_admin AND created_at >= v_started_at;
+  DELETE FROM public.rare_pulls_feed WHERE user_id = v_admin AND created_at >= v_started_at;
+  DELETE FROM public.user_daily_pack_purchases WHERE user_id = v_admin AND updated_at >= v_started_at;
+
+  IF jsonb_typeof(v_snap -> 'cosmetics') = 'array' THEN
+    DELETE FROM public.user_cosmetics WHERE user_id = v_admin;
+    FOR v_cosmetic_elem IN SELECT * FROM jsonb_array_elements(v_snap -> 'cosmetics') LOOP
+      IF NULLIF(v_cosmetic_elem ->> 'shop_item_id', '') IS NOT NULL
+         AND EXISTS (SELECT 1 FROM public.shop_items WHERE id = (v_cosmetic_elem ->> 'shop_item_id')::UUID) THEN
+        INSERT INTO public.user_cosmetics (user_id, shop_item_id, is_equipped, acquired_at)
+        VALUES (
+          v_admin,
+          (v_cosmetic_elem ->> 'shop_item_id')::UUID,
+          COALESCE((v_cosmetic_elem ->> 'is_equipped')::BOOLEAN, false),
+          COALESCE(NULLIF(v_cosmetic_elem ->> 'acquired_at', '')::TIMESTAMPTZ, v_started_at)
+        )
+        ON CONFLICT (user_id, shop_item_id) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  UPDATE public.profiles
+  SET bommel_coins = GREATEST(0, COALESCE((v_snap ->> 'bommel_coins')::INTEGER, bommel_coins)),
+      packs_stored = GREATEST(0, COALESCE((v_snap ->> 'packs_stored')::INTEGER, packs_stored)),
+      last_pack_regen_at = COALESCE(NULLIF(v_snap ->> 'last_pack_regen_at', '')::TIMESTAMPTZ, last_pack_regen_at),
+      login_streak = GREATEST(0, COALESCE((v_snap ->> 'login_streak')::INTEGER, 0)),
+      longest_login_streak = GREATEST(0, COALESCE((v_snap ->> 'longest_login_streak')::INTEGER, 0)),
+      last_login_claim_date = NULLIF(v_snap ->> 'last_login_claim_date', '')::DATE,
+      dismantled_total = GREATEST(0, COALESCE((v_snap ->> 'dismantled_total')::INTEGER, 0)),
+      dry_streak_no_epic = GREATEST(0, COALESCE((v_snap ->> 'dry_streak_no_epic')::INTEGER, 0)),
+      dry_streak_no_rare = GREATEST(0, COALESCE((v_snap ->> 'dry_streak_no_rare')::INTEGER, 0)),
+      debug_mode_active = false,
+      debug_unlimited_packs = false,
+      updated_at = now()
+  WHERE id = v_admin;
+
+  DELETE FROM public.admin_debug_states WHERE user_id = v_admin;
+
+  PERFORM set_config('bommel.skip_badge_notify', '1', true);
+  DELETE FROM public.user_badges WHERE user_id = v_admin;
+  IF jsonb_typeof(v_snap -> 'badges') = 'array' THEN
+    FOR v_badge_elem IN SELECT * FROM jsonb_array_elements(v_snap -> 'badges') LOOP
+      IF NULLIF(v_badge_elem ->> 'badge_key', '') IS NOT NULL AND (v_badge_elem ->> 'badge_key') <> 'bug_hunter:1' THEN
+        INSERT INTO public.user_badges (user_id, badge_key, earned_at, granted_by)
+        VALUES (
+          v_admin,
+          v_badge_elem ->> 'badge_key',
+          COALESCE(NULLIF(v_badge_elem ->> 'earned_at', '')::TIMESTAMPTZ, v_started_at),
+          CASE
+            WHEN NULLIF(v_badge_elem ->> 'granted_by', '') IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM public.profiles WHERE id = (v_badge_elem ->> 'granted_by')::UUID)
+            THEN (v_badge_elem ->> 'granted_by')::UUID
+            ELSE NULL
+          END
+        )
+        ON CONFLICT (user_id, badge_key) DO NOTHING;
+      END IF;
+    END LOOP;
+  END IF;
+
+  PERFORM public.recalculate_user_stats(v_admin);
+
+  v_snap_packs_opened := NULLIF(v_snap -> 'stats' ->> 'packs_opened', '')::INTEGER;
+  IF v_snap_packs_opened IS NOT NULL THEN
+    UPDATE public.user_stats
+    SET packs_opened = v_snap_packs_opened, updated_at = now()
+    WHERE user_id = v_admin;
+  END IF;
+
+  RETURN jsonb_build_object('reverted', true, 'kept', false);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_get_economy_dashboard()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_total_coins BIGINT := 0;
+  v_active_players INTEGER := 0;
+  v_total_packs BIGINT := 0;
+  v_total_cards BIGINT := 0;
+  v_total_trades INTEGER := 0;
+  v_unpulled_count INTEGER := 0;
+  v_top_holders JSONB;
+  v_rarest_unpulled JSONB;
+  v_most_traded JSONB;
+  v_luckiest JSONB;
+  v_unluckiest JSONB;
+BEGIN
+  PERFORM public.assert_admin();
+
+  SELECT COALESCE(SUM(bommel_coins), 0)::BIGINT, COUNT(*)::INTEGER
+  INTO v_total_coins, v_active_players
+  FROM public.profiles
+  WHERE status = 'approved';
+
+  SELECT COALESCE(SUM(packs_opened), 0)::BIGINT
+  INTO v_total_packs
+  FROM public.user_stats;
+
+  SELECT COUNT(*)::BIGINT
+  INTO v_total_cards
+  FROM public.user_cards;
+
+  SELECT COUNT(*)::INTEGER
+  INTO v_total_trades
+  FROM public.trades
+  WHERE status = 'accepted';
+
+  SELECT COUNT(*)::INTEGER
+  INTO v_unpulled_count
+  FROM public.cards c
+  WHERE c.status = 'active'
+    AND c.mint_counter = 0
+    AND NOT EXISTS (SELECT 1 FROM public.user_cards uc WHERE uc.card_id = c.id);
+
+  SELECT COALESCE(jsonb_agg(row_to_json(t)), '[]'::jsonb)
+  INTO v_top_holders
+  FROM (
+    SELECT id AS user_id, username, bommel_coins, packs_stored
+    FROM public.profiles
+    WHERE status = 'approved'
+    ORDER BY bommel_coins DESC, username ASC
+    LIMIT 8
+  ) t;
+
+  SELECT COALESCE(jsonb_agg(row_to_json(t)), '[]'::jsonb)
+  INTO v_rarest_unpulled
+  FROM (
+    SELECT
+      c.id AS card_id,
+      c.rank,
+      c.name,
+      r.id AS rarity_id,
+      r.slug AS rarity_slug,
+      r.name_de AS rarity_name_de,
+      r.name_en AS rarity_name_en,
+      r.sort_order,
+      r.drop_rate,
+      c.custom_drop_rate
+    FROM public.cards c
+    JOIN public.rarities r ON r.id = c.rarity_id
+    WHERE c.status = 'active'
+      AND c.mint_counter = 0
+      AND NOT EXISTS (SELECT 1 FROM public.user_cards uc WHERE uc.card_id = c.id)
+    ORDER BY r.sort_order ASC, c.rank ASC
+    LIMIT 15
+  ) t;
+
+  SELECT COALESCE(jsonb_agg(row_to_json(t)), '[]'::jsonb)
+  INTO v_most_traded
+  FROM (
+    SELECT
+      c.id AS card_id,
+      c.rank,
+      c.name,
+      r.id AS rarity_id,
+      r.name_de AS rarity_name_de,
+      r.name_en AS rarity_name_en,
+      COUNT(*)::INTEGER AS trade_count
+    FROM public.trade_items ti
+    JOIN public.trades tr ON tr.id = ti.trade_id AND tr.status = 'accepted'
+    JOIN public.cards c ON c.id = ti.card_id
+    JOIN public.rarities r ON r.id = c.rarity_id
+    GROUP BY c.id, c.rank, c.name, r.id, r.name_de, r.name_en
+    ORDER BY trade_count DESC, c.rank ASC
+    LIMIT 15
+  ) t;
+
+  WITH per_user AS (
+    SELECT
+      p.id AS user_id,
+      p.username,
+      COALESCE(us.packs_opened, 0)::INTEGER AS packs_opened,
+      COALESCE(p.dry_streak_no_epic, 0)::INTEGER AS dry_streak_no_epic,
+      COALESCE(COUNT(uc.id) FILTER (WHERE fv.slug = 'holo'), 0)::INTEGER AS holo_pulls,
+      COALESCE(COUNT(uc.id) FILTER (WHERE fv.slug = 'bommel'), 0)::INTEGER AS bommel_pulls,
+      COALESCE(COUNT(uc.id) FILTER (WHERE r.sort_order <= 4), 0)::INTEGER AS leg_plus_pulls,
+      COALESCE(SUM(COALESCE(c.custom_point_value, r.base_point_value)::NUMERIC * fv.point_multiplier), 0)::NUMERIC AS raw_pull_value
+    FROM public.profiles p
+    LEFT JOIN public.user_stats us ON us.user_id = p.id
+    LEFT JOIN public.user_cards uc
+      ON uc.user_id = p.id
+      AND uc.origin = 'pack'
+      AND (uc.original_owner_id IS NULL OR uc.original_owner_id = p.id)
+    LEFT JOIN public.cards c ON c.id = uc.card_id AND c.status = 'active'
+    LEFT JOIN public.rarities r ON r.id = c.rarity_id
+    LEFT JOIN public.finish_variants fv ON fv.id = uc.finish_id
+    WHERE p.status = 'approved' AND COALESCE(us.packs_opened, 0) >= 1
+    GROUP BY p.id, p.username, us.packs_opened, p.dry_streak_no_epic
+  ),
+  scored AS (
+    SELECT
+      *,
+      ROUND(raw_pull_value / GREATEST(1, packs_opened), 2) AS value_per_pack,
+      AVG(raw_pull_value / GREATEST(1, packs_opened)) OVER () AS global_avg_vpp
+    FROM per_user
+  ),
+  final_luck AS (
+    SELECT
+      user_id,
+      username,
+      packs_opened,
+      holo_pulls,
+      bommel_pulls,
+      leg_plus_pulls,
+      dry_streak_no_epic,
+      value_per_pack,
+      CASE
+        WHEN global_avg_vpp > 0 THEN ROUND((value_per_pack / global_avg_vpp) * 100)::INTEGER
+        ELSE 100
+      END AS luck_score
+    FROM scored
+  )
+  SELECT
+    COALESCE((SELECT jsonb_agg(row_to_json(x)) FROM (SELECT * FROM final_luck ORDER BY luck_score DESC, value_per_pack DESC LIMIT 6) x), '[]'::jsonb),
+    COALESCE((SELECT jsonb_agg(row_to_json(x)) FROM (SELECT * FROM final_luck ORDER BY luck_score ASC, dry_streak_no_epic DESC, value_per_pack ASC LIMIT 6) x), '[]'::jsonb)
+  INTO v_luckiest, v_unluckiest;
+
+  RETURN jsonb_build_object(
+    'total_coins_in_circulation', v_total_coins,
+    'average_coins', CASE WHEN v_active_players > 0 THEN ROUND(v_total_coins::NUMERIC / v_active_players)::INTEGER ELSE 0 END,
+    'total_packs_opened', v_total_packs,
+    'total_cards_owned', v_total_cards,
+    'total_accepted_trades', v_total_trades,
+    'total_active_players', v_active_players,
+    'unpulled_card_count', v_unpulled_count,
+    'top_coin_holders', v_top_holders,
+    'rarest_unpulled_cards', v_rarest_unpulled,
+    'most_traded_cards', v_most_traded,
+    'luckiest_users', v_luckiest,
+    'unluckiest_users', v_unluckiest
+  );
 END;
 $$;

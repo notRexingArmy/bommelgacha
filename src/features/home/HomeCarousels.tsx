@@ -83,9 +83,6 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
         const ra = ca ? (rarityMap.get(ca.rarity_id)?.sort_order ?? 99) : 99;
         const rb = cb ? (rarityMap.get(cb.rarity_id)?.sort_order ?? 99) : 99;
         if (ra !== rb) return ra - rb;
-        const fa = finishMap.get(a.finish_id)?.tier_order ?? 0;
-        const fb = finishMap.get(b.finish_id)?.tier_order ?? 0;
-        if (fa !== fb) return fb - fa;
         return (ca?.rank ?? 9999) - (cb?.rank ?? 9999);
       })
       .slice(0, 12)

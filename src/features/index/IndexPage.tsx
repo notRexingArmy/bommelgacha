@@ -109,6 +109,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
           copies={(userCards.data ?? []).filter((uc) => uc.card_id === detailCard.id)}
           pendingTradeSet={pendingTradeSet}
           isOwnCollection
+          currentUserId={profile.id}
           isMutating={toggleFavorite.isPending || dismantleCard.isPending}
           onClose={() => setDetailCard(null)}
           onToggleFavorite={(copy) =>

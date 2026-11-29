@@ -65,10 +65,10 @@
 .finish-holo-overlay::before {
   content: "";
   position: absolute;
-  top: -240px;
-  bottom: -240px;
-  left: -480px;
-  right: -480px;
+  top: -90px;
+  bottom: -90px;
+  left: -220px;
+  right: -220px;
   background: repeating-linear-gradient(
     90deg,
     rgba(34, 197, 94, 0.9) 0px,
@@ -94,10 +94,10 @@
 .finish-holo-top-sheen::before {
   content: "";
   position: absolute;
-  top: -240px;
-  bottom: -240px;
-  left: -480px;
-  right: -480px;
+  top: -90px;
+  bottom: -90px;
+  left: -220px;
+  right: -220px;
   background: repeating-linear-gradient(
     90deg,
     rgba(34, 197, 94, 0.16) 0px,
@@ -125,10 +125,10 @@
 .finish-glitch-overlay::before {
   content: "";
   position: absolute;
-  top: -240px;
-  bottom: -240px;
-  left: -480px;
-  right: -480px;
+  top: -90px;
+  bottom: -90px;
+  left: -220px;
+  right: -220px;
   background: repeating-linear-gradient(
     90deg,
     color-mix(in srgb, var(--glitch-primary) 86%, transparent) 0px,
@@ -165,10 +165,10 @@
 .finish-glitch-top-sheen::before {
   content: "";
   position: absolute;
-  top: -240px;
-  bottom: -240px;
-  left: -480px;
-  right: -480px;
+  top: -90px;
+  bottom: -90px;
+  left: -220px;
+  right: -220px;
   background: repeating-linear-gradient(
     90deg,
     transparent 0px,
@@ -200,4 +200,5 @@
 .animations-paused *::before,
 .animations-paused *::after {
   animation-play-state: paused !important;
+  will-change: auto !important;
 }

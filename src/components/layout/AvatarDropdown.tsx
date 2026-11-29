@@ -31,6 +31,7 @@ export function AvatarDropdown({
   }, []);
   const openSettings = useUiStore((s) => s.openSettings);
   const openUpdates = useUiStore((s) => s.openUpdates);
+  const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
   const setRedeemModalOpen = useUiStore((s) => s.setRedeemModalOpen);
   const openFriends = useUiStore((s) => s.openFriends);
   const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
@@ -119,6 +120,21 @@ export function AvatarDropdown({
               className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
             >
               {t("menu.friends")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setLoginStreakModalOpen(true);
+              }}
+              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              <span>{t("menu.loginStreak")}</span>
+              {(profile.login_streak ?? 0) > 0 && (
+                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-extrabold text-amber-300">
+                  {profile.login_streak}d
+                </span>
+              )}
             </button>
             <button
               type="button"

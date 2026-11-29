@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { GAME_CONFIG } from "@/config/gameConfig";
+import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import type { PackStatus } from "@/types/domain";
 
 interface PackHeroProps {
@@ -20,6 +21,7 @@ function formatTimer(seconds: number): string {
 }
 
 export function PackHero({
+  userId,
   status,
   isOpening,
   onOpenOne,
@@ -27,6 +29,8 @@ export function PackHero({
   onTimerExpired,
 }: PackHeroProps) {
   const { t } = useTranslation();
+  const { equipped } = useEquippedCosmetics(userId);
+  const packSkin = equipped.packWrapper;
   const [secondsLeft, setSecondsLeft] = useState(status.next_pack_in_seconds);
 
   useEffect(() => {
@@ -74,7 +78,17 @@ export function PackHero({
         </div>
 
         <div className="flex flex-col items-center">
-          <div className="relative flex h-56 w-40 flex-col items-center justify-between overflow-hidden rounded-md border border-white/15 bg-gradient-to-b from-[#3b373b] via-[#262328] to-[#1a181c] px-4 py-5 shadow-[0_18px_40px_rgba(0,0,0,0.65)]">
+          <div
+            className="relative flex h-56 w-40 flex-col items-center justify-between overflow-hidden rounded-md border border-white/15 bg-gradient-to-b from-[#3b373b] via-[#262328] to-[#1a181c] px-4 py-5 shadow-[0_18px_40px_rgba(0,0,0,0.65)]"
+            style={
+              packSkin
+                ? {
+                    background: packSkin.gradient,
+                    borderColor: packSkin.border,
+                  }
+                : undefined
+            }
+          >
             <div
               className="pointer-events-none absolute inset-x-0 top-0 h-3 opacity-45"
               style={{
@@ -91,15 +105,21 @@ export function PackHero({
             />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.06] to-transparent" />
 
-            <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.25em] text-slate-400">
-              CLASSIC SERIES
+            <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.25em] text-slate-300">
+              {packSkin?.label ?? "CLASSIC SERIES"}
             </span>
 
             <div className="flex flex-col items-center text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500/80 to-amber-400/80 text-surface-950 shadow-lg">
+              <div
+                className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500/80 to-amber-400/80 text-surface-950 shadow-lg"
+                style={packSkin ? { background: packSkin.accent } : undefined}
+              >
                 <Sparkles className="h-6 w-6" />
               </div>
-              <span className="mt-3 text-xs font-extrabold uppercase tracking-[0.22em] text-slate-300">
+              <span
+                className="mt-3 text-xs font-extrabold uppercase tracking-[0.22em] text-slate-300"
+                style={packSkin ? { color: packSkin.accent } : undefined}
+              >
                 BOMMEL
               </span>
               <span className="text-lg font-black tracking-wider text-white">GACHA</span>

@@ -1,68 +1,41 @@
-CREATE OR REPLACE FUNCTION public.assert_discord_not_in_cooldown()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_until TIMESTAMPTZ;
-BEGIN
-  IF NEW.discord_id IS NOT NULL THEN
-    SELECT blocked_until INTO v_until
-    FROM public.deleted_discord_cooldowns
-    WHERE discord_id = NEW.discord_id AND blocked_until > now();
+CREATE TABLE IF NOT EXISTS public.trades (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  receiver_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (
+    status IN ('pending', 'accepted', 'declined', 'cancelled', 'countered', 'reverted')
+  ),
+  decline_reason TEXT,
+  cancel_reason TEXT,
+  parent_trade_id UUID REFERENCES public.trades(id) ON DELETE SET NULL,
+  sender_total_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  receiver_total_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  completed_at TIMESTAMPTZ,
+  reverted_at TIMESTAMPTZ,
+  reverted_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  revert_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (sender_id <> receiver_id)
+);
 
-    IF v_until IS NOT NULL THEN
-      RAISE EXCEPTION 'This Discord account cannot create a new account until %',
-        to_char(v_until AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY HH24:MI CET');
-    END IF;
-  END IF;
-  RETURN NEW;
-END;
-$$;
+CREATE INDEX IF NOT EXISTS idx_trades_receiver_status ON public.trades(receiver_id, status);
+CREATE INDEX IF NOT EXISTS idx_trades_sender_status ON public.trades(sender_id, status);
 
-CREATE TRIGGER trg_enforce_discord_cooldown
-  BEFORE INSERT ON public.profiles
-  FOR EACH ROW
-  EXECUTE FUNCTION public.assert_discord_not_in_cooldown();
+CREATE TABLE IF NOT EXISTS public.trade_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  trade_id UUID NOT NULL REFERENCES public.trades(id) ON DELETE CASCADE,
+  user_card_id UUID REFERENCES public.user_cards(id) ON DELETE SET NULL,
+  card_id UUID NOT NULL REFERENCES public.cards(id) ON DELETE RESTRICT,
+  finish_id UUID NOT NULL REFERENCES public.finish_variants(id) ON DELETE RESTRICT,
+  owner_side TEXT NOT NULL CHECK (owner_side IN ('sender', 'receiver')),
+  was_traded_before BOOLEAN NOT NULL DEFAULT false,
+  snapshot_point_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_username TEXT;
-  v_avatar TEXT;
-  v_discord_id TEXT;
-BEGIN
-  v_username := left(COALESCE(
-    NULLIF(NEW.raw_user_meta_data -> 'custom_claims' ->> 'global_name', ''),
-    NULLIF(NEW.raw_user_meta_data ->> 'full_name', ''),
-    NULLIF(NEW.raw_user_meta_data ->> 'name', ''),
-    split_part(COALESCE(NEW.email, 'player'), '@', 1)
-  ), 50);
-  v_avatar := NEW.raw_user_meta_data ->> 'avatar_url';
-  v_discord_id := NEW.raw_user_meta_data ->> 'provider_id';
-
-  INSERT INTO public.profiles (id, discord_id, username, avatar_url, status)
-  VALUES (NEW.id, v_discord_id, v_username, v_avatar, 'pending')
-  ON CONFLICT (id) DO NOTHING;
-
-  INSERT INTO public.user_stats (user_id)
-  VALUES (NEW.id)
-  ON CONFLICT (user_id) DO NOTHING;
-
-  RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW
-  EXECUTE FUNCTION public.handle_new_auth_user();
+CREATE INDEX IF NOT EXISTS idx_trade_items_user_card ON public.trade_items(user_card_id);
+CREATE INDEX IF NOT EXISTS idx_trade_items_trade_id ON public.trade_items(trade_id);
 
 CREATE OR REPLACE FUNCTION public.assert_not_trade_banned()
 RETURNS TRIGGER
@@ -104,10 +77,61 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_enforce_trade_ban ON public.trades;
 CREATE TRIGGER trg_enforce_trade_ban
   BEFORE INSERT OR UPDATE OF status ON public.trades
   FOR EACH ROW
   EXECUTE FUNCTION public.assert_not_trade_banned();
+
+CREATE OR REPLACE FUNCTION public.cancel_pending_trades_for_cards(
+  p_user_card_ids UUID[],
+  p_reason TEXT DEFAULT 'card_unavailable'
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_trade RECORD;
+  v_count INTEGER := 0;
+BEGIN
+  IF p_user_card_ids IS NULL OR array_length(p_user_card_ids, 1) IS NULL THEN
+    RETURN 0;
+  END IF;
+
+  FOR v_trade IN
+    SELECT t.id, t.sender_id, t.receiver_id
+    FROM public.trades t
+    WHERE t.status = 'pending'
+      AND EXISTS (
+        SELECT 1
+        FROM public.trade_items ti
+        WHERE ti.trade_id = t.id
+          AND ti.user_card_id = ANY(p_user_card_ids)
+      )
+    ORDER BY t.id ASC
+    FOR UPDATE OF t
+  LOOP
+    UPDATE public.trades
+    SET status = 'cancelled',
+        cancel_reason = p_reason,
+        updated_at = now()
+    WHERE id = v_trade.id;
+
+    INSERT INTO public.notifications (user_id, type, title_key, payload)
+    VALUES
+      (v_trade.sender_id, 'trade_cancelled', 'notifications.tradeAutoCancelled', jsonb_build_object('trade_id', v_trade.id, 'reason', p_reason)),
+      (v_trade.receiver_id, 'trade_cancelled', 'notifications.tradeAutoCancelled', jsonb_build_object('trade_id', v_trade.id, 'reason', p_reason));
+
+    v_count := v_count + 1;
+  END LOOP;
+
+  RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.cancel_pending_trades_for_cards(UUID[], TEXT) FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.compute_trade_card_value(
   p_recipient_id UUID,
@@ -590,163 +614,44 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.update_my_settings(
-  p_username TEXT,
-  p_bio TEXT,
-  p_announce_rare_pulls BOOLEAN,
-  p_accepting_trades BOOLEAN,
-  p_sound_enabled BOOLEAN,
-  p_sound_volume INTEGER,
-  p_default_collection_layout TEXT
-)
-RETURNS public.profiles
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_uid UUID := (SELECT auth.uid());
-  v_cur public.profiles%ROWTYPE;
-  v_clean_username TEXT := trim(COALESCE(p_username, ''));
-  v_clean_bio TEXT := COALESCE(p_bio, '');
-  v_username_changed BOOLEAN := false;
-  v_updated public.profiles%ROWTYPE;
-BEGIN
-  IF v_uid IS NULL THEN
-    RAISE EXCEPTION 'Unauthorized';
-  END IF;
+ALTER TABLE public.trades ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trade_items ENABLE ROW LEVEL SECURITY;
 
-  SELECT * INTO v_cur FROM public.profiles WHERE id = v_uid FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Profile not found';
-  END IF;
-  IF v_cur.profile_edit_banned_until IS NOT NULL AND v_cur.profile_edit_banned_until > now() THEN
-    RAISE EXCEPTION 'Profile editing is temporarily restricted';
-  END IF;
-  IF char_length(v_clean_username) < 2 OR char_length(v_clean_username) > 50 THEN
-    RAISE EXCEPTION 'Username must be between 2 and 50 characters';
-  END IF;
-  IF char_length(v_clean_bio) > 250 THEN
-    RAISE EXCEPTION 'Bio cannot exceed 250 characters';
-  END IF;
-  IF p_default_collection_layout NOT IN ('compact', 'large') THEN
-    RAISE EXCEPTION 'Invalid collection layout';
-  END IF;
+DROP POLICY IF EXISTS trades_read_participant_or_accepted ON public.trades;
+CREATE POLICY trades_read_participant_or_accepted ON public.trades
+  FOR SELECT TO authenticated
+  USING (
+    public.is_admin_user()
+    OR (
+      public.is_approved_user()
+      AND (
+        sender_id = (SELECT auth.uid())
+        OR receiver_id = (SELECT auth.uid())
+        OR status = 'accepted'
+      )
+    )
+  );
 
-  IF v_clean_username <> v_cur.username THEN
-    IF v_cur.username_changed_at IS NOT NULL AND v_cur.username_changed_at > (now() - interval '14 days') THEN
-      RAISE EXCEPTION 'You can only change your username once every 14 days';
-    END IF;
-    v_username_changed := true;
-  END IF;
+DROP POLICY IF EXISTS trade_items_read ON public.trade_items;
+CREATE POLICY trade_items_read ON public.trade_items
+  FOR SELECT TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM public.trades t
+      WHERE t.id = trade_items.trade_id
+        AND (
+          public.is_admin_user()
+          OR (
+            public.is_approved_user()
+            AND (
+              t.sender_id = (SELECT auth.uid())
+              OR t.receiver_id = (SELECT auth.uid())
+              OR t.status = 'accepted'
+            )
+          )
+        )
+    )
+  );
 
-  UPDATE public.profiles
-  SET username = v_clean_username,
-      username_changed_at = CASE WHEN v_username_changed THEN now() ELSE username_changed_at END,
-      bio = v_clean_bio,
-      announce_rare_pulls = COALESCE(p_announce_rare_pulls, true),
-      accepting_trades = COALESCE(p_accepting_trades, true),
-      sound_enabled = COALESCE(p_sound_enabled, true),
-      sound_volume = GREATEST(0, LEAST(100, COALESCE(p_sound_volume, 50))),
-      default_collection_layout = p_default_collection_layout,
-      updated_at = now()
-  WHERE id = v_uid
-  RETURNING * INTO v_updated;
-
-  RETURN v_updated;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.update_my_profile_customization(
-  p_theme_color TEXT,
-  p_name_color TEXT,
-  p_name_gradient_to TEXT,
-  p_name_glow BOOLEAN,
-  p_banner_mode TEXT,
-  p_banner_card_id UUID,
-  p_banner_gradient_from TEXT,
-  p_banner_gradient_to TEXT,
-  p_banner_position_y INTEGER
-)
-RETURNS public.profiles
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_uid UUID := (SELECT auth.uid());
-  v_cur public.profiles%ROWTYPE;
-  v_updated public.profiles%ROWTYPE;
-BEGIN
-  IF v_uid IS NULL THEN
-    RAISE EXCEPTION 'Unauthorized';
-  END IF;
-
-  SELECT * INTO v_cur FROM public.profiles WHERE id = v_uid FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Profile not found';
-  END IF;
-  IF v_cur.profile_edit_banned_until IS NOT NULL AND v_cur.profile_edit_banned_until > now() THEN
-    RAISE EXCEPTION 'Profile editing is temporarily restricted';
-  END IF;
-  IF p_banner_mode NOT IN ('default', 'gradient', 'card') THEN
-    RAISE EXCEPTION 'Invalid banner mode';
-  END IF;
-
-  UPDATE public.profiles
-  SET theme_color = p_theme_color,
-      name_color = p_name_color,
-      name_gradient_to = p_name_gradient_to,
-      name_glow = COALESCE(p_name_glow, false),
-      banner_mode = p_banner_mode,
-      banner_card_id = CASE WHEN p_banner_mode = 'card' THEN p_banner_card_id ELSE NULL END,
-      banner_gradient_from = p_banner_gradient_from,
-      banner_gradient_to = p_banner_gradient_to,
-      banner_position_y = GREATEST(0, LEAST(100, COALESCE(p_banner_position_y, 50))),
-      updated_at = now()
-  WHERE id = v_uid
-  RETURNING * INTO v_updated;
-
-  RETURN v_updated;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.delete_my_account(
-  p_confirm_username TEXT
-)
-RETURNS VOID
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, auth
-AS $$
-DECLARE
-  v_uid UUID := (SELECT auth.uid());
-  v_profile public.profiles%ROWTYPE;
-BEGIN
-  IF v_uid IS NULL THEN
-    RAISE EXCEPTION 'Unauthorized';
-  END IF;
-
-  SELECT * INTO v_profile FROM public.profiles WHERE id = v_uid FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Profile not found';
-  END IF;
-  IF trim(COALESCE(p_confirm_username, '')) <> v_profile.username THEN
-    RAISE EXCEPTION 'Confirmation username does not match';
-  END IF;
-
-  UPDATE public.trades
-  SET status = 'cancelled', cancel_reason = 'account_deleted', updated_at = now()
-  WHERE status = 'pending' AND (sender_id = v_uid OR receiver_id = v_uid);
-
-  IF v_profile.discord_id IS NOT NULL THEN
-    INSERT INTO public.deleted_discord_cooldowns (discord_id, blocked_until)
-    VALUES (v_profile.discord_id, now() + interval '7 days')
-    ON CONFLICT (discord_id) DO UPDATE SET blocked_until = EXCLUDED.blocked_until;
-  END IF;
-
-  DELETE FROM public.user_cards WHERE user_id = v_uid;
-  DELETE FROM public.profiles WHERE id = v_uid;
-  DELETE FROM auth.users WHERE id = v_uid;
-END;
-$$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.trades; EXCEPTION WHEN duplicate_object THEN NULL; END $$;

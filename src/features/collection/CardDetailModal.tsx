@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeftRight, ChevronDown, ChevronRight, Coins, Star, Users, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowLeftRight, ChevronDown, ChevronRight, Coins, Heart, Star, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import { collectionService } from "@/services/collectionService";
+import { wishlistService } from "@/services/wishlistService";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot, FinishVariantRecord, UserCardRecord } from "@/types/domain";
 import {
@@ -21,6 +23,7 @@ interface CardDetailModalProps {
   pendingTradeSet: Set<string>;
   isOwnCollection: boolean;
   isMutating: boolean;
+  currentUserId?: string;
   onClose: () => void;
   onToggleFavorite: (copy: UserCardRecord) => void;
   onDismantle: (copy: UserCardRecord) => void;
@@ -48,15 +51,39 @@ export function CardDetailModal({
   pendingTradeSet,
   isOwnCollection,
   isMutating,
+  currentUserId,
   onClose,
   onToggleFavorite,
   onDismantle,
   onOpenOwners,
 }: CardDetailModalProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
   const language = useUiStore((s) => s.language);
   const openProfile = useUiStore((s) => s.openProfile);
   const [showManageCopies, setShowManageCopies] = useState(false);
+
+  const wishlistQuery = useQuery({
+    queryKey: ["user-wishlist", currentUserId],
+    queryFn: () => wishlistService.fetchUserWishlist(currentUserId!),
+    enabled: Boolean(currentUserId),
+  });
+
+  const ownCardsForWishlistQuery = useQuery({
+    queryKey: ["user-cards", currentUserId],
+    queryFn: () => collectionService.fetchUserCards(currentUserId!),
+    enabled: Boolean(currentUserId && !isOwnCollection),
+  });
+
+  const wishlistMutation = useMutation({
+    mutationFn: (finishId: string | null) => wishlistService.toggleWishlistItem(card.id, finishId),
+    onSuccess: (res) => {
+      pushToast(res.wishlisted ? t("wishlist.addedToast") : t("wishlist.removedToast"), "success");
+      void queryClient.invalidateQueries({ queryKey: ["user-wishlist", currentUserId] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
+  });
 
   const rankHistoryQuery = useQuery({
     queryKey: ["card-rank-history", card.id],
@@ -144,24 +171,6 @@ export function CardDetailModal({
             </div>
 
             <dl className="grid grid-cols-[175px_1fr] gap-x-4 gap-y-2.5 text-xs">
-              <dt className="text-slate-400">{t("collection.cardFrom")}</dt>
-              <dd className="font-semibold text-white">
-                {card.source_user_id ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      openProfile(card.source_user_id!);
-                    }}
-                    className="text-amber-300 hover:underline"
-                  >
-                    {card.source_label ?? "Profile"}
-                  </button>
-                ) : (
-                  <span>{card.source_label ?? "—"}</span>
-                )}
-              </dd>
-
               <dt className="text-slate-400">{t("collection.scoreValue")}</dt>
               <dd className="font-mono font-bold">
                 {sortedFinishes.map((f, idx) => (
@@ -176,7 +185,7 @@ export function CardDetailModal({
 
               <dt className="text-slate-400">{t("collection.yourCardScore")}</dt>
               <dd className="font-semibold text-white">
-                <span className="font-mono">{diminishingTotal.toLocaleString()} pts</span>{" "}
+                <span className="font-mono">{Math.round(diminishingTotal).toLocaleString()} pts</span>{" "}
                 <span className="text-slate-400">
                   {t("collection.allCopiesCount", { count: sortedCopies.length })}
                 </span>
@@ -224,6 +233,24 @@ export function CardDetailModal({
               <dd className="font-mono font-bold text-slate-200">
                 {earliestObtainedRank ? `#${earliestObtainedRank}` : "—"}
               </dd>
+
+              <dt className="text-slate-400">{t("collection.cardFrom")}</dt>
+              <dd className="font-semibold text-white">
+                {card.source_user_id ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      openProfile(card.source_user_id!);
+                    }}
+                    className="text-amber-300 hover:underline"
+                  >
+                    {card.source_label ?? "Profile"}
+                  </button>
+                ) : (
+                  <span>{card.source_label ?? "—"}</span>
+                )}
+              </dd>
             </dl>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -263,6 +290,51 @@ export function CardDetailModal({
                 </button>
               )}
             </div>
+
+            {currentUserId && (() => {
+              const myWishlist = wishlistQuery.data ?? [];
+              const myOwnedCopies = isOwnCollection
+                ? sortedCopies
+                : (ownCardsForWishlistQuery.data ?? []).filter((uc) => uc.card_id === card.id);
+              const isWishlisted = (fid: string) =>
+                myWishlist.some((w) => w.card_id === card.id && w.finish_id === fid);
+
+              return (
+                <div className="space-y-2 rounded-xl border border-white/[0.06] bg-surface-950/60 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-200">
+                      <Heart className="h-3.5 w-3.5 text-rose-400" />
+                      {t("wishlist.toggleHeading")}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">{myWishlist.length} / 20</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sortedFinishes.map((f) => {
+                      const ownsFinish = myOwnedCopies.some((c) => c.finish_id === f.id);
+                      const active = isWishlisted(f.id);
+                      const label = language === "de" ? f.name_de : f.name_en;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          disabled={wishlistMutation.isPending || (ownsFinish && !active)}
+                          onClick={() => wishlistMutation.mutate(f.id)}
+                          title={ownsFinish ? t("wishlist.alreadyOwned") : undefined}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                            active
+                              ? "border-rose-400/60 bg-rose-500/20 text-rose-200"
+                              : "border-white/10 bg-surface-900 text-slate-300 hover:bg-surface-800"
+                          }`}
+                        >
+                          <Heart className={`h-3 w-3 ${active ? "fill-rose-400 text-rose-400" : ""}`} />
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {isOwnCollection && showManageCopies && sortedCopies.length > 0 && (
               <div className="bommel-scroll max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-white/[0.06] bg-surface-950/70 p-2.5 text-xs">

@@ -26,6 +26,55 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.1.0",
+    date: "2026-11-29",
+    title: {
+      en: "Badges, Streaks, Wishlist & Performance",
+      de: "Abzeichen, Login-Serien, Wunschliste & Performance",
+    },
+    summary: {
+      en: "Major content, quality-of-life, balance and achievements, daily login streaks, card wishlists and pull reactions.",
+      de: "Großes Inhalts-, Komfort- und Balance-Update mit Abzeichen, täglichen Login-Serien, Karten-Wunschlisten und Pull-Reaktionen.",
+    },
+    changes: [
+      {
+        tag: "feature",
+        text: {
+          en: "Achievement Badges across 11 categories (Collection, Top Rank, Holo, Bommel, Packs, Trades, Login Streak, Bad Luck, Scrapper) with pinning and player rarity percentages.",
+          de: "Abzeichen in 11 Kategorien (Sammlung, Top-Rang, Holo, Bommel, Packs, Handel, Login-Serie, Pech, Verwerter) mit Anpinn-Funktion und Spieler-Statistiken.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Daily Login Streak system (CET) with 7-day escalating BommelCoin & bonus pack rewards and a toggleable daily reward popup.",
+          de: "Tägliche Login-Serie (MEZ) mit steigenden 7-Tage-Belohnungen (BommelCoins & Bonus-Packs) und abschaltbarem Belohnungs-Popup.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Card Wishlist for specific Normal, Holo, and Bommel finishes, showcased on profiles and highlighted during trades.",
+          de: "Karten-Wunschliste für gezielte Normal-, Holo- und Bommel-Finishes, sichtbar im Profil und hervorgehoben im Handel.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Emoji reactions on Community Rare Pulls with hover reactor previews and a full reaction history modal.",
+          de: "Emoji-Reaktionen auf seltene Community-Züge mit Hover-Vorschau und vollständigem Reaktions-Verlauf.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Notification category filters (All, Trades, Friends, Badges, Other), friend request popups and lower memory usage.",
+          de: "Benachrichtigungs-Filter (Alle, Handel, Freunde, Abzeichen, Sonstiges), Freundschaftsanfrage-Popups und geringerer RAM-Verbrauch.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.0.0",
     date: "2026-11-28",
     title: {

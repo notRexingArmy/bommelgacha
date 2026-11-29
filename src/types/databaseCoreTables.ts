@@ -22,6 +22,7 @@ type SystemConfigRow = {
   pack_cap: number;
   pack_regen_seconds: number;
   maintenance_mode: boolean;
+  shop_enabled: boolean;
   updated_at: string;
 };
 
@@ -40,6 +41,7 @@ type ProfilesRow = {
   banner_gradient_from: string | null;
   banner_gradient_to: string | null;
   banner_position_y: number;
+  banner_zoom: number;
   role: "user" | "admin";
   status: "pending" | "approved" | "rejected";
   bommel_coins: number;
@@ -54,10 +56,19 @@ type ProfilesRow = {
   is_permanently_banned: boolean;
   username_changed_at: string | null;
   announce_rare_pulls: boolean;
-  default_collection_layout: "compact" | "large";
+  default_collection_layout: "compact" | "large" | "list";
   sound_enabled: boolean;
   sound_volume: number;
   last_seen_at: string;
+  pinned_badge_family: string | null;
+  login_streak: number;
+  longest_login_streak: number;
+  last_login_claim_date: string | null;
+  dismantled_total: number;
+  dry_streak_no_epic: number;
+  dry_streak_no_rare: number;
+  debug_mode_active: boolean;
+  debug_unlimited_packs: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -136,6 +147,7 @@ type CardsRow = {
   image_path: string;
   image_hash: string;
   custom_drop_weight: number | null;
+  custom_drop_rate: number | null;
   custom_dismantle_coins: number | null;
   custom_point_value: number | null;
   custom_border_color: string | null;

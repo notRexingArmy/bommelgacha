@@ -12,7 +12,7 @@ import { soundService } from "@/services/soundService";
 import { storageService } from "@/services/storageService";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { ProfileRecord } from "@/types/domain";
+import type { CollectionLayout, ProfileRecord } from "@/types/domain";
 
 export function SettingsPage({
   profile,
@@ -33,6 +33,10 @@ export function SettingsPage({
     setSoundVolume,
     defaultCollectionLayout,
     setDefaultCollectionLayout,
+    showStreakPopup,
+    setShowStreakPopup,
+    confirmShopPurchase,
+    setConfirmShopPurchase,
     setAcceptingTrades,
   } = useUiStore();
 
@@ -66,12 +70,12 @@ export function SettingsPage({
     mutationFn: (payload: ProfileCustomizationPayload) => settingsService.saveProfileCustomization(payload),
     onSuccess: () => {
       setCustomizeOpen(false);
-      pushToast("Profile colors & banner saved", "success");
+      pushToast(t("settings.customizationSaved"), "success");
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
       void queryClient.invalidateQueries({ queryKey: ["profile-view", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
     },
-    onError: (err) => pushToast(err instanceof Error ? err.message : "Save failed", "error"),
+    onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.saveFailed"), "error"),
   });
 
   const blockedQuery = useQuery({
@@ -92,18 +96,18 @@ export function SettingsPage({
       }),
     onSuccess: (updated) => {
       setAcceptingTrades(updated.accepting_trades);
-      pushToast(t("settings.savedToast", { defaultValue: "Profile & settings saved" }), "success");
+      pushToast(t("settings.savedToast"), "success");
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
       void queryClient.invalidateQueries({ queryKey: ["profile-view", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
     },
-    onError: (err) => pushToast(err instanceof Error ? err.message : "Save failed", "error"),
+    onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.saveFailed"), "error"),
   });
 
   const unblockMutation = useMutation({
     mutationFn: (blockId: string) => settingsService.unblockById(blockId),
     onSuccess: () => {
-      pushToast("Player unblocked", "info");
+      pushToast(t("settings.playerUnblocked"), "info");
       void queryClient.invalidateQueries({ queryKey: ["blocked-users", profile.id] });
     },
   });
@@ -111,7 +115,7 @@ export function SettingsPage({
   const refreshAvatarMutation = useMutation({
     mutationFn: () => settingsService.refreshDiscordAvatar(profile.id),
     onSuccess: () => {
-      pushToast("Discord profile picture refreshed", "success");
+      pushToast(t("settings.discordAvatarRefreshed"), "success");
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
     },
   });
@@ -121,7 +125,7 @@ export function SettingsPage({
     onSuccess: () => {
       onSignedOut();
     },
-    onError: (err) => pushToast(err instanceof Error ? err.message : "Could not delete account", "error"),
+    onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.deleteFailed"), "error"),
   });
 
   const handleClearCache = async () => {
@@ -142,10 +146,10 @@ export function SettingsPage({
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
-          <h2 className="text-base font-extrabold text-white">Profile</h2>
+          <h2 className="text-base font-extrabold text-white">{t("settings.profileSection")}</h2>
 
           <label className="block space-y-1.5">
-            <span className="text-slate-400">Username</span>
+            <span className="text-slate-400">{t("profile.username")}</span>
             <input
               type="text"
               maxLength={50}
@@ -154,11 +158,14 @@ export function SettingsPage({
               className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
             />
             <p className="text-[11px] text-slate-500">
-              You can change your username once every 14 days.
+              {t("settings.usernameCooldownHint")}
               {!canChangeUsername && profile.username_changed_at && (
                 <span className="ml-1 text-amber-300">
-                  (Available again on{" "}
-                  {new Date(new Date(profile.username_changed_at).getTime() + 14 * 86400_000).toLocaleDateString()})
+                  {t("settings.usernameAvailableOn", {
+                    date: new Date(
+                      new Date(profile.username_changed_at).getTime() + 14 * 86400_000,
+                    ).toLocaleDateString(language === "de" ? "de-DE" : "en-US"),
+                  })}
                 </span>
               )}
             </p>
@@ -166,7 +173,7 @@ export function SettingsPage({
 
           <label className="block space-y-1.5">
             <div className="flex items-center justify-between text-slate-400">
-              <span>Bio</span>
+              <span>{t("settings.bioLabel")}</span>
               <span className="font-mono text-[11px]">{bio.length} / 250</span>
             </div>
             <textarea
@@ -176,7 +183,7 @@ export function SettingsPage({
               onChange={(e) => setBio(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
             />
-            <p className="text-[11px] text-slate-500">Your profile picture is your Discord avatar.</p>
+            <p className="text-[11px] text-slate-500">{t("settings.discordAvatarHint")}</p>
           </label>
 
           <button
@@ -185,11 +192,11 @@ export function SettingsPage({
             onClick={() => setCustomizeOpen(true)}
             className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-100 hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            Customize colors and banner
+            {t("settings.customizeColorsBanner")}
           </button>
 
           <div className="space-y-3 border-t border-white/[0.07] pt-4">
-            <h3 className="text-sm font-extrabold text-white">Community</h3>
+            <h3 className="text-sm font-extrabold text-white">{t("settings.communitySection")}</h3>
 
             <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
               <input
@@ -198,18 +205,18 @@ export function SettingsPage({
                 onChange={() => setAnnounceRarePulls((v) => !v)}
                 className="h-4 w-4 accent-rose-500"
               />
-              <span>Announce my rare pulls in the community feed</span>
+              <span>{t("settings.announceRarePulls")}</span>
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-slate-400">Who can send you trade requests</span>
+              <span className="text-slate-400">{t("settings.whoCanTrade")}</span>
               <select
                 value={tradePermission}
                 onChange={(e) => setTradePermission(e.target.value as "everyone" | "nobody")}
                 className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 text-sm text-white"
               >
-                <option value="everyone">Everyone</option>
-                <option value="nobody">Nobody</option>
+                <option value="everyone">{t("settings.everyone")}</option>
+                <option value="nobody">{t("settings.nobody")}</option>
               </select>
             </label>
           </div>
@@ -220,12 +227,12 @@ export function SettingsPage({
             onClick={() => saveMutation.mutate()}
             className="rounded-xl bg-gradient-to-r from-[#f06449] via-[#f58a3c] to-[#f7b733] px-5 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:opacity-45"
           >
-            Save profile
+            {t("settings.saveProfile")}
           </button>
         </section>
 
         <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
-          <h2 className="text-base font-extrabold text-white">Sound &amp; preferences</h2>
+          <h2 className="text-base font-extrabold text-white">{t("settings.soundPreferencesSection")}</h2>
 
           <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
             <input
@@ -234,12 +241,12 @@ export function SettingsPage({
               onChange={(e) => setSoundEnabled(e.target.checked)}
               className="h-4 w-4 accent-rose-500"
             />
-            <span>Sound effects</span>
+            <span>{t("settings.sound")}</span>
           </label>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-slate-400">Volume</span>
+              <span className="text-slate-400">{t("settings.volume")}</span>
               <span className="font-mono font-bold text-white">{soundVolume}%</span>
             </div>
             <input
@@ -253,15 +260,36 @@ export function SettingsPage({
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-slate-400">Default collection layout</span>
+            <span className="text-slate-400">{t("settings.defaultCollectionLayout")}</span>
             <select
               value={defaultCollectionLayout}
-              onChange={(e) => setDefaultCollectionLayout(e.target.value as "compact" | "large")}
+              onChange={(e) => setDefaultCollectionLayout(e.target.value as CollectionLayout)}
               className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 text-sm text-white"
             >
-              <option value="compact">Compact grid</option>
-              <option value="large">Large cards</option>
+              <option value="compact">{t("settings.compactGrid")}</option>
+              <option value="large">{t("settings.largeCards")}</option>
+              <option value="list">{t("settings.listMode")}</option>
             </select>
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+            <input
+              type="checkbox"
+              checked={showStreakPopup}
+              onChange={(e) => setShowStreakPopup(e.target.checked)}
+              className="h-4 w-4 accent-amber-500"
+            />
+            <span>{t("settings.showStreakPopup")}</span>
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+            <input
+              type="checkbox"
+              checked={confirmShopPurchase}
+              onChange={(e) => setConfirmShopPurchase(e.target.checked)}
+              className="h-4 w-4 accent-amber-500"
+            />
+            <span>{t("settings.confirmShopPurchase")}</span>
           </label>
 
           <div className="flex items-center justify-between pt-1">
@@ -288,7 +316,7 @@ export function SettingsPage({
             </div>
           </div>
 
-          <p className="text-[11px] text-slate-500">Saved to your account, so they follow you across devices.</p>
+          <p className="text-[11px] text-slate-500">{t("settings.savedToAccountHint")}</p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
@@ -296,7 +324,7 @@ export function SettingsPage({
               onClick={() => soundService.playTestSound(soundVolume)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-100 hover:bg-surface-700"
             >
-              <Volume2 className="h-3.5 w-3.5" /> Test sound
+              <Volume2 className="h-3.5 w-3.5" /> {t("settings.testSound")}
             </button>
             <button
               type="button"
@@ -311,11 +339,9 @@ export function SettingsPage({
       </div>
 
       <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
-        <h2 className="text-base font-extrabold text-white">Blocked players</h2>
+        <h2 className="text-base font-extrabold text-white">{t("settings.blockedPlayers")}</h2>
         {(blockedQuery.data ?? []).length === 0 ? (
-          <p className="text-slate-400">
-            You haven&apos;t blocked anyone. You can block a player from their profile.
-          </p>
+          <p className="text-slate-400">{t("settings.noBlockedPlayers")}</p>
         ) : (
           <div className="space-y-2">
             {(blockedQuery.data ?? []).map((entry) => (
@@ -330,7 +356,7 @@ export function SettingsPage({
                   onClick={() => unblockMutation.mutate(entry.block_id)}
                   className="rounded-lg border border-white/10 bg-surface-800 px-3 py-1 font-semibold text-slate-200 hover:bg-surface-700"
                 >
-                  Unblock
+                  {t("settings.unblock")}
                 </button>
               </div>
             ))}
@@ -342,31 +368,27 @@ export function SettingsPage({
         <h2 className="text-base font-extrabold text-white">Discord</h2>
         <p className="inline-flex items-center gap-1.5 text-slate-300">
           <Check className="h-3.5 w-3.5 text-emerald-400" />
-          Your account is linked to Discord. That&apos;s how you log in.
+          {t("settings.discordLinked")}
         </p>
-        <p className="text-slate-400">
-          Changed your Discord profile picture? It updates here when you log in, or right now:
-        </p>
+        <p className="text-slate-400">{t("settings.discordRefreshHint")}</p>
         <button
           type="button"
           disabled={refreshAvatarMutation.isPending}
           onClick={() => refreshAvatarMutation.mutate()}
           className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-100 hover:bg-surface-700"
         >
-          Refresh Discord picture
+          {t("settings.refreshDiscordPicture")}
         </button>
       </section>
 
       <section className="space-y-3 rounded-2xl border border-rose-500/35 bg-surface-900 p-5 text-xs">
-        <h2 className="text-base font-extrabold text-white">Delete account</h2>
-        <p className="text-slate-400">
-          This permanently deletes your account and every card in your collection. Pending trades are cancelled. You can&apos;t undo this.
-        </p>
-        <p className="font-bold text-white">
-          You won&apos;t be able to make a new account with this Discord account for 1 week.
-        </p>
+        <h2 className="text-base font-extrabold text-white">{t("settings.deleteAccount")}</h2>
+        <p className="text-slate-400">{t("settings.deleteAccountDesc")}</p>
+        <p className="font-bold text-white">{t("settings.deleteCooldownWarn")}</p>
         <div className="space-y-1.5 pt-1">
-          <span className="block text-slate-400">Type your username ({profile.username}) to confirm</span>
+          <span className="block text-slate-400">
+            {t("settings.deleteConfirmLabel", { username: profile.username })}
+          </span>
           <div className="flex flex-wrap items-center gap-3">
             <input
               type="text"
@@ -380,7 +402,7 @@ export function SettingsPage({
               onClick={() => deleteAccountMutation.mutate()}
               className="rounded-xl border border-rose-500/50 bg-rose-950/35 px-4 py-2.5 font-bold text-rose-300 hover:bg-rose-900/45 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Delete my account
+              {t("settings.deleteAccountBtn")}
             </button>
           </div>
         </div>

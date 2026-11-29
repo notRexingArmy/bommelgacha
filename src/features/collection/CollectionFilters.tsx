@@ -1,7 +1,7 @@
-import { LayoutGrid, Square } from "lucide-react";
+import { LayoutGrid, List, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useUiStore } from "@/stores/uiStore";
-import type { CatalogSnapshot } from "@/types/domain";
+import type { CatalogSnapshot, CollectionLayout } from "@/types/domain";
 import type { CollectionSort, ShowMode } from "./collectionUtils";
 
 export interface CollectionFilterState {
@@ -15,7 +15,7 @@ export interface CollectionFilterState {
   favoritesOnly: boolean;
   duplicatesOnly: boolean;
   selectedRarities: string[];
-  density: "compact" | "large";
+  density: CollectionLayout;
 }
 
 interface CollectionFiltersProps {
@@ -180,6 +180,16 @@ export function CollectionFilters({ catalog, state, onChange }: CollectionFilter
             >
               <Square className="h-3.5 w-3.5" />
               {t("collection.large")}
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange({ density: "list" })}
+              className={`inline-flex items-center gap-1.5 border-l border-white/10 px-3 py-1.5 font-semibold ${
+                state.density === "list" ? "bg-amber-500/20 text-amber-300" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              {t("collection.list")}
             </button>
           </div>
         </div>
