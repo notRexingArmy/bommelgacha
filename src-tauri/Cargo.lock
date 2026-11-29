@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "bommel-gacha"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "ring",
  "serde",

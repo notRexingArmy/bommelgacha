@@ -26,22 +26,22 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
-    version: "1.1.1",
+    version: "1.1.2",
     date: "2026-11-29",
     title: {
-      en: "Polish, Auto-Updater & Bug Fixes",
-      de: "Feinschliff, Auto-Updater & Bugfixes",
+      en: "Card Requests, Card Visuals & Quality-of-Life",
+      de: "Kartenvorschläge, Karten-Design & Komfort",
     },
     summary: {
-      en: "Quality-of-life improvements, visual card upgrades, automatic startup updates, and Linux/profile bug fixes.",
-      de: "Komfort-Verbesserungen, optische Karten-Upgrades, automatische Updates beim Start sowie Linux- und Profil-Bugfixes.",
+      en: "In-game card requests with a Helper review role, upgraded card visuals, global rarest collected filter in the Index, pull-menu favoriting, and Linux AppImage auth fix.",
+      de: "Kartenvorschläge im Spiel mit Helfer-Rolle, verbessertes Karten-Design, globaler „Seltenste gesammelt“-Filter im Index, direktes Favorisieren beim Öffnen und Linux-AppImage-Login-Fix.",
     },
     changes: [
       {
         tag: "feature",
         text: {
-          en: "In-game Card Requests: players can now submit card suggestions with image cropping & live 3D preview, while Admins and Helpers can edit, approve, or decline them with a full acceptance log.",
-          de: "Kartenvorschläge im Spiel: Spieler können jetzt eigene Karten mit Bildzuschnitt & Live-3D-Vorschau einreichen; Admins und Helfer können sie bearbeiten, annehmen oder ablehnen (inkl. vollständigem Annahme-Log).",
+          en: "In-game Card Requests: players can now submit card suggestions with live 3D preview, while Admins and Helpers can review, adjust, and publish them with a full acceptance log.",
+          de: "Kartenvorschläge im Spiel: Spieler können jetzt eigene Karten mit Live-3D-Vorschau vorschlagen; Admins und Helfer können sie prüfen, anpassen und mit vollständigem Annahme-Log freischalten.",
         },
       },
       {
@@ -52,17 +52,17 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
         },
       },
       {
-        tag: "improvement",
+        tag: "feature",
         text: {
-          en: "Added automatic startup updating with a live progress bar so the app stays up to date automatically on launch.",
-          de: "Automatisches Update beim Start mit Fortschrittsbalken hinzugefügt, damit die App immer automatisch aktuell bleibt.",
+          en: "Added a \"Rarest Collected (Global)\" filter in the Index to view the rarest cards owned across all players.",
+          de: "Neuer Filter „Seltenste gesammelt (Global)“ im Index, um die seltensten weltweit gesammelten Karten aller Spieler anzuzeigen.",
         },
       },
       {
         tag: "improvement",
         text: {
-          en: "Upgraded card visuals with thicker colored borders, larger rank numbers & card names, smooth SVG lightning bolt effects, and per-card custom colors & effects for Special Edition cards.",
-          de: "Karten-Design verbessert: dickere farbige Rahmen, größere Rangnummern & Kartennamen, flüssiger SVG-Blitz-Effekt sowie individuelle Farben & Effekte für Sonderausgabe-Karten.",
+          en: "Upgraded card visuals with thicker colored borders, larger rank numbers & card names, smooth moving Special Edition border lines, and per-card custom colors & effects for Special Edition cards.",
+          de: "Karten-Design verbessert: dickere farbige Rahmen, größere Rangnummern & Kartennamen, flüssige bewegte Sonderausgabe-Rahmenlinien sowie individuelle Farben & Effekte für Sonderausgabe-Karten.",
         },
       },
       {
@@ -75,15 +75,43 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "fix",
         text: {
-          en: "Fixed profile banner thumbnail wheel-zoom also scrolling the customization menu.",
-          de: "Behebt ein Problem, bei dem das Zoomen des Profil-Banners mit dem Mausrad gleichzeitig das Menü mitscrollte.",
+          en: "Fixed profile banner thumbnail wheel-zoom also scrolling the customization menu, and sorted profile wishlist cards from rarest to least rare (left to right).",
+          de: "Behebt ein Problem, bei dem das Zoomen des Profil-Banners mit dem Mausrad gleichzeitig das Menü mitscrollte, und sortiert Wunschlisten-Karten im Profil von selten nach häufig (links nach rechts).",
+        },
+      },
+    ],
+  },
+  {
+    version: "1.1.1",
+    date: "2026-11-29",
+    title: {
+      en: "Auto-Updater & Minor Fixes",
+      de: "Auto-Updater & kleine Fixes",
+    },
+    summary: {
+      en: "Automatic startup updates with progress bar, plus profile and home page bug fixes.",
+      de: "Automatische Updates beim Start mit Fortschrittsbalken sowie Profil- und Startseiten-Bugfixes.",
+    },
+    changes: [
+      {
+        tag: "improvement",
+        text: {
+          en: "Added automatic startup updating with a live progress bar so the app stays up to date automatically on launch.",
+          de: "Automatisches Update beim Start mit Fortschrittsbalken hinzugefügt, damit die App immer automatisch aktuell bleibt.",
         },
       },
       {
         tag: "fix",
         text: {
-          en: "Fixed wishlist and favorite showcase cards on profiles to sort from rarest to least rare (left to right).",
-          de: "Wunschlisten- und Favoriten-Karten im Profil werden jetzt von selten nach häufig (links nach rechts) sortiert.",
+          en: "Fixed the Recent Trades section on the home page not displaying your completed trades.",
+          de: "Behebt ein Problem, bei dem die letzten Trades auf der Startseite nicht angezeigt wurden.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed profile favorite showcase cards not sorting from rarest to least rare.",
+          de: "Behebt ein Problem, bei dem Favoriten-Karten im Profil nicht von selten nach häufig sortiert wurden.",
         },
       },
     ],
