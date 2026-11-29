@@ -36,7 +36,7 @@ export function LoginScreen({ externalError, onStartLogin }: LoginScreenProps) {
           src="/app-icon.png"
           alt={t("app.title")}
           draggable={false}
-          className="mx-auto h-14 w-14 rounded-xl object-cover shadow-lg"
+          className="mx-auto h-14 w-14 rounded-xl object-contain shadow-lg"
         />
         <h1 className="mt-4 text-xl font-extrabold text-white">{t("app.title")}</h1>
         <p className="mt-2 text-xs text-slate-400">{t("auth.tagline")}</p>

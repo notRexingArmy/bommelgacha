@@ -54,6 +54,7 @@ export function NotificationBell({ userId }: { userId: string }) {
   const language = useUiStore((s) => s.language);
   const openFriends = useUiStore((s) => s.openFriends);
   const openProfile = useUiStore((s) => s.openProfile);
+  const openUpdates = useUiStore((s) => s.openUpdates);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<NotificationCategory>("all");
@@ -103,6 +104,12 @@ export function NotificationBell({ userId }: { userId: string }) {
     }
     if (n.type.startsWith("trade_")) {
       setActiveTab("trading");
+      setOpen(false);
+      return;
+    }
+    if (n.type === "app_update") {
+      window.dispatchEvent(new Event("bommel-check-update"));
+      openUpdates();
       setOpen(false);
       return;
     }

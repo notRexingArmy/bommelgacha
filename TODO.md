@@ -6,9 +6,10 @@
 
 ## KNOWN BUGS / CHANGES NEEDED
 
-
+- add it so submissions that got accepted/denied, notificationwise, are deleted in view my submissions in requesting cards
 
 ## Roadmap
+
 
 ### SHOP RELATED
 
@@ -27,7 +28,8 @@
 - [ ] Daily/Weekly Quests
 - [ ] Live events (e.g. 2× HOLO weekend) with an active event banner on the Home screen.
 - [ ] Rare Pulls webhook for discord
-- be able to put in a birthday so you get smth special on it maybe?
+- be able to put in a birthday so you get smth special on it maybe
+- Mobile Support
 
 
 ### v1.3 — Minigames & Community Submissions

@@ -396,6 +396,14 @@ export const adminService = {
     return Number(data ?? 0);
   },
 
+  async announceAppUpdate(version: string): Promise<number> {
+    const { data, error } = await getSupabaseClient().rpc("announce_app_update", {
+      p_version: version,
+    });
+    if (error) throw error;
+    return Number(data ?? 0);
+  },
+
   async getEconomyDashboard(): Promise<EconomyDashboardData> {
     const { data, error } = await getSupabaseClient().rpc("admin_get_economy_dashboard");
     if (error) throw error;

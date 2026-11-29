@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Update } from "@tauri-apps/plugin-updater";
+import i18n from "@/i18n";
+import { useToastStore } from "@/stores/toastStore";
 
 export type UpdaterPhase = "checking" | "downloading" | "installing" | "error" | "ready";
 
@@ -9,7 +11,8 @@ export interface PendingUpdateInfo {
 }
 
 const STARTUP_CHECK_TIMEOUT_MS = 6000;
-const BACKGROUND_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const BACKGROUND_CHECK_INTERVAL_MS = 2 * 60 * 1000;
+const MIN_FOCUS_CHECK_GAP_MS = 30 * 1000;
 
 function isTauriProduction(): boolean {
   return !import.meta.env.DEV && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -30,6 +33,8 @@ export function useAppUpdater() {
   const busyRef = useRef(false);
   const startupDoneRef = useRef(!tauriProd);
   const pendingUpdateObjRef = useRef<Update | null>(null);
+  const lastBgCheckAtRef = useRef(0);
+  const notifiedVersionRef = useRef<string | null>(null);
 
   const runInstall = useCallback(async (found: Update) => {
     busyRef.current = true;
@@ -140,16 +145,19 @@ export function useAppUpdater() {
     }
   }, [tauriProd, runInstall]);
 
-  const checkInBackground = useCallback(async () => {
-    if (!tauriProd || !startupDoneRef.current || busyRef.current) return;
-    if (!navigator.onLine || pendingUpdateObjRef.current) return;
+  const checkInBackground = useCallback(async (force = false): Promise<boolean> => {
+    if (!tauriProd || !startupDoneRef.current || busyRef.current) return false;
+    if (!navigator.onLine || pendingUpdateObjRef.current) return Boolean(pendingUpdateObjRef.current);
+    const now = Date.now();
+    if (!force && now - lastBgCheckAtRef.current < MIN_FOCUS_CHECK_GAP_MS) return false;
+    lastBgCheckAtRef.current = now;
 
     try {
       const { check } = await import("@tauri-apps/plugin-updater");
       const found = await check({ timeout: STARTUP_CHECK_TIMEOUT_MS });
       if (!mountedRef.current) {
         await found?.close().catch(() => {});
-        return;
+        return false;
       }
       if (found) {
         pendingUpdateObjRef.current = found;
@@ -157,8 +165,17 @@ export function useAppUpdater() {
           version: found.version,
           currentVersion: found.currentVersion,
         });
+        if (notifiedVersionRef.current !== found.version) {
+          notifiedVersionRef.current = found.version;
+          useToastStore
+            .getState()
+            .push(i18n.t("notifications.appUpdateAvailable", { version: found.version }), "info");
+        }
+        return true;
       }
+      return false;
     } catch {
+      return false;
     }
   }, [tauriProd]);
 
@@ -193,21 +210,55 @@ export function useAppUpdater() {
 
   useEffect(() => {
     if (!tauriProd) return;
+    const retryTimers: number[] = [];
+
     const onOnline = () => {
       if (!startupDoneRef.current) {
         void runStartupCheck();
       } else {
-        void checkInBackground();
+        void checkInBackground(true);
       }
     };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && startupDoneRef.current) {
+        void checkInBackground(false);
+      }
+    };
+
+    const onInstantCheck = () => {
+      if (!startupDoneRef.current) {
+        void runStartupCheck();
+        return;
+      }
+      void checkInBackground(true).then((found) => {
+        if (found || !mountedRef.current) return;
+        retryTimers.push(
+          window.setTimeout(() => {
+            void checkInBackground(true);
+          }, 15_000),
+          window.setTimeout(() => {
+            void checkInBackground(true);
+          }, 45_000),
+        );
+      });
+    };
+
     window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("bommel-check-update", onInstantCheck);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("bommel-check-update", onInstantCheck);
+      for (const id of retryTimers) window.clearTimeout(id);
+    };
   }, [tauriProd, runStartupCheck, checkInBackground]);
 
   useEffect(() => {
     if (!tauriProd || phase !== "ready") return;
     const id = window.setInterval(() => {
-      void checkInBackground();
+      void checkInBackground(false);
     }, BACKGROUND_CHECK_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [tauriProd, phase, checkInBackground]);

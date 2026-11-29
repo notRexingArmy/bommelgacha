@@ -70,7 +70,7 @@ export function UpdateSplashScreen({
             src="/app-icon.png"
             alt={t("app.title")}
             draggable={false}
-            className="h-14 w-14 rounded-2xl object-cover shadow-lg"
+            className="h-14 w-14 rounded-2xl object-contain shadow-lg"
           />
         )}
 

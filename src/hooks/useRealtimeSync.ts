@@ -85,9 +85,16 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
 
     const dbChannel = supabase
       .channel(`db-live-sync-${userId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "system_config" }, () => {
+      .on("postgres_changes", { event: "*", schema: "public", table: "system_config" }, (payload) => {
         scheduleCatalogRefresh();
         scheduleInvalidate("pack-status", ["pack-status"]);
+        const nextRow = payload.new as { latest_app_version?: string | null } | null;
+        const prevRow = payload.old as { latest_app_version?: string | null } | null;
+        if (nextRow?.latest_app_version && nextRow.latest_app_version !== prevRow?.latest_app_version) {
+          window.dispatchEvent(
+            new CustomEvent("bommel-check-update", { detail: { version: nextRow.latest_app_version } }),
+          );
+        }
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "rarities" }, () => {
         scheduleCatalogRefresh();

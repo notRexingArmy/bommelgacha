@@ -386,6 +386,10 @@ type DatabaseFunctions = {
     Args: Record<string, never>;
     Returns: string[];
   };
+  announce_app_update: {
+    Args: { p_version: string };
+    Returns: number;
+  };
 };
 
 export type Database = {

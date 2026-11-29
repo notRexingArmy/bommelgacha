@@ -33,15 +33,15 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       de: "Account-Quellen, Bommel-Finish-Icon & Helfer-Tools",
     },
     summary: {
-      en: "New app & Bommel finish icons, clickable account-linked card sources with Index source search, upgraded Helper & Economy tools, rarity-ordered card ranks, and trade/notification fixes.",
-      de: "Neue App- & Bommel-Finish-Icons, klickbare Account-Quellen mit Quellen-Suche im Index, erweiterte Helfer- & Wirtschafts-Tools, nach Seltenheit sortierte Kartenränge sowie Handels- & Benachrichtigungs-Fixes.",
+      en: "New app & Bommel finish icons.",
+      de: "Neue App- & Bommel-Finish-Icons.",
     },
     changes: [
       {
         tag: "feature",
         text: {
-          en: "Card sources are now tied to player accounts (separating Source and Published by), clickable across Card Details, Index, and Collection to jump straight to that player's profile, and searchable directly in the Index.",
-          de: "Kartenquellen sind jetzt mit Spieler-Accounts verknüpft (getrennt in Quelle und Veröffentlicht von), in Kartendetails, Index und Sammlung direkt anklickbar zum Profil und im Index durchsuchbar.",
+          en: "Card sources are now tied to player accounts.",
+          de: "Kartenquellen sind jetzt mit Spieler-Accounts verknüpft.",
         },
       },
       {
@@ -49,27 +49,6 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
         text: {
           en: "Added a custom Bommel icon in the bottom-left corner of Bommel-finish cards and a unified app & taskbar icon.",
           de: "Eigenes Bommel-Icon unten links auf Karten mit Bommel-Finish sowie ein einheitliches App- & Taskleisten-Icon hinzugefügt.",
-        },
-      },
-      {
-        tag: "feature",
-        text: {
-          en: "Upgraded Helper & Card Request tools: Economy tab for Helpers, live Total & Online Players counters, 50 rarest unpulled cards, full card stats & duplicate comparison in request review, 7-day declined card previews, 7-day editing of accepted cards, 24h republishing of own declined cards, pending count badge on the Helper tab, and Admin revert for accepted requests.",
-          de: "Helfer- & Kartenvorschlag-Tools erweitert: Wirtschafts-Tab für Helfer, Live-Zähler für Gesamt- & Online-Spieler, 50 seltenste ungezogene Karten, vollständige Kartenwerte & Duplikat-Vergleich bei der Prüfung, 7-Tage-Vorschau für abgelehnte Karten, 7-Tage-Bearbeitung angenommener Karten, 24h-Veröffentlichung eigener Ablehnungen, Zähler-Badge am Helfer-Tab und Admin-Rückgängigmachung.",
-        },
-      },
-      {
-        tag: "improvement",
-        text: {
-          en: "New cards (via Card Studio, Bulk Importer, or Card Requests) now automatically slot into their rarity's rank block instead of the bottom, plus mass source/publisher assignment in Card Studio.",
-          de: "Neue Karten (über Karten-Studio, Massen-Import oder Vorschläge) werden jetzt automatisch in den Rang-Block ihrer Seltenheit einsortiert, plus Massen-Zuweisung von Quelle & Veröffentlicher im Karten-Studio.",
-        },
-      },
-      {
-        tag: "fix",
-        text: {
-          en: "Fixed new cards received in trades showing a gray bar instead of green, Helper role badge now displays on the Leaderboard, and clicking a notification now removes it.",
-          de: "Neue Karten im Handel zeigen jetzt wieder den grünen Balken statt grau, die Helfer-Rolle wird auf der Rangliste angezeigt und das Anklicken einer Benachrichtigung entfernt sie direkt.",
         },
       },
     ],

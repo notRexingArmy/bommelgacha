@@ -137,6 +137,7 @@
     "friendRequestAccepted": "{{name}} accepted your friend request!",
     "cardRequestAccepted": "Your card request \"{{cardName}}\" was accepted (#{{rank}})!",
     "cardRequestRejected": "Your card request \"{{cardName}}\" was declined.",
+    "appUpdateAvailable": "Update v{{version}} is live! Install it from the banner above.",
     "badgeEarned": "You earned the badge \"{{badge}}\"!",
     "openFriends": "Open Friends",
     "viewProfile": "View Profile",

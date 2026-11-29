@@ -82,7 +82,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
               src="/app-icon.png"
               alt="Bommel Gacha"
               draggable={false}
-              className="h-7 w-7 rounded-lg object-cover shadow"
+              className="h-7 w-7 rounded-lg object-contain shadow"
             />
             <span className="text-sm font-black tracking-tight text-white">
               Bommel <span className="text-amber-400">Gacha</span>

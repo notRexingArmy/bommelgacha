@@ -387,7 +387,7 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-rose-300">
               <input type="checkbox" checked={permBan} onChange={() => setPermBan((v) => !v)} className="accent-rose-500" />
-              <span>Permanent (applies to Leaderboard &amp; Game Ban)</span>
+              <span>Permanent (applies to Card Submission, Leaderboard &amp; Game Ban)</span>
             </label>
             <div className="flex flex-wrap gap-1.5">
               <button
@@ -415,6 +415,24 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                 className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-500/25"
               >
                 Profile Ban
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  moderate.mutate({
+                    action: "set_bans",
+                    payload: {
+                      card_request_banned_until: permBan ? null : untilIso(),
+                      is_card_request_permanently_banned: permBan,
+                    },
+                    successMessage: permBan
+                      ? `Permanently card-submission banned ${selected.username}`
+                      : `Card-submission banned ${selected.username} for ${banHours}h`,
+                  })
+                }
+                className="rounded-lg border border-orange-500/45 bg-orange-500/15 px-2.5 py-1 font-semibold text-orange-200 hover:bg-orange-500/25"
+              >
+                {language === "de" ? "Kartenvorschlag-Ban" : "Card Submission Ban"}
               </button>
               <button
                 type="button"
@@ -460,6 +478,8 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                     payload: {
                       trade_banned_until: null,
                       profile_edit_banned_until: null,
+                      card_request_banned_until: null,
+                      is_card_request_permanently_banned: false,
                       leaderboard_banned_until: null,
                       is_leaderboard_permanently_banned: false,
                       game_banned_until: null,

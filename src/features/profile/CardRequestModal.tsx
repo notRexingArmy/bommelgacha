@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Clock, Send, Sparkles, Upload, X, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Clock, Send, Sparkles, Upload, X, XCircle } from "lucide-react";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import { findUploadDuplicates } from "@/features/admin/duplicateCheckUtils";
 import {
   filenameToCardName,
   normalizeCardImage,
 } from "@/features/admin/imagePipeline";
+import { formatBanDuration, isCardRequestBanned } from "@/features/profile/banUtils";
 import { useCatalog } from "@/hooks/useCatalog";
 import { cardRequestService } from "@/services/cardRequestService";
 import { storageService } from "@/services/storageService";
@@ -202,6 +203,13 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
   };
 
   const pendingCount = (myRequestsQuery.data ?? []).filter((r) => r.status === "pending").length;
+  const submissionBanned = isCardRequestBanned(profile);
+  const banDurationText = submissionBanned
+    ? formatBanDuration(
+        profile.card_request_banned_until ?? null,
+        Boolean(profile.is_card_request_permanently_banned),
+      )
+    : "";
 
   return createPortal(
     <div
@@ -266,6 +274,26 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
 
         <div className="bommel-scroll flex-1 overflow-y-auto p-6">
           {tab === "submit" ? (
+            submissionBanned ? (
+              <div className="flex flex-col items-center justify-center space-y-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 p-10 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full border border-rose-500/40 bg-rose-500/15 text-rose-300">
+                  <Ban className="h-6 w-6" />
+                </div>
+                <h3 className="text-base font-black text-rose-200">
+                  {language === "de" ? "Für Kartenvorschläge gesperrt" : "Banned from Card Submissions"}
+                </h3>
+                <p className="max-w-md text-xs text-slate-300">
+                  {language === "de"
+                    ? "Dein Account ist derzeit für das Einreichen neuer Kartenvorschläge gesperrt."
+                    : "Your account is currently banned from submitting new card requests."}
+                </p>
+                {banDurationText && (
+                  <span className="rounded-full border border-rose-500/35 bg-surface-950 px-3 py-1 font-mono text-[11px] font-bold text-rose-200">
+                    {banDurationText}
+                  </span>
+                )}
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_290px]">
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -400,6 +428,7 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
                 )}
               </div>
             </div>
+            )
           ) : (
             <div className="space-y-3 text-xs">
               {(myRequestsQuery.data ?? []).length === 0 ? (

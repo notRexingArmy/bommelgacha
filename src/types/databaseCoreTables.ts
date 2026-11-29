@@ -23,6 +23,7 @@ type SystemConfigRow = {
   pack_regen_seconds: number;
   maintenance_mode: boolean;
   shop_enabled: boolean;
+  latest_app_version?: string | null;
   updated_at: string;
 };
 
@@ -50,6 +51,8 @@ type ProfilesRow = {
   accepting_trades: boolean;
   trade_banned_until: string | null;
   profile_edit_banned_until: string | null;
+  card_request_banned_until?: string | null;
+  is_card_request_permanently_banned?: boolean;
   leaderboard_banned_until: string | null;
   is_leaderboard_permanently_banned: boolean;
   game_banned_until: string | null;

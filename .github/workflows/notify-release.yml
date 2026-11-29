@@ -1,0 +1,27 @@
+name: Notify Players on Release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  notify-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Broadcast release version to online players
+        shell: bash
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ -z "$VITE_SUPABASE_URL" || -z "$SUPABASE_SERVICE_ROLE_KEY" ]]; then
+            echo "Skipping instant Supabase broadcast (SUPABASE_SERVICE_ROLE_KEY secret not set). Clients will still detect the update automatically within 2 minutes."
+            exit 0
+          fi
+          VERSION="${RELEASE_TAG#v}"
+          curl --fail-with-body -sS -X POST "${VITE_SUPABASE_URL}/rest/v1/rpc/announce_app_update" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "{\"p_version\":\"${VERSION}\"}"
