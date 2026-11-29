@@ -105,6 +105,10 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       .on("postgres_changes", { event: "*", schema: "public", table: "card_batches" }, () => {
         scheduleCatalogRefresh();
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "card_requests" }, () => {
+        scheduleInvalidate("admin-card-requests", ["admin-card-requests"], 300);
+        scheduleInvalidate("my-card-requests", ["my-card-requests"], 300);
+      })
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, (payload) => {
         const nextRow = payload.new as Partial<ProfileRecord> | null;
         const targetId = nextRow?.id ?? (payload.old as { id?: string } | null)?.id;

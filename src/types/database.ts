@@ -181,6 +181,7 @@ type DatabaseFunctions = {
       p_custom_border_color: string | null;
       p_is_hidden: boolean;
       p_image_dhash?: string | null;
+      p_custom_style?: Json | null;
     };
     Returns: string;
   };
@@ -303,6 +304,46 @@ type DatabaseFunctions = {
   admin_get_economy_dashboard: {
     Args: Record<string, never>;
     Returns: Json;
+  };
+  admin_set_user_role: {
+    Args: { p_target_user_id: string; p_role: "user" | "helper" };
+    Returns: undefined;
+  };
+  submit_card_request: {
+    Args: {
+      p_name: string;
+      p_suggested_rarity_id: string;
+      p_source_label: string | null;
+      p_description: string | null;
+      p_image_path: string;
+      p_image_hash: string;
+      p_image_dhash?: string | null;
+    };
+    Returns: string;
+  };
+  review_accept_card_request: {
+    Args: {
+      p_request_id: string;
+      p_name: string;
+      p_rarity_id: string;
+      p_rank?: number | null;
+      p_source_label?: string | null;
+      p_description?: string | null;
+      p_image_path?: string | null;
+      p_image_hash?: string | null;
+      p_image_dhash?: string | null;
+      p_custom_border_color?: string | null;
+      p_custom_style?: Json | null;
+      p_review_note?: string | null;
+    };
+    Returns: string;
+  };
+  review_reject_card_request: {
+    Args: {
+      p_request_id: string;
+      p_review_note?: string | null;
+    };
+    Returns: string;
   };
 };
 

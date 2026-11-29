@@ -4,11 +4,97 @@
   100% { background-position: 0% 50%; }
 }
 
-@keyframes lightning-pulse {
-  0%, 100% { box-shadow: 0 0 8px var(--lightning-color), inset 0 0 6px var(--lightning-color); filter: brightness(1); }
-  45% { box-shadow: 0 0 18px var(--lightning-color), inset 0 0 10px var(--lightning-color); filter: brightness(1.25); }
-  50% { filter: brightness(1.55); }
-  55% { filter: brightness(1.05); }
+@keyframes lightning-border-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes lightning-glow-slow {
+  0%, 100% {
+    box-shadow:
+      0 0 10px color-mix(in srgb, var(--lightning-color) 70%, transparent),
+      0 0 22px color-mix(in srgb, var(--lightning-color) 35%, transparent);
+  }
+  42% {
+    box-shadow:
+      0 0 14px color-mix(in srgb, var(--lightning-color) 85%, transparent),
+      0 0 28px color-mix(in srgb, var(--lightning-secondary, #e0f2fe) 45%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 18px var(--lightning-color),
+      0 0 34px color-mix(in srgb, var(--lightning-color) 65%, transparent);
+  }
+  58% {
+    box-shadow:
+      0 0 11px color-mix(in srgb, var(--lightning-color) 70%, transparent),
+      0 0 22px color-mix(in srgb, var(--lightning-color) 35%, transparent);
+  }
+}
+
+@keyframes lightning-arc-travel {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -480; }
+}
+
+@keyframes lightning-arc-travel-rev {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 480; }
+}
+
+@keyframes lightning-bolt-pulse-a {
+  0%, 100% { opacity: 0.14; }
+  35% { opacity: 0.3; }
+  46% { opacity: 0.85; }
+  52% { opacity: 0.42; }
+  58% { opacity: 0.78; }
+  72% { opacity: 0.16; }
+}
+
+@keyframes lightning-bolt-pulse-b {
+  0%, 100% { opacity: 0.12; }
+  22% { opacity: 0.75; }
+  30% { opacity: 0.28; }
+  38% { opacity: 0.82; }
+  52% { opacity: 0.15; }
+  80% { opacity: 0.36; }
+}
+
+@keyframes neon-breathe {
+  0%, 100% {
+    background-position: 0% 50%;
+    box-shadow:
+      0 0 10px color-mix(in srgb, var(--neon-primary) 75%, transparent),
+      0 0 22px color-mix(in srgb, var(--neon-secondary) 45%, transparent);
+  }
+  50% {
+    background-position: 100% 50%;
+    box-shadow:
+      0 0 16px var(--neon-primary),
+      0 0 30px color-mix(in srgb, var(--neon-secondary) 70%, transparent);
+  }
+}
+
+@keyframes fire-flow {
+  0% {
+    background-position: 50% 0%;
+    box-shadow:
+      0 0 12px color-mix(in srgb, var(--fire-primary) 80%, transparent),
+      0 0 24px color-mix(in srgb, var(--fire-secondary) 45%, transparent);
+  }
+  50% {
+    background-position: 50% 100%;
+    box-shadow:
+      0 0 18px var(--fire-primary),
+      0 0 32px color-mix(in srgb, var(--fire-secondary) 65%, transparent);
+  }
+  100% {
+    background-position: 50% 0%;
+    box-shadow:
+      0 0 12px color-mix(in srgb, var(--fire-primary) 80%, transparent),
+      0 0 24px color-mix(in srgb, var(--fire-secondary) 45%, transparent);
+  }
 }
 
 @keyframes metallic-sweep {
@@ -42,8 +128,69 @@
 }
 
 .bg-border-lightning {
-  background: linear-gradient(135deg, var(--lightning-color), #ffffff 48%, var(--lightning-color));
-  animation: lightning-pulse 2.2s ease-in-out infinite;
+  background: linear-gradient(
+    130deg,
+    var(--lightning-color) 0%,
+    var(--lightning-secondary, #e0f2fe) 35%,
+    var(--lightning-color) 65%,
+    color-mix(in srgb, var(--lightning-color) 65%, #0f172a) 100%
+  );
+  background-size: 220% 220%;
+  animation:
+    lightning-border-flow 4.6s ease-in-out infinite,
+    lightning-glow-slow 3.8s ease-in-out infinite;
+}
+
+.border-lightning-inner-fx {
+  background:
+    radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--lightning-color) 24%, transparent), transparent 62%),
+    radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--lightning-color) 14%, transparent), transparent 45%);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--lightning-color) 38%, transparent);
+}
+
+.lightning-arc-path-a {
+  stroke-dasharray: 56 184;
+  animation: lightning-arc-travel 6s linear infinite;
+}
+
+.lightning-arc-path-b {
+  stroke-dasharray: 42 198;
+  animation: lightning-arc-travel-rev 7.5s linear infinite;
+}
+
+.lightning-bolt-a {
+  animation: lightning-bolt-pulse-a 5.2s ease-in-out infinite;
+}
+
+.lightning-bolt-b {
+  animation: lightning-bolt-pulse-b 6.4s ease-in-out infinite;
+}
+
+.bg-border-neon {
+  background: linear-gradient(135deg, var(--neon-primary), var(--neon-secondary), var(--neon-primary));
+  background-size: 260% 260%;
+  animation: neon-breathe 3.6s ease-in-out infinite;
+}
+
+.border-neon-inner-fx {
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--neon-primary) 45%, transparent);
+}
+
+.bg-border-fire {
+  background: linear-gradient(
+    180deg,
+    var(--fire-secondary),
+    var(--fire-primary) 35%,
+    color-mix(in srgb, var(--fire-primary) 65%, #450a0a) 65%,
+    var(--fire-secondary) 100%
+  );
+  background-size: 100% 260%;
+  animation: fire-flow 3.4s ease-in-out infinite;
+}
+
+.border-fire-inner-fx {
+  background: radial-gradient(circle at 50% 100%, color-mix(in srgb, var(--fire-primary) 30%, transparent), transparent 68%);
+  box-shadow: inset 0 -14px 20px color-mix(in srgb, var(--fire-primary) 40%, transparent);
 }
 
 .bg-border-metallic {
@@ -59,7 +206,7 @@
 .finish-holo-overlay {
   overflow: hidden;
   border-radius: inherit;
-  clip-path: inset(0 round 12px);
+  clip-path: inset(0 round 10px);
 }
 
 .finish-holo-overlay::before {
@@ -86,7 +233,7 @@
 .finish-holo-top-sheen {
   overflow: hidden;
   border-radius: inherit;
-  clip-path: inset(0 round 12px);
+  clip-path: inset(0 round 10px);
   mix-blend-mode: screen;
   opacity: 0.62;
 }
@@ -119,7 +266,7 @@
 .finish-glitch-overlay {
   overflow: hidden;
   border-radius: inherit;
-  clip-path: inset(0 round 12px);
+  clip-path: inset(0 round 10px);
 }
 
 .finish-glitch-overlay::before {
@@ -157,7 +304,7 @@
 .finish-glitch-top-sheen {
   overflow: hidden;
   border-radius: inherit;
-  clip-path: inset(0 round 12px);
+  clip-path: inset(0 round 10px);
   mix-blend-mode: screen;
   animation: glitch-flash 2.2s steps(2) infinite;
 }

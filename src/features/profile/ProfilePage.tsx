@@ -157,6 +157,23 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
       return new Date(a.obtained_at).getTime() - new Date(b.obtained_at).getTime();
     })
     .slice(0, 8);
+  const baseFinish = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order)[0];
+  const sortedWishlist = [...(wishlistQuery.data ?? [])]
+    .filter((item) => cardById.has(item.card_id))
+    .sort((a, b) => {
+      const cardA = cardById.get(a.card_id);
+      const cardB = cardById.get(b.card_id);
+      const rankA = cardA?.rank ?? Number.MAX_SAFE_INTEGER;
+      const rankB = cardB?.rank ?? Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+      const rarA = cardA ? (rarityMap.get(cardA.rarity_id)?.sort_order ?? 999) : 999;
+      const rarB = cardB ? (rarityMap.get(cardB.rarity_id)?.sort_order ?? 999) : 999;
+      if (rarA !== rarB) return rarA - rarB;
+      const tierA = a.finish_id ? (finishMap.get(a.finish_id)?.tier_order ?? 0) : -1;
+      const tierB = b.finish_id ? (finishMap.get(b.finish_id)?.tier_order ?? 0) : -1;
+      if (tierA !== tierB) return tierB - tierA;
+      return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+    });
   const joinedDate = new Date(profile.created_at).toLocaleDateString();
 
   return (
@@ -263,6 +280,11 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                 {profile.role === "admin" && (
                   <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
                     <Shield className="h-3 w-3" /> ADMIN
+                  </span>
+                )}
+                {profile.role === "helper" && (
+                  <span className="inline-flex items-center gap-1 rounded bg-cyan-500/15 px-2 py-0.5 text-[11px] font-bold text-cyan-300 ring-1 ring-cyan-400/30">
+                    <Shield className="h-3 w-3" /> HELPER
                   </span>
                 )}
                 {profile.is_invisible && (
@@ -430,10 +452,9 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
-            {(wishlistQuery.data ?? []).map((item) => {
-              const card = catalog.cards.find((c) => c.id === item.card_id);
+            {sortedWishlist.map((item) => {
+              const card = cardById.get(item.card_id);
               const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
-              const baseFinish = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order)[0];
               const finish = item.finish_id ? finishMap.get(item.finish_id) ?? baseFinish : baseFinish;
               if (!card || !rarity || !finish) return null;
               return (

@@ -136,6 +136,16 @@ export const storageService = {
     return path;
   },
 
+  async uploadCardRequestWebp(userId: string, blob: Blob, imageHash: string): Promise<string> {
+    const path = `card-requests/${userId}/${crypto.randomUUID()}_${imageHash}.webp`;
+    const { error } = await getSupabaseClient()
+      .storage
+      .from("card-images")
+      .upload(path, blob, { contentType: "image/webp", upsert: false });
+    if (error) throw error;
+    return path;
+  },
+
   async deleteCardImages(paths: string[]): Promise<void> {
     const unique = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
     if (unique.length === 0) return;

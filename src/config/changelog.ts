@@ -29,14 +29,28 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     version: "1.1.1",
     date: "2026-11-29",
     title: {
-      en: "Minor Update",
-      de: "Kleines Update",
+      en: "Polish, Auto-Updater & Bug Fixes",
+      de: "Feinschliff, Auto-Updater & Bugfixes",
     },
     summary: {
-      en: "Minor update with bug fixes and automatic startup updates.",
-      de: "Kleines Update mit Bugfixes und automatischen Updates beim Start.",
+      en: "Quality-of-life improvements, visual card upgrades, automatic startup updates, and Linux/profile bug fixes.",
+      de: "Komfort-Verbesserungen, optische Karten-Upgrades, automatische Updates beim Start sowie Linux- und Profil-Bugfixes.",
     },
     changes: [
+      {
+        tag: "feature",
+        text: {
+          en: "In-game Card Requests: players can now submit card suggestions with image cropping & live 3D preview, while Admins and Helpers can edit, approve, or decline them with a full acceptance log.",
+          de: "Kartenvorschläge im Spiel: Spieler können jetzt eigene Karten mit Bildzuschnitt & Live-3D-Vorschau einreichen; Admins und Helfer können sie bearbeiten, annehmen oder ablehnen (inkl. vollständigem Annahme-Log).",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "You can now favorite pulled cards immediately via the star button in the bottom-right corner of the pack opening screen.",
+          de: "Gezogene Karten können jetzt direkt über den Stern unten rechts im Pack-Menü favorisiert werden.",
+        },
+      },
       {
         tag: "improvement",
         text: {
@@ -45,17 +59,31 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
         },
       },
       {
-        tag: "fix",
+        tag: "improvement",
         text: {
-          en: "Fixed the Recent Trades section on the home page not displaying your completed trades.",
-          de: "Behebt ein Problem, bei dem die letzten Trades auf der Startseite nicht angezeigt wurden.",
+          en: "Upgraded card visuals with thicker colored borders, larger rank numbers & card names, smooth SVG lightning bolt effects, and per-card custom colors & effects for Special Edition cards.",
+          de: "Karten-Design verbessert: dickere farbige Rahmen, größere Rangnummern & Kartennamen, flüssiger SVG-Blitz-Effekt sowie individuelle Farben & Effekte für Sonderausgabe-Karten.",
         },
       },
       {
         tag: "fix",
         text: {
-          en: "Fixed profile favorite / showcase cards not sorting from rarest to least rare.",
-          de: "Behebt ein Problem, bei dem Favoriten-Karten im Profil nicht von selten nach häufig sortiert wurden.",
+          en: "Fixed Discord OAuth PKCE login failing on Linux AppImage.",
+          de: "Behebt einen Discord-Login-Fehler (PKCE) unter Linux-AppImage.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed profile banner thumbnail wheel-zoom also scrolling the customization menu.",
+          de: "Behebt ein Problem, bei dem das Zoomen des Profil-Banners mit dem Mausrad gleichzeitig das Menü mitscrollte.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed wishlist and favorite showcase cards on profiles to sort from rarest to least rare (left to right).",
+          de: "Wunschlisten- und Favoriten-Karten im Profil werden jetzt von selten nach häufig (links nach rechts) sortiert.",
         },
       },
     ],

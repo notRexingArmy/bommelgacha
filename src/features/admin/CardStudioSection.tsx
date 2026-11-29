@@ -3,6 +3,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Edit3, Save, Search, Trash2, Upload, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
+import {
+  CARD_BORDER_EFFECT_OPTIONS,
+  extractCardCustomStyle,
+  type CardBorderEffectOption,
+} from "@/config/effectRegistries";
 import { computeCardDropProbability } from "@/features/collection/collectionUtils";
 import { useCardImage } from "@/hooks/useCardImage";
 import { adminService } from "@/services/adminService";
@@ -39,6 +44,11 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [sourceLabel, setSourceLabel] = useState("");
   const [description, setDescription] = useState("");
   const [borderColor, setBorderColor] = useState("#38bdf8");
+  const [secondaryBorderColor, setSecondaryBorderColor] = useState("#ffffff");
+  const [customEffectType, setCustomEffectType] = useState<CardBorderEffectOption>("default");
+  const [useCustomBadgeColors, setUseCustomBadgeColors] = useState(false);
+  const [customBadgeBg, setCustomBadgeBg] = useState("#0c2538");
+  const [customBadgeText, setCustomBadgeText] = useState("#7dd3fc");
   const [previewFinishId, setPreviewFinishId] = useState(catalog.finishes[0]?.id ?? "");
   const [chanceMode, setChanceMode] = useState<"default" | "weight" | "exact">("default");
   const [customWeightInput, setCustomWeightInput] = useState("1");
@@ -89,6 +99,11 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     setSourceLabel("");
     setDescription("");
     setBorderColor("#38bdf8");
+    setSecondaryBorderColor("#ffffff");
+    setCustomEffectType("default");
+    setUseCustomBadgeColors(false);
+    setCustomBadgeBg("#0c2538");
+    setCustomBadgeText("#7dd3fc");
     setChanceMode("default");
     setCustomWeightInput("1");
     setExactPctInput("");
@@ -108,7 +123,19 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     setRankInput(String(card.rank));
     setSourceLabel(card.source_label ?? "");
     setDescription(card.description ?? "");
-    setBorderColor(card.custom_border_color ?? "#38bdf8");
+    const existingStyle = extractCardCustomStyle(card);
+    setBorderColor(existingStyle?.primaryColor ?? card.custom_border_color ?? "#38bdf8");
+    setSecondaryBorderColor(existingStyle?.secondaryColor ?? "#ffffff");
+    setCustomEffectType(existingStyle?.effectType ?? "default");
+    if (existingStyle?.badgeBg || existingStyle?.badgeText) {
+      setUseCustomBadgeColors(true);
+      setCustomBadgeBg(existingStyle.badgeBg ?? "#0c2538");
+      setCustomBadgeText(existingStyle.badgeText ?? "#7dd3fc");
+    } else {
+      setUseCustomBadgeColors(false);
+      setCustomBadgeBg("#0c2538");
+      setCustomBadgeText("#7dd3fc");
+    }
     if (card.custom_drop_rate !== null && card.custom_drop_rate !== undefined) {
       setChanceMode("exact");
       setExactPctInput(String(card.custom_drop_rate));
@@ -162,6 +189,20 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         chanceMode === "exact" && exactPctInput.trim() !== ""
           ? Math.max(0, Math.min(100, Number(exactPctInput)))
           : null;
+      const customStylePayload: Record<string, string> = {};
+      if (activeRarity?.allow_per_card_border_color) {
+        if (customEffectType !== "default") {
+          customStylePayload.effectType = customEffectType;
+        }
+        customStylePayload.primaryColor = borderColor;
+        if (secondaryBorderColor) {
+          customStylePayload.secondaryColor = secondaryBorderColor;
+        }
+        if (useCustomBadgeColors) {
+          customStylePayload.badgeBg = customBadgeBg;
+          customStylePayload.badgeText = customBadgeText;
+        }
+      }
       await adminService.upsertCard({
         id: editingCard?.id ?? null,
         name: name.trim(),
@@ -178,6 +219,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         custom_border_color: activeRarity?.allow_per_card_border_color ? borderColor : null,
         is_hidden: editingCard?.is_hidden ?? false,
         image_dhash: normalized?.dhash ?? null,
+        custom_style: activeRarity?.allow_per_card_border_color ? customStylePayload : {},
       });
     },
     onSuccess: () => {
@@ -235,6 +277,18 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const activeRarity = catalog.rarities.find((r) => r.id === rarityId) ?? catalog.rarities[0];
   const activeFinish = catalog.finishes.find((f) => f.id === previewFinishId) ?? catalog.finishes[0];
 
+  const previewCustomStyle: Record<string, string> = activeRarity?.allow_per_card_border_color
+    ? {
+        ...(customEffectType !== "default" ? { effectType: customEffectType } : {}),
+        primaryColor: borderColor,
+        secondaryColor: secondaryBorderColor,
+        ...(useCustomBadgeColors ? { badgeBg: customBadgeBg, badgeText: customBadgeText } : {}),
+      }
+    : {};
+
+  const selectedEffectMeta =
+    CARD_BORDER_EFFECT_OPTIONS.find((opt) => opt.value === customEffectType) ?? CARD_BORDER_EFFECT_OPTIONS[0];
+
   const previewCard: CardRecord = {
     id: editingCard?.id ?? "preview",
     rank: rankInput ? Number(rankInput) : catalog.cards.length + 1,
@@ -259,7 +313,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
     batch_id: null,
     set_id: null,
     audio_path: null,
-    metadata: {},
+    metadata: activeRarity?.allow_per_card_border_color ? { custom_style: previewCustomStyle } : {},
     mint_counter: 0,
     created_at: "",
     updated_at: "",
@@ -377,10 +431,110 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
           </div>
 
           {activeRarity?.allow_per_card_border_color && (
-            <label className="flex items-center gap-3">
-              <span className="text-slate-400">Per-Card Border Color</span>
-              <input type="color" value={borderColor} onChange={(e) => setBorderColor(e.target.value)} className="h-8 w-14 rounded bg-surface-950" />
-            </label>
+            <div className="space-y-3 rounded-xl border border-cyan-500/25 bg-surface-950 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-white">
+                  {language === "de" ? "Individuelle Karten-Farben & Effekte" : "Per-Card Colors & Effects"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cfg = (activeRarity.style_config ?? {}) as Record<string, string | undefined>;
+                    setCustomEffectType("default");
+                    setBorderColor(cfg.defaultColor ?? "#38bdf8");
+                    setSecondaryBorderColor("#ffffff");
+                    setUseCustomBadgeColors(false);
+                    setCustomBadgeBg(cfg.badgeBg ?? "#0c2538");
+                    setCustomBadgeText(cfg.badgeText ?? "#7dd3fc");
+                  }}
+                  className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white"
+                >
+                  {language === "de" ? "Zurücksetzen" : "Reset Default"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="space-y-1">
+                  <span className="text-slate-400">{language === "de" ? "Rahmen-Effekt" : "Border Effect"}</span>
+                  <select
+                    value={customEffectType}
+                    onChange={(e) => setCustomEffectType(e.target.value as CardBorderEffectOption)}
+                    className="w-full rounded-lg border border-white/10 bg-surface-900 px-2.5 py-2 text-white"
+                  >
+                    {CARD_BORDER_EFFECT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {language === "de" ? opt.labelDe : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {selectedEffectMeta.usesPrimary && (
+                  <label className="space-y-1">
+                    <span className="text-slate-400">{language === "de" ? "Primärfarbe" : "Primary Color"}</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={borderColor}
+                        onChange={(e) => setBorderColor(e.target.value)}
+                        className="h-9 w-12 cursor-pointer rounded border border-white/10 bg-surface-900"
+                      />
+                      <span className="font-mono text-[11px] uppercase text-slate-300">{borderColor}</span>
+                    </div>
+                  </label>
+                )}
+
+                {selectedEffectMeta.usesSecondary && (
+                  <label className="space-y-1">
+                    <span className="text-slate-400">{language === "de" ? "Sekundärfarbe" : "Secondary Color"}</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={secondaryBorderColor}
+                        onChange={(e) => setSecondaryBorderColor(e.target.value)}
+                        className="h-9 w-12 cursor-pointer rounded border border-white/10 bg-surface-900"
+                      />
+                      <span className="font-mono text-[11px] uppercase text-slate-300">{secondaryBorderColor}</span>
+                    </div>
+                  </label>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 border-t border-white/[0.06] pt-2.5">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={useCustomBadgeColors}
+                    onChange={(e) => setUseCustomBadgeColors(e.target.checked)}
+                    className="accent-amber-500"
+                  />
+                  <span>{language === "de" ? "Eigene Badge-Farben" : "Custom Badge Colors"}</span>
+                </label>
+
+                {useCustomBadgeColors && (
+                  <>
+                    <label className="flex items-center gap-2 text-slate-400">
+                      <span>{language === "de" ? "Hintergrund" : "Badge Bg"}</span>
+                      <input
+                        type="color"
+                        value={customBadgeBg}
+                        onChange={(e) => setCustomBadgeBg(e.target.value)}
+                        className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-slate-400">
+                      <span>{language === "de" ? "Text" : "Badge Text"}</span>
+                      <input
+                        type="color"
+                        value={customBadgeText}
+                        onChange={(e) => setCustomBadgeText(e.target.value)}
+                        className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
           )}
 
           <label className="block space-y-1">

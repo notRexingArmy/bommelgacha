@@ -42,7 +42,7 @@ type ProfilesRow = {
   banner_gradient_to: string | null;
   banner_position_y: number;
   banner_zoom: number;
-  role: "user" | "admin";
+  role: "user" | "helper" | "admin";
   status: "pending" | "approved" | "rejected";
   bommel_coins: number;
   packs_stored: number;
@@ -195,6 +195,30 @@ type UserStatsRow = {
   updated_at: string;
 };
 
+type CardRequestsRow = {
+  id: string;
+  requester_id: string;
+  name: string;
+  suggested_rarity_id: string;
+  source_label: string | null;
+  description: string | null;
+  image_path: string;
+  image_hash: string;
+  image_dhash: string | null;
+  status: "pending" | "approved" | "rejected";
+  reviewed_by: string | null;
+  reviewed_by_username: string | null;
+  reviewed_by_role: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  accepted_card_id: string | null;
+  accepted_card_name: string | null;
+  accepted_card_rank: number | null;
+  accepted_rarity_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type DatabaseCoreTables = {
   system_config: TableDef<SystemConfigRow, Partial<SystemConfigRow> & { id: number }>;
   profiles: TableDef<ProfilesRow, Partial<ProfilesRow> & { id: string; username: string }>;
@@ -203,6 +227,7 @@ export type DatabaseCoreTables = {
   pack_types: TableDef<PackTypesRow, Partial<PackTypesRow> & { slug: string; name_de: string; name_en: string }>;
   card_batches: TableDef<CardBatchesRow, Partial<CardBatchesRow> & { label: string }>;
   cards: TableDef<CardsRow, Partial<CardsRow> & { rank: number; name: string; rarity_id: string; image_path: string }>;
+  card_requests: TableDef<CardRequestsRow, Partial<CardRequestsRow> & { requester_id: string; name: string; suggested_rarity_id: string; image_path: string }>;
   card_rank_history: TableDef<CardRankHistoryRow, Partial<CardRankHistoryRow> & { card_id: string; old_rank: number; new_rank: number }>;
   user_cards: TableDef<UserCardsRow, Partial<UserCardsRow> & { user_id: string; card_id: string; finish_id: string; mint_number: number }>;
   user_stats: TableDef<UserStatsRow, Partial<UserStatsRow> & { user_id: string }>;

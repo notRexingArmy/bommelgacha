@@ -77,7 +77,14 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
         />
       </div>
 
-      <PackOpenerModal catalog={catalog} userCards={userCards.data ?? []} userId={profile.id} />
+      <PackOpenerModal
+        catalog={catalog}
+        userCards={userCards.data ?? []}
+        userId={profile.id}
+        onToggleFavorite={(userCardId, nextValue) =>
+          toggleFavorite.mutateAsync({ userCardId, nextValue })
+        }
+      />
 
       {detailCard && (
         <CardDetailModal

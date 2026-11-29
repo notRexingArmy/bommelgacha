@@ -157,6 +157,39 @@ export const collectionService = {
     return Array.from(byUser.values()).sort((a, b) => b.totalCopies - a.totalCopies);
   },
 
+  async fetchGloballyCollectedCardIds(): Promise<string[]> {
+    const supabase = getSupabaseClient();
+    const { data: profiles, error: pErr } = await supabase
+      .from("profiles")
+      .select("id, is_invisible")
+      .eq("status", "approved");
+    if (pErr) throw pErr;
+    const visibleIds = new Set(
+      (profiles ?? []).filter((p) => !p.is_invisible).map((p) => p.id),
+    );
+    if (visibleIds.size === 0) return [];
+
+    const collected = new Set<string>();
+    const pageSize = 1000;
+    let from = 0;
+    while (true) {
+      const { data: rows, error } = await supabase
+        .from("user_cards")
+        .select("card_id, user_id")
+        .range(from, from + pageSize - 1);
+      if (error) throw error;
+      if (!rows || rows.length === 0) break;
+      for (const row of rows) {
+        if (visibleIds.has(row.user_id)) {
+          collected.add(row.card_id);
+        }
+      }
+      if (rows.length < pageSize) break;
+      from += pageSize;
+    }
+    return Array.from(collected);
+  },
+
   async fetchCardRankHistory(cardId: string): Promise<CardRankHistoryRecord[]> {
     const { data, error } = await getSupabaseClient()
       .from("card_rank_history")

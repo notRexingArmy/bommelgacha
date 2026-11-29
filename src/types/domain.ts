@@ -10,6 +10,12 @@ export type UserCardRecord = Database["public"]["Tables"]["user_cards"]["Row"];
 export type UserStatsRecord = Database["public"]["Tables"]["user_stats"]["Row"];
 export type ShopItemRecord = Database["public"]["Tables"]["shop_items"]["Row"];
 export type BugReportRecord = Database["public"]["Tables"]["bug_reports"]["Row"];
+export type CardRequestRecord = Database["public"]["Tables"]["card_requests"]["Row"];
+
+export interface CardRequestWithRequester extends CardRequestRecord {
+  requester_username: string;
+  requester_avatar_url: string | null;
+}
 
 export interface CatalogSnapshot {
   catalogVersion: number;

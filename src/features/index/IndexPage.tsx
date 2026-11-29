@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useCollectionData } from "@/hooks/useCollectionData";
+import { collectionService } from "@/services/collectionService";
+import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
 import { IndexFilters, type IndexFilterState } from "./IndexFilters";
 import { OwnersModal } from "./OwnersModal";
@@ -10,6 +14,7 @@ import { VirtualizedIndexTable, type IndexRowData } from "./VirtualizedIndexTabl
 
 export function IndexPage({ profile }: { profile: ProfileRecord }) {
   const { t } = useTranslation();
+  const setCardRequestModalOpen = useUiStore((s) => s.setCardRequestModalOpen);
   const catalogQuery = useCatalog();
   const { userCards, pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profile.id);
 
@@ -22,6 +27,18 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
   });
   const [detailCard, setDetailCard] = useState<CardRecord | null>(null);
   const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
+
+  const globalCollectedQuery = useQuery({
+    queryKey: ["global-collected-card-ids"],
+    queryFn: () => collectionService.fetchGloballyCollectedCardIds(),
+    enabled: filters.sortBy === "rarest_collected",
+    staleTime: 1000 * 60,
+  });
+
+  const globalCollectedSet = useMemo(
+    () => new Set(globalCollectedQuery.data ?? []),
+    [globalCollectedQuery.data],
+  );
 
   const catalog = catalogQuery.data;
 
@@ -66,6 +83,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
             : (row.ownedFinishes[filters.variantFilter] ?? 0) > 0;
         if (filters.ownership === "owned" && !ownsMatching) return false;
         if (filters.ownership === "missing" && ownsMatching) return false;
+        if (filters.sortBy === "rarest_collected" && !globalCollectedSet.has(row.card.id)) return false;
         if (filters.variantFilter !== "all" && filters.ownership === "all" && !ownsMatching) return false;
         return true;
       })
@@ -74,7 +92,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
         if (filters.sortBy === "name_asc") return a.card.name.localeCompare(b.card.name);
         return a.card.rank - b.card.rank;
       });
-  }, [catalog, userCards.data, filters]);
+  }, [catalog, userCards.data, filters, globalCollectedSet]);
 
   if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
 
@@ -82,11 +100,21 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
 
   return (
     <div className="w-full space-y-4 px-6 py-5">
-      <div>
-        <h1 className="text-2xl font-black tracking-tight text-white">{t("index.title")}</h1>
-        <p className="mt-0.5 text-xs text-slate-400">
-          {t("index.subtitle", { count: visibleCount, version: catalog.catalogVersion })}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black tracking-tight text-white">{t("index.title")}</h1>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {t("index.subtitle", { count: visibleCount, version: catalog.catalogVersion })}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCardRequestModalOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3.5 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-500/25"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {t("menu.requestCard")}
+        </button>
       </div>
 
       <IndexFilters

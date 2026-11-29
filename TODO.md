@@ -6,6 +6,8 @@
 
 ## KNOWN BUGS / CHANGES NEEDED
 
+- add a bommel picture at the bottom left of bommel finishes
+
 
 ## Roadmap
 
@@ -25,6 +27,10 @@
 - [ ] Add optional per-card audio clips (`cards.audio_path`) playback in `CardDetailModal`.
 - [ ] Daily/Weekly Quests
 - [ ] Live events (e.g. 2× HOLO weekend) with an active event banner on the Home screen.
+- [x] Option to add cards ingame, request cards
+  - admin has to confirm it, can change aspects of it still, like name, rarity etc (make a Helper Role that can access this as well, but it logs accepted cards, when they were accepted and by whom)
+- [ ] Rare Pulls webhook for discord
+
 
 ### v1.3 — Minigames & Community Submissions
 - [ ] Daily **"Guess the Card"**:

@@ -38,7 +38,23 @@ function DraggableCardBanner({
   const { t } = useTranslation();
   const { src } = useCardImage(card);
   const [dragging, setDragging] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const dragRef = useRef({ active: false, startY: 0, startPos: 50 });
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.deltaY < 0 ? 10 : -10;
+      onChangeZoom(Math.max(100, Math.min(250, zoomRef.current + step)));
+    };
+    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onNativeWheel);
+  }, [onChangeZoom]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -78,19 +94,13 @@ function DraggableCardBanner({
     setDragging(true);
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const step = e.deltaY < 0 ? 10 : -10;
-    onChangeZoom(Math.max(100, Math.min(250, zoom + step)));
-  };
-
   const scale = Math.max(100, Math.min(250, zoom || 100)) / 100;
 
   return (
     <div
+      ref={containerRef}
       onPointerDown={handlePointerDown}
-      onWheel={handleWheel}
-      className={`group relative h-full w-full select-none touch-none overflow-hidden ${
+      className={`group relative h-full w-full select-none touch-none overflow-hidden overscroll-contain ${
         dragging ? "cursor-grabbing" : "cursor-ns-resize"
       }`}
     >

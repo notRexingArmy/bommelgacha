@@ -20,6 +20,7 @@ export interface CardFaceProps {
   inPendingTrade?: boolean;
   isUndiscovered?: boolean;
   compact?: boolean;
+  alwaysShowFavorite?: boolean;
   onClick?: () => void;
   onSourceClick?: () => void;
   onToggleFavorite?: () => void;
@@ -37,6 +38,7 @@ export const CardFace = memo(function CardFace({
   inPendingTrade = false,
   isUndiscovered = false,
   compact = false,
+  alwaysShowFavorite = false,
   onClick,
   onSourceClick,
   onToggleFavorite,
@@ -58,7 +60,9 @@ export const CardFace = memo(function CardFace({
     <div
       ref={ref}
       onClick={onClick}
-      className={`group relative aspect-[5/7] w-full rounded-[15px] p-[3px] transition duration-200 ${
+      className={`group relative aspect-[5/7] w-full rounded-[16px] ${
+        compact ? "p-[5px]" : "p-[6px]"
+      } transition duration-200 ${
         onClick ? "cursor-pointer hover:-translate-y-0.5" : ""
       } ${
         isUndiscovered
@@ -68,14 +72,85 @@ export const CardFace = memo(function CardFace({
       style={isUndiscovered ? undefined : border.style}
     >
       <div
-        className={`relative flex h-full flex-col overflow-hidden rounded-[12px] bg-[#17181f] ${
+        className={`relative flex h-full flex-col overflow-hidden rounded-[10px] bg-[#17181f] ${
           compact ? "p-2.5" : "p-3"
         }`}
-        style={{ contain: "layout style", isolation: "isolate", clipPath: "inset(0 round 12px)" }}
+        style={{ contain: "layout style", isolation: "isolate", clipPath: "inset(0 round 10px)" }}
       >
+        {!isUndiscovered && border.innerFxClassName && (
+          <div
+            className={`pointer-events-none absolute inset-0 z-[15] rounded-[10px] ${border.innerFxClassName}`}
+            style={border.innerFxStyle}
+          />
+        )}
+
+        {!isUndiscovered && border.isLightning && (
+          <svg
+            viewBox="0 0 200 280"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[16] h-full w-full"
+          >
+            <g fill="none" strokeLinecap="round">
+              <rect
+                x="1.5"
+                y="1.5"
+                width="197"
+                height="277"
+                rx="9"
+                ry="9"
+                pathLength={480}
+                stroke={border.lightningPrimary ?? "#38bdf8"}
+                strokeWidth="3.2"
+                strokeOpacity="0.6"
+                className="lightning-arc-path-a"
+              />
+              <rect
+                x="1.5"
+                y="1.5"
+                width="197"
+                height="277"
+                rx="9"
+                ry="9"
+                pathLength={480}
+                stroke={border.lightningSecondary ?? "#e0f2fe"}
+                strokeWidth="1.2"
+                strokeOpacity="0.95"
+                className="lightning-arc-path-a"
+              />
+              <rect
+                x="1.5"
+                y="1.5"
+                width="197"
+                height="277"
+                rx="9"
+                ry="9"
+                pathLength={480}
+                stroke={border.lightningPrimary ?? "#38bdf8"}
+                strokeWidth="2.6"
+                strokeOpacity="0.45"
+                className="lightning-arc-path-b"
+              />
+              <rect
+                x="1.5"
+                y="1.5"
+                width="197"
+                height="277"
+                rx="9"
+                ry="9"
+                pathLength={480}
+                stroke="#ffffff"
+                strokeWidth="0.9"
+                strokeOpacity="0.9"
+                className="lightning-arc-path-b"
+              />
+            </g>
+          </svg>
+        )}
+
         {finishFx.overlayClassName && (
           <div
-            className={`pointer-events-none absolute inset-0 z-10 rounded-[12px] ${finishFx.overlayClassName}`}
+            className={`pointer-events-none absolute inset-0 z-10 rounded-[10px] ${finishFx.overlayClassName}`}
             style={
               isUndiscovered
                 ? { ...finishFx.overlayStyle, opacity: 0.25 }
@@ -87,7 +162,7 @@ export const CardFace = memo(function CardFace({
         {finishFx.overlayImage && (
           finishFx.overlayFit === "tile" ? (
             <div
-              className="pointer-events-none absolute inset-0 z-[12] rounded-[12px]"
+              className="pointer-events-none absolute inset-0 z-[12] rounded-[10px]"
               style={{
                 backgroundImage: `url(${finishFx.overlayImage})`,
                 backgroundRepeat: "repeat",
@@ -102,7 +177,7 @@ export const CardFace = memo(function CardFace({
               alt=""
               decoding="async"
               draggable={false}
-              className={`pointer-events-none absolute inset-0 z-[12] h-full w-full rounded-[12px] ${
+              className={`pointer-events-none absolute inset-0 z-[12] h-full w-full rounded-[10px] ${
                 finishFx.overlayFit === "contain" ? "object-contain p-2" : "object-cover"
               }`}
               style={{
@@ -115,14 +190,16 @@ export const CardFace = memo(function CardFace({
 
         {!isUndiscovered && finishFx.topSheenClassName && (
           <div
-            className={`pointer-events-none absolute inset-0 z-30 rounded-[12px] ${finishFx.topSheenClassName}`}
+            className={`pointer-events-none absolute inset-0 z-30 rounded-[10px] ${finishFx.topSheenClassName}`}
             style={finishFx.overlayStyle}
           />
         )}
 
-        <div className="relative z-20 mb-2 flex items-center justify-between gap-2">
+        <div className="relative z-20 mb-1.5 flex items-center justify-between gap-2">
           <span
-            className={`font-mono text-base font-black tracking-tight ${
+            className={`font-mono font-black leading-none tracking-tight ${
+              compact ? "text-lg" : "text-xl"
+            } ${
               isUndiscovered
                 ? "text-slate-400"
                 : hasIntenseFinish
@@ -164,9 +241,11 @@ export const CardFace = memo(function CardFace({
           )}
         </div>
 
-        <div className="relative z-20 mt-3 flex-1">
+        <div className="relative z-20 mt-2.5 flex-1">
           <h3
-            className={`line-clamp-2 text-sm font-extrabold leading-snug ${
+            className={`line-clamp-2 font-black leading-tight ${
+              compact ? "text-[15px]" : "text-base"
+            } ${
               isUndiscovered
                 ? "text-slate-400"
                 : hasIntenseFinish
@@ -253,7 +332,9 @@ export const CardFace = memo(function CardFace({
                   className={`flex h-7 w-7 items-center justify-center rounded-full border transition ${
                     isFavorite
                       ? "border-amber-400/80 bg-black/80 text-amber-400 opacity-100 shadow-sm"
-                      : "border-white/15 bg-black/55 text-slate-400 opacity-0 hover:border-amber-400/50 hover:text-amber-300 group-hover:opacity-100"
+                      : alwaysShowFavorite
+                        ? "border-white/25 bg-black/65 text-slate-300 opacity-85 hover:border-amber-400/70 hover:text-amber-300 hover:opacity-100"
+                        : "border-white/15 bg-black/55 text-slate-400 opacity-0 hover:border-amber-400/50 hover:text-amber-300 group-hover:opacity-100"
                   }`}
                 >
                   <Star className={`h-3.5 w-3.5 ${isFavorite ? "fill-amber-400" : ""}`} />

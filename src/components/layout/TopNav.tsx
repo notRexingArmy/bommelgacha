@@ -31,7 +31,8 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     staleTime: 1000 * 30,
   });
 
-  const tabs: NavTab[] = profile.role === "admin" ? [...BASE_TABS, "admin"] : BASE_TABS;
+  const tabs: NavTab[] =
+    profile.role === "admin" || profile.role === "helper" ? [...BASE_TABS, "admin"] : BASE_TABS;
   const packsStored = packStatus.data?.packs_stored ?? profile.packs_stored;
   const packCap = packStatus.data?.pack_cap ?? 10;
 
@@ -87,7 +88,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
                       : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
                   }`}
                 >
-                  {t(`nav.${tab}`)}
+                  {tab === "admin" && profile.role === "helper" ? t("nav.helper") : t(`nav.${tab}`)}
                 </button>
               );
             })}

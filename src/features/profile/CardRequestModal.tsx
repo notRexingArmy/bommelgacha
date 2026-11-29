@@ -1,0 +1,463 @@
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, Clock, Send, Sparkles, Upload, X, XCircle } from "lucide-react";
+import { Card3DViewer } from "@/components/card/Card3DViewer";
+import { findUploadDuplicates } from "@/features/admin/duplicateCheckUtils";
+import {
+  filenameToCardName,
+  normalizeCardImage,
+} from "@/features/admin/imagePipeline";
+import { useCatalog } from "@/hooks/useCatalog";
+import { cardRequestService } from "@/services/cardRequestService";
+import { storageService } from "@/services/storageService";
+import { useToastStore } from "@/stores/toastStore";
+import { useUiStore } from "@/stores/uiStore";
+import type { CardRecord, ProfileRecord } from "@/types/domain";
+
+function SignedRequestThumb({ imagePath, alt }: { imagePath: string; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void storageService
+      .createSignedCardUrl(imagePath, 600)
+      .then((signed) => {
+        if (active) setUrl(signed);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [imagePath]);
+
+  return (
+    <div className="aspect-video w-28 shrink-0 overflow-hidden rounded-lg bg-surface-900 ring-1 ring-white/10">
+      {url ? (
+        <img src={url} alt={alt} className="h-full w-full object-cover" />
+      ) : (
+        <div className="h-full w-full animate-pulse bg-surface-800" />
+      )}
+    </div>
+  );
+}
+
+export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
+  const open = useUiStore((s) => s.cardRequestModalOpen);
+  const setOpen = useUiStore((s) => s.setCardRequestModalOpen);
+  const language = useUiStore((s) => s.language);
+  const pushToast = useToastStore((s) => s.push);
+  const queryClient = useQueryClient();
+  const catalogQuery = useCatalog();
+  const catalog = catalogQuery.data;
+
+  const [tab, setTab] = useState<"submit" | "mine">("submit");
+  const [name, setName] = useState("");
+  const [suggestedRarityId, setSuggestedRarityId] = useState("");
+  const [sourceLabel, setSourceLabel] = useState(profile.username);
+
+  const [rawFile, setRawFile] = useState<File | null>(null);
+  const [normalized, setNormalized] = useState<{
+    blob: Blob;
+    previewUrl: string;
+    hash: string;
+    dhash: string;
+  } | null>(null);
+
+  const activeRarities = useMemo(
+    () => (catalog?.rarities ?? []).filter((r) => r.is_active).sort((a, b) => a.sort_order - b.sort_order),
+    [catalog?.rarities],
+  );
+
+  useEffect(() => {
+    if (!suggestedRarityId && activeRarities.length > 0) {
+      const common = activeRarities.find((r) => r.slug === "common") ?? activeRarities[activeRarities.length - 1];
+      setSuggestedRarityId(common.id);
+    }
+  }, [activeRarities, suggestedRarityId]);
+
+  useEffect(() => {
+    if (!rawFile) return;
+    let active = true;
+    void normalizeCardImage(rawFile, { fitMode: "blur-contain" }).then((res) => {
+      if (active) {
+        setNormalized({
+          blob: res.blob,
+          previewUrl: res.previewUrl,
+          hash: res.imageHash,
+          dhash: res.imageDHash,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [rawFile]);
+
+  const myRequestsQuery = useQuery({
+    queryKey: ["my-card-requests", profile.id],
+    queryFn: () => cardRequestService.listMyRequests(profile.id),
+    enabled: open,
+    staleTime: 1000 * 15,
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: async () => {
+      if (!name.trim()) throw new Error(language === "de" ? "Kartenname erforderlich" : "Card name is required");
+      if (!suggestedRarityId) throw new Error(language === "de" ? "Seltenheit auswählen" : "Please choose a rarity");
+      if (!normalized) throw new Error(language === "de" ? "Bitte ein Bild hochladen" : "Please upload an image");
+      await cardRequestService.submitRequest({
+        userId: profile.id,
+        name: name.trim(),
+        suggestedRarityId,
+        sourceLabel: sourceLabel.trim() || profile.username,
+        description: null,
+        blob: normalized.blob,
+        imageHash: normalized.hash,
+        imageDHash: normalized.dhash,
+      });
+    },
+    onSuccess: () => {
+      pushToast(
+        language === "de"
+          ? "Kartenvorschlag eingereicht! Ein Admin oder Helfer prüft ihn bald."
+          : "Card request submitted! An admin or helper will review it soon.",
+        "success",
+      );
+      setName("");
+      setSourceLabel(profile.username);
+      setRawFile(null);
+      setNormalized(null);
+      void queryClient.invalidateQueries({ queryKey: ["my-card-requests", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-card-requests"] });
+      setTab("mine");
+    },
+  });
+
+  const duplicateMatches = useMemo(() => {
+    if (!catalog || (!normalized && !name.trim())) return [];
+    return findUploadDuplicates(
+      {
+        imageHash: normalized?.hash ?? null,
+        imageDHash: normalized?.dhash ?? null,
+        name: name.trim() || null,
+      },
+      catalog.cards,
+    );
+  }, [catalog, normalized, name]);
+
+  if (!open || !catalog) return null;
+
+  const rarityMap = new Map(catalog.rarities.map((r) => [r.id, r]));
+  const selectedRarity = rarityMap.get(suggestedRarityId) ?? activeRarities[0];
+  const baseFinish = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order)[0];
+
+  const handleFilePick = (file: File | undefined) => {
+    if (!file) return;
+    setRawFile(file);
+    if (!name.trim()) setName(filenameToCardName(file.name));
+  };
+
+  const previewCard: CardRecord = {
+    id: "request-preview",
+    rank: catalog.cards.length + 1,
+    name: name.trim() || (language === "de" ? "Dein Kartenname" : "Your Card Name"),
+    rarity_id: selectedRarity?.id ?? "",
+    source_user_id: profile.id,
+    source_label: sourceLabel.trim() || profile.username,
+    description: null,
+    image_path: normalized?.previewUrl ?? "",
+    image_hash: normalized?.hash ?? "preview",
+    custom_drop_weight: null,
+    custom_drop_rate: null,
+    custom_dismantle_coins: null,
+    custom_point_value: null,
+    custom_border_color: null,
+    is_hidden: false,
+    status: "active",
+    batch_id: null,
+    set_id: null,
+    audio_path: null,
+    metadata: {},
+    mint_counter: 0,
+    created_at: "",
+    updated_at: "",
+  };
+
+  const pendingCount = (myRequestsQuery.data ?? []).filter((r) => r.status === "pending").length;
+
+  return createPortal(
+    <div
+      onClick={() => setOpen(false)}
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14151b] shadow-2xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="text-lg font-black text-white">
+                {language === "de" ? "Karte vorschlagen" : "Request a Card"}
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                {language === "de"
+                  ? "Schlage eine neue Karte vor – Admins oder Helfer können sie prüfen, anpassen und ins Spiel aufnehmen."
+                  : "Suggest a new card — admins or helpers will review, adjust if needed, and add it to the game."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-xl border border-white/10 bg-surface-950 p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setTab("submit")}
+                className={`rounded-lg px-3 py-1 font-bold transition ${
+                  tab === "submit" ? "bg-amber-500 text-surface-950" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {language === "de" ? "Neu vorschlagen" : "New Request"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("mine")}
+                className={`rounded-lg px-3 py-1 font-bold transition ${
+                  tab === "mine" ? "bg-amber-500 text-surface-950" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {language === "de" ? "Meine Vorschläge" : "My Requests"}
+                {(myRequestsQuery.data?.length ?? 0) > 0 && (
+                  <span className="ml-1.5 font-mono text-[10px] opacity-80">
+                    ({myRequestsQuery.data?.length})
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-300 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="bommel-scroll flex-1 overflow-y-auto p-6">
+          {tab === "submit" ? (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_290px]">
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="text-slate-400">{language === "de" ? "Kartenname *" : "Card Name *"}</span>
+                    <input
+                      value={name}
+                      maxLength={80}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={language === "de" ? "z. B. Bommel im Urlaub" : "e.g. Bommel on Vacation"}
+                      className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-slate-400">
+                      {language === "de" ? "Vorgeschlagene Seltenheit" : "Suggested Rarity"}
+                    </span>
+                    <select
+                      value={suggestedRarityId}
+                      onChange={(e) => setSuggestedRarityId(e.target.value)}
+                      className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+                    >
+                      {activeRarities.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {language === "de" ? r.name_de : r.name_en}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-slate-400">
+                      {language === "de" ? "Quelle / Ersteller-Label" : "Source / Credit Label"}
+                    </span>
+                    <input
+                      value={sourceLabel}
+                      maxLength={60}
+                      onChange={(e) => setSourceLabel(e.target.value)}
+                      className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-surface-800 px-3 py-2 font-semibold text-white hover:bg-surface-700">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>
+                        {rawFile
+                          ? language === "de"
+                            ? "Bild ersetzen"
+                            : "Replace Image"
+                          : language === "de"
+                            ? "Bild auswählen *"
+                            : "Choose Image *"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleFilePick(e.target.files?.[0])}
+                      />
+                    </label>
+
+                    <span className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                      640×360 · blur-contain
+                    </span>
+                  </div>
+
+                  {duplicateMatches.length > 0 && (
+                    <div className="rounded-xl border border-amber-500/45 bg-amber-500/10 p-3 text-[11px] text-amber-100">
+                      <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {language === "de"
+                            ? "Hinweis: Eine sehr ähnliche Karte existiert möglicherweise schon:"
+                            : "Heads up: A very similar card may already exist:"}
+                        </span>
+                      </div>
+                      <ul className="mt-1 space-y-0.5 text-slate-200">
+                        {duplicateMatches.slice(0, 3).map((m) => (
+                          <li key={m.card.id}>
+                            #{m.card.rank} {m.card.name}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                {pendingCount >= 10 && (
+                  <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-amber-200">
+                    {language === "de"
+                      ? "Du hast bereits 10 offene Vorschläge. Bitte warte, bis sie geprüft wurden."
+                      : "You already have 10 pending requests. Please wait for review before submitting more."}
+                  </p>
+                )}
+
+                {submitMutation.error && (
+                  <p className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-rose-200">
+                    {submitMutation.error.message}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={submitMutation.isPending || !name.trim() || !normalized || pendingCount >= 10}
+                  onClick={() => submitMutation.mutate()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-extrabold text-surface-950 hover:bg-amber-400 disabled:opacity-45"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {submitMutation.isPending
+                    ? language === "de"
+                      ? "Wird eingereicht..."
+                      : "Submitting..."
+                    : language === "de"
+                      ? "Vorschlag einreichen"
+                      : "Submit Card Request"}
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center space-y-2 rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  {language === "de" ? "Live-Vorschau" : "Live Preview"}
+                </span>
+                {selectedRarity && baseFinish && (
+                  <Card3DViewer card={previewCard} rarity={selectedRarity} finish={baseFinish} />
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              {(myRequestsQuery.data ?? []).length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-10 text-center text-slate-400">
+                  {language === "de"
+                    ? "Du hast noch keine Karten vorgeschlagen."
+                    : "You haven't requested any cards yet."}
+                </div>
+              ) : (
+                (myRequestsQuery.data ?? []).map((req) => {
+                  const rarity = rarityMap.get(req.accepted_rarity_id ?? req.suggested_rarity_id);
+                  return (
+                    <div
+                      key={req.id}
+                      className="flex flex-wrap items-center gap-4 rounded-xl border border-white/[0.08] bg-surface-900 p-3.5"
+                    >
+                      <SignedRequestThumb imagePath={req.image_path} alt={req.name} />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-white">
+                            {req.accepted_card_rank ? `#${req.accepted_card_rank} ` : ""}
+                            {req.accepted_card_name ?? req.name}
+                          </span>
+                          {rarity && (
+                            <span className="rounded bg-surface-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-300">
+                              {language === "de" ? rarity.name_de : rarity.name_en}
+                            </span>
+                          )}
+                          {req.status === "pending" && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              <Clock className="h-3 w-3" />
+                              {language === "de" ? "Ausstehend" : "Pending"}
+                            </span>
+                          )}
+                          {req.status === "approved" && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              {language === "de" ? "Angenommen" : "Accepted"}
+                            </span>
+                          )}
+                          {req.status === "rejected" && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-bold text-rose-300">
+                              <XCircle className="h-3 w-3" />
+                              {language === "de" ? "Abgelehnt" : "Declined"}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          {new Date(req.created_at).toLocaleString()}
+                          {req.reviewed_by_username && req.reviewed_at && (
+                            <>
+                              {" · "}
+                              {req.status === "approved"
+                                ? language === "de"
+                                  ? `Angenommen von ${req.reviewed_by_username}`
+                                  : `Accepted by ${req.reviewed_by_username}`
+                                : language === "de"
+                                  ? `Geprüft von ${req.reviewed_by_username}`
+                                  : `Reviewed by ${req.reviewed_by_username}`}{" "}
+                              ({new Date(req.reviewed_at).toLocaleString()})
+                            </>
+                          )}
+                        </p>
+                        {req.review_note && (
+                          <p className="rounded-lg bg-surface-950/80 px-2.5 py-1 text-[11px] text-slate-300">
+                            {req.review_note}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

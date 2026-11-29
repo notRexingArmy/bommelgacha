@@ -1,3 +1,4 @@
+pub mod auth_store;
 pub mod cache_crypto;
 
 use serde::Serialize;
@@ -160,13 +161,19 @@ fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
                         continue;
                     }
                     let request = String::from_utf8_lossy(&buf[..bytes_read]);
-                    let path = request
+                    let mut req_parts = request
                         .lines()
                         .next()
-                        .and_then(|line| line.split_whitespace().nth(1))
-                        .unwrap_or("");
+                        .unwrap_or("")
+                        .split_whitespace();
+                    let method = req_parts.next().unwrap_or("");
+                    let path = req_parts.next().unwrap_or("");
 
-                    if path.starts_with("/auth/callback") && path.len() <= 2048 {
+                    if method == "GET"
+                        && path.starts_with("/auth/callback")
+                        && path.len() <= 2048
+                        && (path.contains("code=") || path.contains("error="))
+                    {
                         let body = "<!doctype html><html><body style=\"font-family:system-ui;background:#0f1117;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2>Signed in to Bommel Gacha</h2><p>You can close this tab and return to the app.</p></div></body></html>";
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -208,7 +215,12 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+                for arg in args {
+                    if arg.starts_with("bommelgacha://") {
+                        let _ = app.emit("auth-callback", arg);
+                    }
+                }
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.unminimize();
                     let _ = window.set_focus();
@@ -229,6 +241,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_oauth_loopback,
             pick_import_folder,
+            auth_store::auth_storage_get,
+            auth_store::auth_storage_set,
+            auth_store::auth_storage_remove,
             cache_crypto::init_encrypted_cache,
             cache_crypto::write_encrypted_cache_image,
             cache_crypto::clear_encrypted_cache

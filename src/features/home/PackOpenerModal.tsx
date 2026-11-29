@@ -3,13 +3,15 @@ import { createPortal } from "react-dom";
 import { Check, ChevronRight, FastForward, Scissors, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { extractCardCustomStyle } from "@/config/effectRegistries";
 import { getPackAnimationCssVars, PACK_ANIMATION_CONFIG, scaledPackMs } from "@/config/packAnimationConfig";
 import { formatCopyBadge } from "@/features/collection/copyBadgeUtils";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { soundService } from "@/services/soundService";
 import { usePackSessionStore } from "@/stores/packSessionStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { CatalogSnapshot, FinishVariantRecord, RarityRecord, UserCardRecord } from "@/types/domain";
+import type { CardRecord, CatalogSnapshot, FinishVariantRecord, RarityRecord, UserCardRecord } from "@/types/domain";
 import "./packReveal.css";
 
 function resolveNewBadgeText(
@@ -33,8 +35,13 @@ function resolveNewBadgeText(
   return null;
 }
 
-function rarityAccentColor(rarity: RarityRecord): string {
+function rarityAccentColor(rarity: RarityRecord, card?: CardRecord): string {
   const cfg = (rarity.style_config ?? {}) as Record<string, unknown>;
+  if (rarity.allow_per_card_border_color) {
+    const custom = extractCardCustomStyle(card);
+    if (custom?.primaryColor) return custom.primaryColor;
+    if (card?.custom_border_color) return card.custom_border_color;
+  }
   if (rarity.border_effect_type === "rainbow_animated") return "#f472b6";
   if (rarity.border_effect_type === "lightning") return String(cfg.defaultColor ?? "#38bdf8");
   if (rarity.border_effect_type === "gradient_vertical") return "#fb923c";
@@ -46,12 +53,15 @@ export function PackOpenerModal({
   catalog,
   userCards = [],
   userId,
+  onToggleFavorite,
 }: {
   catalog: CatalogSnapshot;
   userCards?: UserCardRecord[];
   userId?: string;
+  onToggleFavorite?: (userCardId: string, nextValue: boolean) => Promise<void> | void;
 }) {
   const { t } = useTranslation();
+  const pushToast = useToastStore((s) => s.push);
   const { equipped } = useEquippedCosmetics(userId);
   const packSkin = equipped.packWrapper;
   const cardBackSkin = equipped.cardBack;
@@ -68,6 +78,7 @@ export function PackOpenerModal({
   const [spotlightIndex, setSpotlightIndex] = useState(0);
   const [flippedIndices, setFlippedIndices] = useState<number[]>([]);
   const [specialBanner, setSpecialBanner] = useState(false);
+  const [localFavMap, setLocalFavMap] = useState<Record<string, boolean>>({});
 
   const sliceDragRef = useRef<{ active: boolean; startX: number; width: number }>({
     active: false,
@@ -78,6 +89,23 @@ export function PackOpenerModal({
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
   const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
+  const userCardById = useMemo(() => new Map(userCards.map((uc) => [uc.id, uc])), [userCards]);
+
+  const isCopyFavorited = (userCardId: string): boolean => {
+    if (userCardId in localFavMap) return localFavMap[userCardId];
+    return userCardById.get(userCardId)?.is_favorite ?? false;
+  };
+
+  const handleToggleFavorite = (userCardId: string) => {
+    if (!onToggleFavorite) return;
+    const prev = isCopyFavorited(userCardId);
+    const next = !prev;
+    setLocalFavMap((m) => ({ ...m, [userCardId]: next }));
+    void Promise.resolve(onToggleFavorite(userCardId, next)).catch((err: unknown) => {
+      setLocalFavMap((m) => ({ ...m, [userCardId]: prev }));
+      pushToast(err instanceof Error ? err.message : "Failed to update favorite", "error");
+    });
+  };
 
   const combinedCopiesByCardId = useMemo(() => {
     const byId = new Map<string, Pick<UserCardRecord, "id" | "card_id" | "finish_id">>();
@@ -154,6 +182,7 @@ export function PackOpenerModal({
     setSpotlightIndex(0);
     setCutProgress(0);
     setFlippedIndices([]);
+    setLocalFavMap({});
 
     if (snap.reducedMotion) {
       setFlippedIndices(Array.from({ length: snap.pullCount }, (_, i) => i));
@@ -291,7 +320,7 @@ export function PackOpenerModal({
   const spotCard = activeSpotlight ? cardMap.get(activeSpotlight.card_id) : undefined;
   const spotRarity = activeSpotlight ? rarityMap.get(activeSpotlight.rarity_id) : undefined;
   const spotFinish = activeSpotlight ? finishMap.get(activeSpotlight.finish_id) : undefined;
-  const spotAccent = spotRarity ? rarityAccentColor(spotRarity) : "#f59e0b";
+  const spotAccent = spotRarity ? rarityAccentColor(spotRarity, spotCard) : "#f59e0b";
 
   const nextUnflippedIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
 
@@ -477,6 +506,13 @@ export function PackOpenerModal({
                 card={spotCard}
                 rarity={spotRarity}
                 finish={spotFinish}
+                isFavorite={activeSpotlight ? isCopyFavorited(activeSpotlight.user_card_id) : false}
+                alwaysShowFavorite
+                onToggleFavorite={
+                  activeSpotlight && onToggleFavorite
+                    ? () => handleToggleFavorite(activeSpotlight.user_card_id)
+                    : undefined
+                }
                 copyBadgeText={formatCopyBadge(
                   combinedCopiesByCardId.get(spotCard.id) ?? [],
                   catalog.finishes,
@@ -529,7 +565,7 @@ export function PackOpenerModal({
                     <span>{t("packReveal.bestPull")}</span>
                     <span
                       className="font-mono text-[11px] font-black uppercase"
-                      style={{ color: rarityAccentColor(bestRarity) }}
+                      style={{ color: rarityAccentColor(bestRarity, bestCard) }}
                     >
                       {language === "de" ? bestRarity.name_de : bestRarity.name_en}
                     </span>
@@ -632,7 +668,19 @@ export function PackOpenerModal({
                                 pointerEvents: isFlipped ? "auto" : "none",
                               }}
                             >
-                              <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={dupeBadge} />
+                              <CardFace
+                                card={card}
+                                rarity={rarity}
+                                finish={finish}
+                                copyBadgeText={dupeBadge}
+                                isFavorite={isCopyFavorited(pull.user_card_id)}
+                                alwaysShowFavorite
+                                onToggleFavorite={
+                                  isFlipped && onToggleFavorite
+                                    ? () => handleToggleFavorite(pull.user_card_id)
+                                    : undefined
+                                }
+                              />
                             </div>
 
                             <div
@@ -731,7 +779,18 @@ export function PackOpenerModal({
                             )}
                           </div>
                         )}
-                        <CardFace card={card} rarity={rarity} finish={finish} copyBadgeText={badge} compact />
+                        <CardFace
+                          card={card}
+                          rarity={rarity}
+                          finish={finish}
+                          copyBadgeText={badge}
+                          compact
+                          isFavorite={isCopyFavorited(pull.user_card_id)}
+                          alwaysShowFavorite
+                          onToggleFavorite={
+                            onToggleFavorite ? () => handleToggleFavorite(pull.user_card_id) : undefined
+                          }
+                        />
                       </div>
                     );
                   });

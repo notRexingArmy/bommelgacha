@@ -103,6 +103,26 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
   });
 
+  const setRoleMutation = useMutation({
+    mutationFn: (vars: { userId: string; role: "user" | "helper" }) =>
+      adminService.setUserRole(vars.userId, vars.role),
+    onSuccess: (_data, vars) => {
+      pushToast(
+        vars.role === "helper"
+          ? language === "de"
+            ? "Helfer-Rolle zugewiesen"
+            : "Assigned Helper role"
+          : language === "de"
+            ? "Helfer-Rolle entfernt"
+            : "Removed Helper role",
+        "success",
+      );
+      void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
+  });
+
   const users = usersQuery.data ?? [];
   const selected = users.find((u) => u.id === selectedUserId) ?? null;
   const activeBans = selected ? getActiveProfileBans(selected) : [];
@@ -205,36 +225,64 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
             <span className="font-mono text-xs text-slate-400">
               {t("admin.userDismantledSummary", { count: selected.dismantled_total ?? 0 })}
             </span>
-            <button
-              type="button"
-              disabled={moderate.isPending}
-              onClick={() =>
-                moderate.mutate({
-                  action: "set_invisible",
-                  payload: { is_invisible: !selected.is_invisible },
-                  successMessage: selected.is_invisible
-                    ? t("admin.userVisibleToast", { name: selected.username })
-                    : t("admin.userInvisibleToast", { name: selected.username }),
-                })
-              }
-              className={`ml-auto inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-bold transition disabled:opacity-50 ${
-                selected.is_invisible
-                  ? "border-fuchsia-400/55 bg-fuchsia-500/20 text-fuchsia-200 hover:bg-fuchsia-500/30"
-                  : "border-white/15 bg-surface-800 text-slate-200 hover:bg-surface-700"
-              }`}
-            >
-              {selected.is_invisible ? (
-                <>
-                  <EyeOff className="h-3.5 w-3.5" />
-                  {t("admin.invisibleOnBtn")}
-                </>
-              ) : (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  {t("admin.invisibleOffBtn")}
-                </>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {selected.role !== "admin" && (
+                <button
+                  type="button"
+                  disabled={setRoleMutation.isPending}
+                  onClick={() =>
+                    setRoleMutation.mutate({
+                      userId: selected.id,
+                      role: selected.role === "helper" ? "user" : "helper",
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-bold transition disabled:opacity-50 ${
+                    selected.role === "helper"
+                      ? "border-cyan-400/55 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30"
+                      : "border-white/15 bg-surface-800 text-slate-200 hover:bg-surface-700"
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {selected.role === "helper"
+                    ? language === "de"
+                      ? "Helfer-Rolle: AN"
+                      : "Helper Role: ON"
+                    : language === "de"
+                      ? "Zum Helfer machen"
+                      : "Make Helper"}
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                disabled={moderate.isPending}
+                onClick={() =>
+                  moderate.mutate({
+                    action: "set_invisible",
+                    payload: { is_invisible: !selected.is_invisible },
+                    successMessage: selected.is_invisible
+                      ? t("admin.userVisibleToast", { name: selected.username })
+                      : t("admin.userInvisibleToast", { name: selected.username }),
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-bold transition disabled:opacity-50 ${
+                  selected.is_invisible
+                    ? "border-fuchsia-400/55 bg-fuchsia-500/20 text-fuchsia-200 hover:bg-fuchsia-500/30"
+                    : "border-white/15 bg-surface-800 text-slate-200 hover:bg-surface-700"
+                }`}
+              >
+                {selected.is_invisible ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" />
+                    {t("admin.invisibleOnBtn")}
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" />
+                    {t("admin.invisibleOffBtn")}
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

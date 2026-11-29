@@ -46,6 +46,7 @@ export function AvatarDropdown({
   const openUpdates = useUiStore((s) => s.openUpdates);
   const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
   const setRedeemModalOpen = useUiStore((s) => s.setRedeemModalOpen);
+  const setCardRequestModalOpen = useUiStore((s) => s.setCardRequestModalOpen);
   const openFriends = useUiStore((s) => s.openFriends);
   const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
   const openProfile = useUiStore((s) => s.openProfile);
@@ -200,6 +201,16 @@ export function AvatarDropdown({
               className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
             >
               {t("menu.redeemCode")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setCardRequestModalOpen(true);
+              }}
+              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              {t("menu.requestCard")}
             </button>
             <button
               type="button"

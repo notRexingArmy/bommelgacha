@@ -3,6 +3,41 @@ import type { AppLanguage, CardRecord, FinishVariantRecord, RarityRecord } from 
 
 type StyleMap = Record<string, string | number | undefined>;
 
+export type CardBorderEffectOption =
+  | "default"
+  | "lightning"
+  | "rainbow_animated"
+  | "gradient_vertical"
+  | "metallic_shine"
+  | "neon_pulse"
+  | "fire_aura"
+  | "solid";
+
+export interface CardCustomStyle {
+  effectType?: CardBorderEffectOption;
+  primaryColor?: string;
+  secondaryColor?: string;
+  badgeBg?: string;
+  badgeText?: string;
+}
+
+export const CARD_BORDER_EFFECT_OPTIONS: Array<{
+  value: CardBorderEffectOption;
+  labelEn: string;
+  labelDe: string;
+  usesPrimary: boolean;
+  usesSecondary: boolean;
+}> = [
+  { value: "default", labelEn: "Rarity Default", labelDe: "Seltenheits-Standard", usesPrimary: true, usesSecondary: true },
+  { value: "lightning", labelEn: "Lightning (Intense)", labelDe: "Blitz (Intensiv)", usesPrimary: true, usesSecondary: true },
+  { value: "neon_pulse", labelEn: "Neon Pulse", labelDe: "Neon-Puls", usesPrimary: true, usesSecondary: true },
+  { value: "fire_aura", labelEn: "Fire Aura", labelDe: "Feuer-Aura", usesPrimary: true, usesSecondary: true },
+  { value: "gradient_vertical", labelEn: "Vertical Gradient", labelDe: "Vertikaler Verlauf", usesPrimary: true, usesSecondary: true },
+  { value: "metallic_shine", labelEn: "Metallic Shine", labelDe: "Metallischer Glanz", usesPrimary: true, usesSecondary: true },
+  { value: "rainbow_animated", labelEn: "Rainbow Animated", labelDe: "Regenbogen animiert", usesPrimary: false, usesSecondary: false },
+  { value: "solid", labelEn: "Solid Color", labelDe: "Einfarbig", usesPrimary: true, usesSecondary: false },
+];
+
 function asStyleMap(value: unknown): StyleMap {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as StyleMap;
@@ -10,38 +45,127 @@ function asStyleMap(value: unknown): StyleMap {
   return {};
 }
 
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+export function extractCardCustomStyle(card?: CardRecord): CardCustomStyle | null {
+  if (!card?.metadata || typeof card.metadata !== "object" || Array.isArray(card.metadata)) {
+    return null;
+  }
+  const raw = (card.metadata as Record<string, unknown>).custom_style;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawEffect = asNonEmptyString(obj.effectType);
+  const effectType: CardBorderEffectOption | undefined =
+    rawEffect === "default" ||
+    rawEffect === "lightning" ||
+    rawEffect === "rainbow_animated" ||
+    rawEffect === "gradient_vertical" ||
+    rawEffect === "metallic_shine" ||
+    rawEffect === "neon_pulse" ||
+    rawEffect === "fire_aura" ||
+    rawEffect === "solid"
+      ? rawEffect
+      : undefined;
+  const primaryColor = asNonEmptyString(obj.primaryColor);
+  const secondaryColor = asNonEmptyString(obj.secondaryColor);
+  const badgeBg = asNonEmptyString(obj.badgeBg);
+  const badgeText = asNonEmptyString(obj.badgeText);
+
+  if (!effectType && !primaryColor && !secondaryColor && !badgeBg && !badgeText) {
+    return null;
+  }
+  return { effectType, primaryColor, secondaryColor, badgeBg, badgeText };
+}
+
 export interface RarityBorderPresentation {
   className: string;
   style: CSSProperties;
   badgeStyle: CSSProperties;
+  isLightning?: boolean;
+  lightningPrimary?: string;
+  lightningSecondary?: string;
+  innerFxClassName?: string;
+  innerFxStyle?: CSSProperties;
 }
 
 export function resolveRarityBorder(rarity: RarityRecord, card?: CardRecord): RarityBorderPresentation {
   const cfg = asStyleMap(rarity.style_config);
+  const custom = rarity.allow_per_card_border_color ? extractCardCustomStyle(card) : null;
+  const cardPrimary = rarity.allow_per_card_border_color
+    ? custom?.primaryColor ?? card?.custom_border_color ?? undefined
+    : undefined;
+  const cardSecondary = rarity.allow_per_card_border_color ? custom?.secondaryColor : undefined;
+
   const badgeStyle: CSSProperties = {
-    backgroundColor: String(cfg.badgeBg ?? "#1e2530"),
-    color: String(cfg.badgeText ?? "#e2e8f0"),
+    backgroundColor: custom?.badgeBg ?? String(cfg.badgeBg ?? "#1e2530"),
+    color: custom?.badgeText ?? String(cfg.badgeText ?? "#e2e8f0"),
   };
 
-  if (rarity.border_effect_type === "rainbow_animated") {
+  const effectiveType =
+    custom?.effectType && custom.effectType !== "default"
+      ? custom.effectType
+      : rarity.border_effect_type;
+
+  if (effectiveType === "rainbow_animated") {
     return { className: "bg-border-rainbow", style: {}, badgeStyle };
   }
 
-  if (rarity.border_effect_type === "lightning") {
-    const color =
-      rarity.allow_per_card_border_color && card?.custom_border_color
-        ? card.custom_border_color
-        : String(cfg.defaultColor ?? "#38bdf8");
+  if (effectiveType === "lightning") {
+    const color = cardPrimary ?? String(cfg.defaultColor ?? "#38bdf8");
+    const secondary = cardSecondary ?? "#e0f2fe";
+    const vars = {
+      "--lightning-color": color,
+      "--lightning-secondary": secondary,
+    } as CSSProperties;
     return {
       className: "bg-border-lightning",
-      style: { "--lightning-color": color } as CSSProperties,
+      style: vars,
       badgeStyle,
+      isLightning: true,
+      lightningPrimary: color,
+      lightningSecondary: secondary,
     };
   }
 
-  if (rarity.border_effect_type === "gradient_vertical") {
-    const top = String(cfg.topColor ?? "#9333ea");
-    const bottom = String(cfg.bottomColor ?? "#f97316");
+  if (effectiveType === "neon_pulse") {
+    const primary = cardPrimary ?? String(cfg.defaultColor ?? "#38bdf8");
+    const secondary = cardSecondary ?? "#e879f9";
+    const vars = {
+      "--neon-primary": primary,
+      "--neon-secondary": secondary,
+    } as CSSProperties;
+    return {
+      className: "bg-border-neon",
+      style: vars,
+      badgeStyle,
+      innerFxClassName: "border-neon-inner-fx",
+      innerFxStyle: vars,
+    };
+  }
+
+  if (effectiveType === "fire_aura") {
+    const primary = cardPrimary ?? String(cfg.defaultColor ?? "#f97316");
+    const secondary = cardSecondary ?? "#fde047";
+    const vars = {
+      "--fire-primary": primary,
+      "--fire-secondary": secondary,
+    } as CSSProperties;
+    return {
+      className: "bg-border-fire",
+      style: vars,
+      badgeStyle,
+      innerFxClassName: "border-fire-inner-fx",
+      innerFxStyle: vars,
+    };
+  }
+
+  if (effectiveType === "gradient_vertical") {
+    const top = cardPrimary ?? String(cfg.topColor ?? "#9333ea");
+    const bottom = cardSecondary ?? String(cfg.bottomColor ?? "#f97316");
     return {
       className: "",
       style: { backgroundImage: `linear-gradient(180deg, ${top}, ${bottom})` },
@@ -49,9 +173,9 @@ export function resolveRarityBorder(rarity: RarityRecord, card?: CardRecord): Ra
     };
   }
 
-  if (rarity.border_effect_type === "metallic_shine") {
-    const base = String(cfg.baseColor ?? "#eab308");
-    const shine = String(cfg.shineColor ?? "#fef08a");
+  if (effectiveType === "metallic_shine") {
+    const base = cardPrimary ?? String(cfg.baseColor ?? "#eab308");
+    const shine = cardSecondary ?? String(cfg.shineColor ?? "#fef08a");
     return {
       className: "bg-border-metallic",
       style: {
@@ -62,10 +186,7 @@ export function resolveRarityBorder(rarity: RarityRecord, card?: CardRecord): Ra
     };
   }
 
-  const solidColor =
-    rarity.allow_per_card_border_color && card?.custom_border_color
-      ? card.custom_border_color
-      : String(cfg.color ?? "#64748b");
+  const solidColor = cardPrimary ?? String(cfg.color ?? "#64748b");
 
   return {
     className: "",

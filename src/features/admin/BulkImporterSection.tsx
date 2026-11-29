@@ -58,6 +58,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [batchLabel, setBatchLabel] = useState(`Import ${new Date().toLocaleDateString()}`);
   const [defaultSource, setDefaultSource] = useState("");
   const [staged, setStaged] = useState<StagedImportCard[]>([]);
+  const [selectedLevelId, setSelectedLevelId] = useState<string>("all");
   const [processing, setProcessing] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [confirmStep, setConfirmStep] = useState(false);
@@ -116,6 +117,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
       }
 
       setStaged((prev) => [...prev, ...added]);
+      setSelectedLevelId("all");
       setConfirmStep(false);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err));
@@ -201,8 +203,65 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
     },
   });
 
+  const importedLevels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of staged) {
+      counts.set(item.rarityId, (counts.get(item.rarityId) ?? 0) + 1);
+    }
+    return [...catalog.rarities]
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((rarity) => ({ rarity, count: counts.get(rarity.id) ?? 0 }))
+      .filter((entry) => entry.count > 0);
+  }, [staged, catalog.rarities]);
+
+  const importedFolders = useMemo(() => {
+    const map = new Map<string, { folderName: string; count: number; rarityIds: Set<string> }>();
+    for (const item of staged) {
+      const key = item.folderName || "";
+      const existing = map.get(key) ?? { folderName: key, count: 0, rarityIds: new Set<string>() };
+      existing.count += 1;
+      existing.rarityIds.add(item.rarityId);
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.folderName.localeCompare(b.folderName));
+  }, [staged]);
+
+  const visibleStaged = useMemo(() => {
+    if (selectedLevelId === "all") return staged;
+    if (selectedLevelId.startsWith("folder:")) {
+      const targetFolder = selectedLevelId.slice("folder:".length);
+      return staged.filter((item) => (item.folderName || "") === targetFolder);
+    }
+    return staged.filter((item) => item.rarityId === selectedLevelId);
+  }, [staged, selectedLevelId]);
+
+  const reassignLevelRarity = (fromRarityId: string, toRarityId: string) => {
+    if (!toRarityId || fromRarityId === toRarityId) return;
+    setStaged((prev) =>
+      prev.map((row) => (row.rarityId === fromRarityId ? { ...row, rarityId: toRarityId } : row)),
+    );
+    if (selectedLevelId === fromRarityId) {
+      setSelectedLevelId(toRarityId);
+    }
+  };
+
+  const reassignFolderRarity = (folderName: string, toRarityId: string) => {
+    if (!toRarityId) return;
+    setStaged((prev) =>
+      prev.map((row) => ((row.folderName || "") === folderName ? { ...row, rarityId: toRarityId } : row)),
+    );
+  };
+
+  const clearAllStaged = () => {
+    staged.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+    sourceFilesRef.current.clear();
+    setStaged([]);
+    setSelectedLevelId("all");
+    setConfirmStep(false);
+  };
+
   const virtualizer = useVirtualizer({
-    count: staged.length,
+    count: visibleStaged.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 82,
     overscan: 6,
@@ -411,9 +470,161 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
               </div>
             )}
 
+            <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-extrabold text-white">
+                    {language === "de" ? "Importierte Stufen / Seltenheiten" : "Imported Levels / Rarities"}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {language === "de"
+                      ? "Klicke auf eine Stufe, um die Karten anzuzeigen & zu bearbeiten, oder ändere die Seltenheit einer ganzen Stufe."
+                      : "Click any level to filter & edit its cards, or reassign an entire level to another rarity."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLevelId("all")}
+                  className={`rounded-lg border px-3 py-1.5 font-bold transition ${
+                    selectedLevelId === "all"
+                      ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                      : "border-white/10 bg-surface-900 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {language === "de" ? "Alle" : "All"} ({staged.length})
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {importedLevels.map(({ rarity, count }) => {
+                  const isActive = selectedLevelId === rarity.id;
+                  const cfg = (rarity.style_config ?? {}) as Record<string, string | undefined>;
+                  const accent =
+                    cfg.color ?? cfg.defaultColor ?? cfg.topColor ?? cfg.baseColor ?? cfg.badgeText ?? "#94a3b8";
+                  return (
+                    <div
+                      key={rarity.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition ${
+                        isActive
+                          ? "border-amber-400/70 bg-amber-500/15"
+                          : "border-white/[0.08] bg-surface-900/80 hover:border-white/20"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLevelId(isActive ? "all" : rarity.id);
+                          scrollRef.current?.scrollTo({ top: 0 });
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full ring-1 ring-white/25"
+                          style={{ backgroundColor: accent }}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-extrabold text-white">
+                            {rarity.sort_order}. {language === "de" ? rarity.name_de : rarity.name_en}
+                          </p>
+                          <p className="font-mono text-[10px] text-amber-300">
+                            {count} {language === "de" ? (count === 1 ? "Karte" : "Karten") : count === 1 ? "card" : "cards"}
+                          </p>
+                        </div>
+                      </button>
+
+                      <select
+                        value={rarity.id}
+                        title={
+                          language === "de"
+                            ? "Alle Karten dieser Stufe verschieben nach..."
+                            : "Move all cards in this level to..."
+                        }
+                        onChange={(e) => reassignLevelRarity(rarity.id, e.target.value)}
+                        className="w-32 shrink-0 rounded-lg border border-white/10 bg-surface-950 px-2 py-1 text-[11px] text-slate-200"
+                      >
+                        {catalog.rarities.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            → {language === "de" ? r.name_de : r.name_en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {importedFolders.length > 1 && (
+                <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {language === "de" ? "Importierte Ordner" : "Imported Folders"}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {importedFolders.map((folder) => {
+                      const filterKey = `folder:${folder.folderName}`;
+                      const isActive = selectedLevelId === filterKey;
+                      const singleRarityId =
+                        folder.rarityIds.size === 1 ? Array.from(folder.rarityIds)[0] : "";
+                      return (
+                        <div
+                          key={folder.folderName || "__root__"}
+                          className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
+                            isActive
+                              ? "border-amber-400/70 bg-amber-500/15"
+                              : "border-white/10 bg-surface-900"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedLevelId(isActive ? "all" : filterKey);
+                              scrollRef.current?.scrollTo({ top: 0 });
+                            }}
+                            className="font-semibold text-slate-200 hover:text-white"
+                          >
+                            {folder.folderName || "Root"}{" "}
+                            <span className="font-mono text-[10px] text-slate-400">({folder.count})</span>
+                          </button>
+                          <select
+                            value={singleRarityId}
+                            onChange={(e) => reassignFolderRarity(folder.folderName, e.target.value)}
+                            className="rounded border border-white/10 bg-surface-950 px-1.5 py-0.5 text-[10px] text-slate-300"
+                          >
+                            {!singleRarityId && (
+                              <option value="" disabled>
+                                {language === "de" ? "Gemischt" : "Mixed"}
+                              </option>
+                            )}
+                            {catalog.rarities.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {language === "de" ? r.name_de : r.name_en}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-bold text-white">{t("admin.stagedQueue", { count: staged.length })}</p>
+              <p className="font-bold text-white">
+                {t("admin.stagedQueue", { count: staged.length })}
+                {selectedLevelId !== "all" && (
+                  <span className="ml-2 font-mono text-[11px] font-semibold text-amber-300">
+                    ({language === "de" ? "Gefiltert" : "Showing"}: {visibleStaged.length})
+                  </span>
+                )}
+              </p>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={clearAllStaged}
+                  className="rounded-xl border border-white/10 bg-surface-800 px-3 py-2 font-semibold text-slate-300 hover:bg-surface-700 hover:text-white"
+                >
+                  {language === "de" ? "Leeren" : "Clear"}
+                </button>
                 {!confirmStep ? (
                   <button
                     type="button"
@@ -438,7 +649,8 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
             <div ref={scrollRef} className="bommel-scroll h-[380px] overflow-y-auto rounded-xl border border-white/10 bg-surface-950">
               <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
                 {virtualizer.getVirtualItems().map((vRow) => {
-                  const item = staged[vRow.index];
+                  const item = visibleStaged[vRow.index];
+                  if (!item) return null;
                   const dupeWarn = stagedDuplicateMap.get(item.tempId);
                   return (
                     <div

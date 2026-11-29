@@ -118,6 +118,7 @@ export const adminService = {
     custom_border_color: string | null;
     is_hidden: boolean;
     image_dhash?: string | null;
+    custom_style?: Record<string, string> | null;
   }): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_upsert_card", {
       p_id: input.id,
@@ -135,6 +136,7 @@ export const adminService = {
       p_custom_border_color: input.custom_border_color,
       p_is_hidden: input.is_hidden,
       p_image_dhash: input.image_dhash ?? null,
+      p_custom_style: (input.custom_style ?? null) as Json,
     });
     if (error) throw error;
   },
@@ -197,6 +199,14 @@ export const adminService = {
       p_target_user_id: userId,
       p_action: action,
       p_payload: payload as Json,
+    });
+    if (error) throw error;
+  },
+
+  async setUserRole(userId: string, role: "user" | "helper"): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_set_user_role", {
+      p_target_user_id: userId,
+      p_role: role,
     });
     if (error) throw error;
   },

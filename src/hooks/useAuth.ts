@@ -27,8 +27,14 @@ export function useAuth() {
 
     void authService
       .subscribeAuthCallbacks(async (url) => {
-        if (handledUrlsRef.current.has(url)) return;
-        handledUrlsRef.current.add(url);
+        let dedupeKey = url;
+        try {
+          const code = new URL(url).searchParams.get("code");
+          if (code) dedupeKey = `code:${code}`;
+        } catch {
+        }
+        if (handledUrlsRef.current.has(dedupeKey)) return;
+        handledUrlsRef.current.add(dedupeKey);
         setCallbackError(null);
         try {
           const ok = await authService.handleAuthCallbackUrl(url);

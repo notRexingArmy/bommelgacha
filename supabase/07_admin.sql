@@ -212,7 +212,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_card(
   p_custom_border_color TEXT,
   p_is_hidden BOOLEAN,
   p_custom_drop_rate NUMERIC DEFAULT NULL,
-  p_image_dhash TEXT DEFAULT NULL
+  p_image_dhash TEXT DEFAULT NULL,
+  p_custom_style JSONB DEFAULT NULL
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -224,11 +225,19 @@ DECLARE
   v_id UUID;
   v_target_rank INTEGER;
   v_old_rank INTEGER;
+  v_insert_meta JSONB := '{}'::jsonb;
 BEGIN
   IF p_rank IS NULL OR p_rank < 1 THEN
     SELECT COALESCE(MAX(rank), 0) + 1 INTO v_target_rank FROM public.cards WHERE status = 'active';
   ELSE
     v_target_rank := p_rank;
+  END IF;
+
+  IF NULLIF(trim(COALESCE(p_image_dhash, '')), '') IS NOT NULL THEN
+    v_insert_meta := v_insert_meta || jsonb_build_object('image_dhash', trim(p_image_dhash));
+  END IF;
+  IF p_custom_style IS NOT NULL AND p_custom_style <> '{}'::jsonb THEN
+    v_insert_meta := v_insert_meta || jsonb_build_object('custom_style', p_custom_style);
   END IF;
 
   IF p_id IS NULL THEN
@@ -245,11 +254,7 @@ BEGIN
       v_target_rank, p_name, p_rarity_id, p_source_label, NULLIF(trim(COALESCE(p_description, '')), ''),
       p_image_path, p_image_hash, p_custom_drop_weight, p_custom_drop_rate, p_custom_dismantle_coins,
       p_custom_point_value, p_custom_border_color, COALESCE(p_is_hidden, false), 'active',
-      CASE
-        WHEN NULLIF(trim(COALESCE(p_image_dhash, '')), '') IS NOT NULL
-        THEN jsonb_build_object('image_dhash', trim(p_image_dhash))
-        ELSE '{}'::jsonb
-      END
+      v_insert_meta
     )
     RETURNING id INTO v_id;
   ELSE
@@ -277,11 +282,19 @@ BEGIN
         custom_point_value = p_custom_point_value,
         custom_border_color = p_custom_border_color,
         is_hidden = COALESCE(p_is_hidden, false),
-        metadata = CASE
-          WHEN NULLIF(trim(COALESCE(p_image_dhash, '')), '') IS NOT NULL
-          THEN COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('image_dhash', trim(p_image_dhash))
-          ELSE metadata
-        END,
+        metadata = (
+          CASE
+            WHEN p_custom_style IS NULL THEN COALESCE(metadata, '{}'::jsonb)
+            WHEN p_custom_style = '{}'::jsonb THEN COALESCE(metadata, '{}'::jsonb) - 'custom_style'
+            ELSE COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('custom_style', p_custom_style)
+          END
+        ) || (
+          CASE
+            WHEN NULLIF(trim(COALESCE(p_image_dhash, '')), '') IS NOT NULL
+            THEN jsonb_build_object('image_dhash', trim(p_image_dhash))
+            ELSE '{}'::jsonb
+          END
+        ),
         updated_at = now()
     WHERE id = p_id
     RETURNING id INTO v_id;

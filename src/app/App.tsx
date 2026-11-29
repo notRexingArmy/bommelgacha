@@ -33,6 +33,7 @@ const CollectionPage = lazy(() => import("@/features/collection/CollectionPage")
 const IndexPage = lazy(() => import("@/features/index/IndexPage").then((m) => ({ default: m.IndexPage })));
 const LeaderboardPage = lazy(() => import("@/features/leaderboard/LeaderboardPage").then((m) => ({ default: m.LeaderboardPage })));
 const BugReportModal = lazy(() => import("@/features/profile/BugReportModal").then((m) => ({ default: m.BugReportModal })));
+const CardRequestModal = lazy(() => import("@/features/profile/CardRequestModal").then((m) => ({ default: m.CardRequestModal })));
 const FriendsPage = lazy(() => import("@/features/profile/FriendsPage").then((m) => ({ default: m.FriendsPage })));
 const LoginStreakModal = lazy(() => import("@/features/profile/LoginStreakModal").then((m) => ({ default: m.LoginStreakModal })));
 const ProfilePage = lazy(() => import("@/features/profile/ProfilePage").then((m) => ({ default: m.ProfilePage })));
@@ -247,7 +248,9 @@ export function App() {
       return isTradeBanned(profile) ? <TradeBannedNotice profile={profile} /> : <TradingPage profile={profile} />;
     }
     if (activeTab === "shop") return <ShopPage profile={profile} />;
-    if (activeTab === "admin" && profile.role === "admin") return <AdminPage profile={profile} />;
+    if (activeTab === "admin" && (profile.role === "admin" || profile.role === "helper")) {
+      return <AdminPage profile={profile} />;
+    }
     return <HomePage profile={profile} />;
   };
 
@@ -287,6 +290,7 @@ export function App() {
       <Suspense fallback={null}>
         <LoginStreakModal profile={profile} />
         <RedeemCodeModal userId={profile.id} />
+        <CardRequestModal profile={profile} />
         <BugReportModal userId={profile.id} />
       </Suspense>
       {activeRevertNotice && (

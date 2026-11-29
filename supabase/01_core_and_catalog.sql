@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   banner_gradient_to TEXT,
   banner_position_y INTEGER NOT NULL DEFAULT 50 CHECK (banner_position_y >= 0 AND banner_position_y <= 100),
   banner_zoom INTEGER NOT NULL DEFAULT 100 CHECK (banner_zoom >= 100 AND banner_zoom <= 250),
-  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'helper', 'admin')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   bommel_coins INTEGER NOT NULL DEFAULT 0 CHECK (bommel_coins >= 0),
   packs_stored INTEGER NOT NULL DEFAULT 10 CHECK (packs_stored >= 0),
@@ -270,6 +270,40 @@ DECLARE
 BEGIN
   IF v_uid IS NULL OR NOT public.is_admin_user() THEN
     RAISE EXCEPTION 'Admin privileges required';
+  END IF;
+  RETURN v_uid;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_helper_or_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = (SELECT auth.uid())
+      AND status = 'approved'
+      AND role IN ('admin', 'helper')
+      AND is_permanently_banned = false
+      AND (game_banned_until IS NULL OR game_banned_until <= now())
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.assert_helper_or_admin()
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := (SELECT auth.uid());
+BEGIN
+  IF v_uid IS NULL OR NOT public.is_helper_or_admin() THEN
+    RAISE EXCEPTION 'Helper or admin privileges required';
   END IF;
   RETURN v_uid;
 END;

@@ -4,7 +4,7 @@ import type { CatalogSnapshot } from "@/types/domain";
 
 export interface IndexFilterState {
   search: string;
-  sortBy: "rank_asc" | "rank_desc" | "name_asc";
+  sortBy: "rank_asc" | "rank_desc" | "name_asc" | "rarest_collected";
   ownership: "all" | "owned" | "missing";
   variantFilter: string;
   selectedRarities: string[];
@@ -32,7 +32,7 @@ export function IndexFilters({ catalog, state, onChange }: IndexFiltersProps) {
 
   return (
     <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-4 text-xs">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_140px_140px_160px]">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_220px_140px_160px]">
         <label className="space-y-1">
           <span className="block text-[11px] font-medium text-slate-400">{t("index.searchLabel")}</span>
           <input
@@ -54,6 +54,7 @@ export function IndexFilters({ catalog, state, onChange }: IndexFiltersProps) {
             <option value="rank_asc">{t("index.sortRankAsc")}</option>
             <option value="rank_desc">{t("index.sortRankDesc")}</option>
             <option value="name_asc">{t("index.sortNameAsc")}</option>
+            <option value="rarest_collected">{t("index.sortRarestCollected")}</option>
           </select>
         </label>
 

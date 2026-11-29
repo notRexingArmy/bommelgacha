@@ -8,7 +8,7 @@ export interface SavedAccountEntry {
   userId: string;
   username: string;
   avatarUrl: string | null;
-  role: "admin" | "user";
+  role: "admin" | "helper" | "user";
   isInvisible: boolean;
   accessToken: string;
   refreshToken: string;

@@ -67,6 +67,7 @@ interface UiState {
   viewingUpdates: boolean;
   loginStreakModalOpen: boolean;
   redeemModalOpen: boolean;
+  cardRequestModalOpen: boolean;
   bugReportModalOpen: boolean;
   debugExitModalOpen: boolean;
   viewingFriends: boolean;
@@ -89,6 +90,7 @@ interface UiState {
   openUpdates: () => void;
   setLoginStreakModalOpen: (open: boolean) => void;
   setRedeemModalOpen: (open: boolean) => void;
+  setCardRequestModalOpen: (open: boolean) => void;
   setDebugExitModalOpen: (open: boolean) => void;
   setFriendsModalOpen: (open: boolean) => void;
   openFriends: () => void;
@@ -119,6 +121,7 @@ export const useUiStore = create<UiState>((set) => ({
   ...INITIAL_ROUTE,
   loginStreakModalOpen: false,
   redeemModalOpen: false,
+  cardRequestModalOpen: false,
   bugReportModalOpen: false,
   debugExitModalOpen: false,
   history: [INITIAL_ROUTE],
@@ -202,6 +205,7 @@ export const useUiStore = create<UiState>((set) => ({
     ),
   setLoginStreakModalOpen: (loginStreakModalOpen) => set({ loginStreakModalOpen }),
   setRedeemModalOpen: (redeemModalOpen) => set({ redeemModalOpen }),
+  setCardRequestModalOpen: (cardRequestModalOpen) => set({ cardRequestModalOpen }),
   setDebugExitModalOpen: (debugExitModalOpen) => set({ debugExitModalOpen }),
   setFriendsModalOpen: (open) =>
     set((state) =>
