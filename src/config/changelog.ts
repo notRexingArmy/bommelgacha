@@ -27,21 +27,35 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
     version: "1.1.1",
-    date: "2026-11-30",
+    date: "2026-11-29",
     title: {
       en: "Minor Update",
       de: "Kleines Update",
     },
     summary: {
-      en: "Minor update with bug fixes.",
-      de: "Kleines Update mit Bugfixes.",
+      en: "Minor update with bug fixes and automatic startup updates.",
+      de: "Kleines Update mit Bugfixes und automatischen Updates beim Start.",
     },
     changes: [
       {
+        tag: "improvement",
+        text: {
+          en: "Added automatic startup updating with a live progress bar so the app stays up to date automatically on launch.",
+          de: "Automatisches Update beim Start mit Fortschrittsbalken hinzugefügt, damit die App immer automatisch aktuell bleibt.",
+        },
+      },
+      {
         tag: "fix",
         text: {
-          en: "Fixed the wishlist cards not showing up in a proper order.",
-          de: "Behebt ein Problem, bei dem die Karten in der Wunschliste nicht in der richtigen Reihenfolge angezeigt werden.",
+          en: "Fixed the Recent Trades section on the home page not displaying your completed trades.",
+          de: "Behebt ein Problem, bei dem die letzten Trades auf der Startseite nicht angezeigt wurden.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed profile favorite / showcase cards not sorting from rarest to least rare.",
+          de: "Behebt ein Problem, bei dem Favoriten-Karten im Profil nicht von selten nach häufig sortiert wurden.",
         },
       },
     ],
