@@ -174,12 +174,19 @@ jobs:
           "$BUILD_TOOLS/zipalign" -f 4 "$UNSIGNED_APK" aligned.apk
           if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
-            "$BUILD_TOOLS/apksigner" sign \
+            if ! "$BUILD_TOOLS/apksigner" sign \
               --ks release.keystore \
-              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
               --ks-key-alias "${ANDROID_KEY_ALIAS}" \
-              --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
-              --out "$OUT_APK" aligned.apk
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$OUT_APK" aligned.apk; then
+              "$BUILD_TOOLS/apksigner" sign \
+                --ks release.keystore \
+                --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+                --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+                --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+                --out "$OUT_APK" aligned.apk
+            fi
           else
             keytool -genkeypair -v -keystore temp.keystore -storepass android -keypass android -alias bommel -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Bommel Gacha"
             "$BUILD_TOOLS/apksigner" sign \

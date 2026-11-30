@@ -2,18 +2,24 @@ pub mod auth_store;
 pub mod cache_crypto;
 
 use serde::Serialize;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::Manager;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_dialog::DialogExt;
 
 const OAUTH_LOOPBACK_PORT: u16 = 17345;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_IMPORT_FILES: usize = 500;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_IMPORT_FILE_BYTES: u64 = 25 * 1024 * 1024;
 static LOOPBACK_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -26,6 +32,7 @@ struct ImportedDiskFile {
     base64_data: String,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -50,6 +57,7 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn detect_import_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
@@ -62,6 +70,7 @@ fn detect_import_mime(path: &Path) -> Option<&'static str> {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn collect_import_files(root: &Path, current: &Path, out: &mut Vec<ImportedDiskFile>) -> Result<(), String> {
     let entries = fs::read_dir(current).map_err(|e| format!("Failed to read folder: {e}"))?;
     let mut paths: Vec<_> = entries.filter_map(|e| e.ok().map(|entry| entry.path())).collect();
@@ -221,6 +230,7 @@ fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
