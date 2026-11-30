@@ -40,15 +40,15 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "feature",
         text: {
-          en: "Android Mobile Support: play Bommel Gacha on Android with a dedicated mobile layout and navigation bar.",
-          de: "Android-Unterstützung: Spiele Bommel Gacha jetzt auch auf Android mit eigenem mobilem Layout und eigener Navigation.",
+          en: "Android Mobile Support: play Bommel Gacha on Android.",
+          de: "Android-Unterstützung: Spiele Bommel Gacha jetzt auch auf Android.",
         },
       },
       {
         tag: "feature",
         text: {
-          en: "Card Fusion: combine duplicate cards of the same rarity and finish for a chance to upgrade to a higher rarity up to Legendary.",
-          de: "Karten-Fusion: Kombiniere doppelte Karten derselben Seltenheit und desselben Finish für die Chance auf eine höhere Seltenheit bis Legendär.",
+          en: "Card Fusion: combine duplicate cards of the same rarity for a chance to upgrade to a higher rarity up to Legendary.",
+          de: "Karten-Fusion: Kombiniere doppelte Karten derselben Seltenheit für die Chance auf eine höhere Seltenheit bis Legendär.",
         },
       },
       {
@@ -68,8 +68,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "feature",
         text: {
-          en: "Live Events & Discord Rare Pulls: timed special events (like 2× Holo weekends) with a Home banner, plus automatic Discord announcements for rare pulls.",
-          de: "Live Events & Discord-Meldungen: Zeitlich begrenzte Events (z. B. 2× Holo-Wochenenden) mit Banner auf der Startseite sowie automatische Discord-Meldungen für seltene Pulls.",
+          en: "Discord Rare Pulls: Automatic Discord announcements for rare pulls.",
+          de: "Discord-Meldungen: Automatische Discord-Meldungen für seltene Pulls.",
         },
       },
       {
@@ -82,15 +82,36 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "feature",
         text: {
-          en: "Card Locking & Auto-Dismantle: lock important cards to protect them from dismantling, fusing, or trading, and optionally auto-dismantle extra Normal duplicates in Settings.",
-          de: "Karten-Sperre & Auto-Zerlegen: Sperre wichtige Karten als Schutz vor Zerlegen, Fusionieren oder Tauschen und zerlege überschüssige normale Duplikate auf Wunsch automatisch in den Einstellungen.",
+          en: "Live Events: Timed special events that can temporarily increase chances of Holo- or Bommel-cards or make card regeneration faster.",
+          de: "Live Events: Zeitlich begrenzte Spezialereignisse, die die Chancen auf Holo- oder Bommel-Karten temporär erhöhen oder die Kartenregeneration beschleunigen.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Auto-Dismantle: Auto-dismantle extra Normal duplicates in Settings.",
+          de: "Auto-Zerlegen: Zerlege überschüssige normale Duplikate auf Wunsch automatisch in den Einstellungen.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Card Locking: Lock important cards to protect them from dismantling, fusing, or trading.",
+          de: "Karten-Sperre: Sperre wichtige Karten als Schutz vor Zerlegen, Fusionieren oder Tauschen.",
         },
       },
       {
         tag: "improvement",
         text: {
-          en: "Mint numbers & trade history: Mint # badges are now visible across your collection and trades, and Card Details now show full ownership and trade history.",
-          de: "Mint-Nummern & Tausch-Verlauf: Mint-#-Abzeichen werden jetzt in Sammlung und Handel angezeigt, und in den Kartendetails siehst du den vollständigen Besitzer- und Tausch-Verlauf.",
+          en: "Mint numbers & trade history: Mint # badges are now visible across your collection and trades.",
+          de: "Mint-Nummern & Tausch-Verlauf: Mint-#-Abzeichen werden jetzt in Sammlung und Handel angezeigt.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Card Details now show full ownership, trade history and the original minter of the card.",
+          de: "Kartendetails siehst du den vollständigen Besitzer- und Tausch-Verlauf sowie den ursprünglichen Minter der Karte.",
         },
       },
       {
@@ -103,22 +124,29 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "improvement",
         text: {
-          en: "Upgraded Mythical & Divine card visuals: Mythical borders now smoothly flow and Divine cards have a brand-new Celestial Gold & Prismatic Halo design.",
-          de: "Überarbeitete Optik für Mythisch & Göttlich: Mythische Rahmen fließen jetzt animiert und Göttliche Karten haben ein neues Celestial-Gold-&-Prisma-Design erhalten.",
+          en: "Upgraded Mythical & Divine card visuals.",
+          de: "Überarbeitete Optik für Mythisch & Göttliche Karten.",
         },
       },
       {
         tag: "improvement",
         text: {
-          en: "UI & comfort upgrades: cleaner grouped navigation, faster one-click trade declining with an always-ready reason bar, improved 3D card zoom, reworked Daily Login Streak menu, and automatic changelog opening after updates.",
-          de: "UI & Komfort: Übersichtlichere Navigation, schnelleres Ablehnen von Tauschangeboten mit direkt sichtbarem Grund-Feld, Zoom in der 3D-Kartenansicht, neues Daily-Login-Menü und automatisches Öffnen der Patchnotes nach Updates.",
+          en: "Cleaner grouped navigation, improved 3D card zoom and reworked Daily Login Streak menu.",
+          de: "Übersichtlichere Navigation, Zoom in der 3D-Kartenansicht und neues Daily-Login-Menü.",
         },
       },
       {
         tag: "fix",
         text: {
-          en: "Smoother server performance and fixed Daily Login Streak midnight resets.",
-          de: "Flüssigere Server-Performance und behobener Mitternachts-Reset der Login-Serie.",
+          en: "Smoother server performance.",
+          de: "Flüssigere Server-Performance.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed Daily Login Streak not updating at the correct time due to timezone issues.",
+          de: "Behobener Fehler, bei dem die Login-Serie nicht zur richtigen Zeit aktualisiert wurde, verursacht durch Zeitzone.",
         },
       },
     ],
