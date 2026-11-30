@@ -1,5 +1,7 @@
 import { getSupabaseClient } from "./supabaseClient";
 import type {
+  CardCopyHistory,
+  CardCopyTradeEvent,
   CardOwnerEntry,
   CardRankHistoryRecord,
   DismantleResult,
@@ -64,7 +66,15 @@ export const collectionService = {
       p_user_card_id: userCardId,
       p_is_favorite: nextValue,
     });
-    if (error) throw error;
+    if (error) throw new Error(error.message);
+  },
+
+  async toggleLock(userCardId: string, nextValue: boolean): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("toggle_card_lock", {
+      p_user_card_id: userCardId,
+      p_is_locked: nextValue,
+    });
+    if (error) throw new Error(error.message);
   },
 
   async dismantleCard(userCardId: string, idempotencyKey: string): Promise<DismantleResult> {
@@ -159,35 +169,16 @@ export const collectionService = {
 
   async fetchGloballyCollectedCardIds(): Promise<string[]> {
     const supabase = getSupabaseClient();
-    const { data: profiles, error: pErr } = await supabase
-      .from("profiles")
-      .select("id, is_invisible")
-      .eq("status", "approved");
-    if (pErr) throw pErr;
-    const visibleIds = new Set(
-      (profiles ?? []).filter((p) => !p.is_invisible).map((p) => p.id),
-    );
-    if (visibleIds.size === 0) return [];
-
-    const collected = new Set<string>();
-    const pageSize = 1000;
-    let from = 0;
-    while (true) {
-      const { data: rows, error } = await supabase
-        .from("user_cards")
-        .select("card_id, user_id")
-        .range(from, from + pageSize - 1);
-      if (error) throw error;
-      if (!rows || rows.length === 0) break;
-      for (const row of rows) {
-        if (visibleIds.has(row.user_id)) {
-          collected.add(row.card_id);
-        }
-      }
-      if (rows.length < pageSize) break;
-      from += pageSize;
+    const { data, error } = await supabase.rpc("get_globally_collected_card_ids");
+    if (!error && Array.isArray(data)) {
+      return data;
     }
-    return Array.from(collected);
+    const { data: rows, error: rErr } = await supabase
+      .from("user_cards")
+      .select("card_id")
+      .limit(5000);
+    if (rErr) throw rErr;
+    return Array.from(new Set((rows ?? []).map((r) => r.card_id)));
   },
 
   async fetchCardRankHistory(cardId: string): Promise<CardRankHistoryRecord[]> {
@@ -199,5 +190,91 @@ export const collectionService = {
       .limit(30);
     if (error) throw error;
     return data;
+  },
+
+  async fetchCardCopiesHistory(copies: UserCardRecord[]): Promise<Record<string, CardCopyHistory>> {
+    if (copies.length === 0) return {};
+    const supabase = getSupabaseClient();
+    const copyIds = copies.map((c) => c.id);
+
+    const { data: tradeItems, error: itemErr } = await supabase
+      .from("trade_items")
+      .select("trade_id, user_card_id, owner_side")
+      .in("user_card_id", copyIds);
+    if (itemErr) throw itemErr;
+
+    const tradeIds = Array.from(new Set((tradeItems ?? []).map((ti) => ti.trade_id)));
+    const acceptedTradeMap = new Map<
+      string,
+      { id: string; sender_id: string; receiver_id: string; completed_at: string | null; updated_at: string }
+    >();
+
+    if (tradeIds.length > 0) {
+      const { data: trades, error: tradeErr } = await supabase
+        .from("trades")
+        .select("id, sender_id, receiver_id, completed_at, updated_at")
+        .in("id", tradeIds)
+        .eq("status", "accepted");
+      if (tradeErr) throw tradeErr;
+      for (const tr of trades ?? []) {
+        acceptedTradeMap.set(tr.id, tr);
+      }
+    }
+
+    const userIds = new Set<string>();
+    for (const copy of copies) {
+      userIds.add(copy.user_id);
+      if (copy.original_owner_id) userIds.add(copy.original_owner_id);
+    }
+    for (const tr of acceptedTradeMap.values()) {
+      userIds.add(tr.sender_id);
+      userIds.add(tr.receiver_id);
+    }
+
+    const usernameMap = new Map<string, string>();
+    if (userIds.size > 0) {
+      const { data: profiles } = await supabase
+        .from("profiles")
+        .select("id, username")
+        .in("id", Array.from(userIds));
+      for (const p of profiles ?? []) {
+        usernameMap.set(p.id, p.username);
+      }
+    }
+
+    const eventsByCopy = new Map<string, CardCopyTradeEvent[]>();
+    for (const ti of tradeItems ?? []) {
+      if (!ti.user_card_id) continue;
+      const tr = acceptedTradeMap.get(ti.trade_id);
+      if (!tr) continue;
+      const fromUserId = ti.owner_side === "sender" ? tr.sender_id : tr.receiver_id;
+      const toUserId = ti.owner_side === "sender" ? tr.receiver_id : tr.sender_id;
+      const list = eventsByCopy.get(ti.user_card_id) ?? [];
+      list.push({
+        tradeId: tr.id,
+        fromUserId,
+        fromUsername: usernameMap.get(fromUserId) ?? "Unknown",
+        toUserId,
+        toUsername: usernameMap.get(toUserId) ?? "Unknown",
+        tradedAt: tr.completed_at ?? tr.updated_at,
+      });
+      eventsByCopy.set(ti.user_card_id, list);
+    }
+
+    const result: Record<string, CardCopyHistory> = {};
+    for (const copy of copies) {
+      const trades = (eventsByCopy.get(copy.id) ?? []).sort(
+        (a, b) => new Date(a.tradedAt).getTime() - new Date(b.tradedAt).getTime(),
+      );
+      const origId = copy.original_owner_id ?? trades[0]?.fromUserId ?? copy.user_id;
+      result[copy.id] = {
+        userCardId: copy.id,
+        originalOwnerId: origId,
+        originalOwnerUsername: origId ? (usernameMap.get(origId) ?? "Unknown") : null,
+        trades,
+      };
+    }
+
+    return result;
   },
 };

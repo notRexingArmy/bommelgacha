@@ -77,6 +77,7 @@ export const adminService = {
       p_border_effect_type: r.border_effect_type,
       p_style_config: r.style_config as Json,
       p_is_active: r.is_active,
+      p_is_secret: Boolean(r.is_secret),
     });
     if (error) throw error;
   },

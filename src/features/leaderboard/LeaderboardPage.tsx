@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { EquippedBadgeIcon } from "@/features/profile/EquippedBadgeIcon";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useEconomyData } from "@/hooks/useEconomyData";
 import { useUiStore } from "@/stores/uiStore";
@@ -159,6 +160,12 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
                       </span>
                     )}
                     <div className="flex items-center gap-2">
+                      <EquippedBadgeIcon
+                        badgeKey={entry.profile.pinned_badge_family}
+                        userId={entry.profile.id}
+                        size={22}
+                        stopPropagation
+                      />
                       <span className="text-sm font-extrabold" style={{ color: entry.profile.name_color ?? "#f8fafc" }}>
                         {entry.profile.username}
                       </span>

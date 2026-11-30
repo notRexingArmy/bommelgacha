@@ -137,9 +137,12 @@ export function previewBulkDismantle(
 
   for (const copies of grouped.values()) {
     const sorted = [...copies].sort((a, b) => {
+      if (Boolean(a.is_locked) !== Boolean(b.is_locked)) return a.is_locked ? -1 : 1;
       if (a.is_favorite !== b.is_favorite) return a.is_favorite ? -1 : 1;
       if (a.is_traded !== b.is_traded) return a.is_traded ? -1 : 1;
-      return (finishMap.get(b.finish_id)?.tier_order ?? 0) - (finishMap.get(a.finish_id)?.tier_order ?? 0);
+      const tierDiff = (finishMap.get(b.finish_id)?.tier_order ?? 0) - (finishMap.get(a.finish_id)?.tier_order ?? 0);
+      if (tierDiff !== 0) return tierDiff;
+      return a.mint_number - b.mint_number;
     });
 
     for (const uc of sorted.slice(keepCount)) {
@@ -147,7 +150,7 @@ export function previewBulkDismantle(
       const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
       const finish = finishMap.get(uc.finish_id);
       if (!card || !rarity || !finish) continue;
-      if (!rarityIds.includes(rarity.id) || uc.is_traded) continue;
+      if (!rarityIds.includes(rarity.id) || uc.is_traded || uc.is_locked) continue;
       if (excludeFavorites && uc.is_favorite) continue;
       if (excludeSpecialFinishes && finish.tier_order > 0) continue;
       count += 1;
@@ -196,12 +199,17 @@ export function buildCollectionItems(
     if (showMode === "owned" && !isOwned) continue;
     if (showMode === "undiscovered" && isOwned) continue;
 
-    const sortedCopies = [...scopedCopies].sort(
+    const sortedCopies = [...scopedCopies].sort((a, b) => {
+      if (a.mint_number !== b.mint_number) return a.mint_number - b.mint_number;
+      return (finishMap.get(b.finish_id)?.tier_order ?? 0) - (finishMap.get(a.finish_id)?.tier_order ?? 0);
+    });
+
+    const highestFinishCopy = [...scopedCopies].sort(
       (a, b) => (finishMap.get(b.finish_id)?.tier_order ?? 0) - (finishMap.get(a.finish_id)?.tier_order ?? 0),
-    );
+    )[0];
 
     const bestFinish =
-      requestedFinish ?? finishMap.get(sortedCopies[0]?.finish_id ?? "") ?? baseFinish;
+      requestedFinish ?? finishMap.get(highestFinishCopy?.finish_id ?? "") ?? baseFinish;
     const dates = sortedCopies.map((c) => c.obtained_at).sort();
 
     items.push({

@@ -73,6 +73,10 @@ type ProfilesRow = {
   debug_mode_active: boolean;
   debug_unlimited_packs: boolean;
   is_invisible: boolean;
+  profile_section_order?: string[] | null;
+  auto_dismantle_enabled?: boolean;
+  auto_dismantle_keep_count?: number;
+  auto_dismantle_max_rarity_sort?: number;
   created_at: string;
   updated_at: string;
 };
@@ -93,6 +97,7 @@ type RaritiesRow = {
   border_effect_type: "solid" | "gradient_vertical" | "metallic_shine" | "lightning" | "rainbow_animated";
   style_config: Json;
   is_active: boolean;
+  is_secret?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -162,6 +167,8 @@ type CardsRow = {
   audio_path: string | null;
   metadata: Json;
   mint_counter: number;
+  first_discovered_by?: string | null;
+  first_discovered_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -185,6 +192,8 @@ type UserCardsRow = {
   origin: "pack" | "admin" | "wonder_pick" | "fusion";
   is_traded: boolean;
   is_favorite: boolean;
+  is_locked?: boolean;
+  is_mint_hidden?: boolean;
   obtained_at: string;
 };
 
@@ -219,6 +228,7 @@ type CardRequestsRow = {
   accepted_card_name: string | null;
   accepted_card_rank: number | null;
   accepted_rarity_id: string | null;
+  requester_dismissed_at?: string | null;
   created_at: string;
   updated_at: string;
 };

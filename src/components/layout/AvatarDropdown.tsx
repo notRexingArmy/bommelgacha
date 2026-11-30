@@ -1,8 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, Settings, UserPlus, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Bug,
+  Flame,
+  LogOut,
+  Newspaper,
+  PlusCircle,
+  Settings,
+  Ticket,
+  User,
+  UserPlus,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { EquippedBadgeIcon } from "@/features/profile/EquippedBadgeIcon";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { accountSwitcherService, type SavedAccountEntry } from "@/services/accountSwitcherService";
 import { authService } from "@/services/authService";
@@ -47,7 +60,6 @@ export function AvatarDropdown({
   const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
   const setRedeemModalOpen = useUiStore((s) => s.setRedeemModalOpen);
   const setCardRequestModalOpen = useUiStore((s) => s.setCardRequestModalOpen);
-  const openFriends = useUiStore((s) => s.openFriends);
   const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
   const openProfile = useUiStore((s) => s.openProfile);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
@@ -119,7 +131,7 @@ export function AvatarDropdown({
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-60 rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl">
+        <div className="absolute right-0 z-50 mt-2 w-64 rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl">
           <div className="flex items-center justify-between gap-2 px-2 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {profile.avatar_url ? (
@@ -134,7 +146,15 @@ export function AvatarDropdown({
                 </span>
               )}
               <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-white">{profile.username}</p>
+                <div className="flex items-center gap-1.5">
+                  <EquippedBadgeIcon
+                    badgeKey={profile.pinned_badge_family}
+                    userId={profile.id}
+                    size={18}
+                    onBeforeNavigate={() => setOpen(false)}
+                  />
+                  <p className="truncate text-sm font-extrabold text-white">{profile.username}</p>
+                </div>
                 <p className="font-mono text-xs text-slate-400">
                   {packsStored} / {packCap} packs
                 </p>
@@ -156,26 +176,17 @@ export function AvatarDropdown({
 
           <div className="my-1 border-t border-white/[0.08]" />
 
-          <div className="space-y-0.5 text-sm">
+          <div className="space-y-0.5 text-xs">
             <button
               type="button"
               onClick={() => {
                 setOpen(false);
                 openProfile(profile.id);
               }}
-              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-200 hover:bg-white/[0.08]"
             >
-              {t("menu.profile")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                openFriends();
-              }}
-              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
-            >
-              {t("menu.friends")}
+              <User className="h-4 w-4 text-sky-400" />
+              <span>{t("menu.profile")}</span>
             </button>
             <button
               type="button"
@@ -183,24 +194,33 @@ export function AvatarDropdown({
                 setOpen(false);
                 setLoginStreakModalOpen(true);
               }}
-              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-semibold text-slate-200 hover:bg-white/[0.08]"
             >
-              <span>{t("menu.loginStreak")}</span>
+              <span className="inline-flex items-center gap-2.5">
+                <Flame className="h-4 w-4 text-amber-400" />
+                <span>{t("menu.loginStreak")}</span>
+              </span>
               {(profile.login_streak ?? 0) > 0 && (
                 <span className="rounded-full bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-extrabold text-amber-300">
                   {profile.login_streak}d
                 </span>
               )}
             </button>
+          </div>
+
+          <div className="my-1.5 border-t border-white/[0.08]" />
+
+          <div className="grid grid-cols-2 gap-1.5 p-0.5">
             <button
               type="button"
               onClick={() => {
                 setOpen(false);
                 setRedeemModalOpen(true);
               }}
-              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-amber-400/30 hover:bg-white/[0.08]"
             >
-              {t("menu.redeemCode")}
+              <Ticket className="h-4 w-4 text-amber-400" />
+              <span className="line-clamp-1">{t("menu.redeemCode")}</span>
             </button>
             <button
               type="button"
@@ -208,19 +228,10 @@ export function AvatarDropdown({
                 setOpen(false);
                 setCardRequestModalOpen(true);
               }}
-              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-emerald-400/30 hover:bg-white/[0.08]"
             >
-              {t("menu.requestCard")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                setBugReportModalOpen(true);
-              }}
-              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
-            >
-              {t("menu.reportBug")}
+              <PlusCircle className="h-4 w-4 text-emerald-400" />
+              <span className="line-clamp-1">{t("menu.requestCard")}</span>
             </button>
             <button
               type="button"
@@ -228,9 +239,21 @@ export function AvatarDropdown({
                 setOpen(false);
                 openUpdates();
               }}
-              className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-200 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-sky-400/30 hover:bg-white/[0.08]"
             >
-              {t("menu.gameUpdates")}
+              <Newspaper className="h-4 w-4 text-sky-400" />
+              <span className="line-clamp-1">{t("menu.gameUpdates")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setBugReportModalOpen(true);
+              }}
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-rose-400/30 hover:bg-white/[0.08]"
+            >
+              <Bug className="h-4 w-4 text-rose-400" />
+              <span className="line-clamp-1">{t("menu.reportBug")}</span>
             </button>
           </div>
 
@@ -302,19 +325,20 @@ export function AvatarDropdown({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 hover:bg-rose-500/10"
-          >
-            {t("menu.logout")}
-          </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="flex flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-400 hover:bg-rose-500/10"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{t("menu.logout")}</span>
+            </button>
 
-          {appVersion && (
-            <p className="px-3 pb-1 pt-1.5 text-right font-mono text-[10px] text-slate-500">
-              v{appVersion}
-            </p>
-          )}
+            {appVersion && (
+              <span className="pr-2 font-mono text-[10px] text-slate-500">v{appVersion}</span>
+            )}
+          </div>
         </div>
       )}
     </div>

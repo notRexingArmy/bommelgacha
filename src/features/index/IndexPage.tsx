@@ -61,6 +61,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
       .map((card) => {
         const rarity = rarityMap.get(card.rarity_id);
         if (!rarity) return null;
+        if (rarity.is_secret && !card.first_discovered_at && profile.role !== "admin") return null;
         const owned = ownedByCard.get(card.id) ?? { total: 0, byFinish: {} };
         return {
           card,
@@ -103,11 +104,17 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
         if (filters.sortBy === "name_asc") return a.card.name.localeCompare(b.card.name);
         return a.card.rank - b.card.rank;
       });
-  }, [catalog, userCards.data, filters, globalCollectedSet]);
+  }, [catalog, userCards.data, filters, globalCollectedSet, profile.role]);
 
   if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
 
-  const visibleCount = catalog.cards.filter((c) => !c.is_hidden).length;
+  const rarityById = new Map(catalog.rarities.map((r) => [r.id, r]));
+  const visibleCount = catalog.cards.filter((c) => {
+    if (c.is_hidden) return false;
+    const rar = rarityById.get(c.rarity_id);
+    if (rar?.is_secret && !c.first_discovered_at && profile.role !== "admin") return false;
+    return true;
+  }).length;
 
   return (
     <div className="w-full space-y-4 px-6 py-5">

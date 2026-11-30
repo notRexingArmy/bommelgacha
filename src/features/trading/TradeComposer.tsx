@@ -1,14 +1,94 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { getMintBadgeClass } from "@/components/card/mintUtils";
+import { useCardImage } from "@/hooks/useCardImage";
 import { collectionService } from "@/services/collectionService";
 import { wishlistService } from "@/services/wishlistService";
 import { useTradeDraftStore } from "@/stores/tradeDraftStore";
-import type { CatalogSnapshot, ProfileRecord, UserCardRecord } from "@/types/domain";
+import { useUiStore } from "@/stores/uiStore";
+import type {
+  CardRecord,
+  CatalogSnapshot,
+  FinishVariantRecord,
+  ProfileRecord,
+  RarityRecord,
+  UserCardRecord,
+} from "@/types/domain";
 import { evaluateFairValue } from "./FairValueBar";
 import { TradePanelGrid } from "./TradePanelGrid";
 import { computeTradeCardValue } from "./tradeUtils";
+
+function SelectedTradeCardChip({
+  card,
+  rarity,
+  finish,
+  mintNumber,
+  language,
+  accent,
+  onRemove,
+}: {
+  card: CardRecord;
+  rarity: RarityRecord | undefined;
+  finish: FinishVariantRecord | undefined;
+  mintNumber: number;
+  language: "en" | "de";
+  accent: "give" | "get";
+  onRemove: () => void;
+}) {
+  const { src } = useCardImage(card, "thumb");
+  const styleCfg = (rarity?.style_config ?? {}) as Record<string, string | undefined>;
+  const borderAccent = styleCfg.color ?? styleCfg.badgeText ?? (accent === "give" ? "#f59e0b" : "#38bdf8");
+  const finishLabel = finish && finish.tier_order >= 1 ? (language === "de" ? finish.name_de : finish.name_en) : null;
+
+  return (
+    <div
+      className="group relative flex w-[210px] shrink-0 items-center gap-2.5 rounded-xl border bg-surface-900/95 p-1.5 pr-8 shadow-md transition hover:bg-surface-800/90"
+      style={{ borderColor: `${borderAccent}66` }}
+    >
+      <div className="h-12 w-[72px] shrink-0 overflow-hidden rounded-lg bg-surface-950 ring-1 ring-white/10">
+        {src ? (
+          <img src={src} alt={card.name} className="h-full w-full object-cover" />
+        ) : (
+          <div className="h-full w-full bg-surface-800" />
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="truncate text-xs font-extrabold leading-tight text-white">{card.name}</p>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="font-mono text-[10px] font-bold text-slate-400">#{card.rank}</span>
+          <span
+            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-black leading-none ${getMintBadgeClass(mintNumber)}`}
+          >
+            #{mintNumber}
+          </span>
+          {finishLabel && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase leading-none ${
+                finish?.effect_type === "glitch"
+                  ? "bg-cyan-500/20 text-cyan-200"
+                  : "bg-fuchsia-500/20 text-fuchsia-200"
+              }`}
+            >
+              {finishLabel}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={onRemove}
+        title={language === "de" ? "Aus Handel entfernen" : "Remove from trade"}
+        className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-surface-950/90 text-slate-400 transition hover:border-rose-400/50 hover:bg-rose-500/25 hover:text-rose-200"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
 
 interface TradeComposerProps {
   catalog: CatalogSnapshot;
@@ -37,6 +117,9 @@ export function TradeComposer({
   onSubmit,
 }: TradeComposerProps) {
   const { t } = useTranslation();
+  const language = useUiStore((s) => s.language);
+  const [mobileSide, setMobileSide] = useState<"give" | "get">("give");
+  const [mobileDockExpanded, setMobileDockExpanded] = useState(false);
   const { parentTradeId, senderCardIds, receiverCardIds, toggleSenderCard, toggleReceiverCard } =
     useTradeDraftStore();
 
@@ -57,6 +140,8 @@ export function TradeComposer({
 
   const partnerCards = partnerCardsQuery.data ?? [];
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
+  const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+  const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
 
   const senderValue = useMemo(
     () =>
@@ -83,17 +168,44 @@ export function TradeComposer({
   const fair = evaluateFairValue(senderValue, receiverValue, senderCardIds.length, receiverCardIds.length);
   const canSend = partner.accepting_trades && fair.valid && !isSubmitting;
 
-  const summaryNames = (ids: string[], source: UserCardRecord[]) =>
-    ids
-      .map((id) => {
-        const uc = source.find((c) => c.id === id);
-        const c = uc ? cardMap.get(uc.card_id) : undefined;
-        return c ? `#${c.rank} ${c.name}` : null;
-      })
-      .filter((x): x is string => Boolean(x));
+  const selectedSenderItems = useMemo(
+    () =>
+      senderCardIds
+        .map((id) => {
+          const uc = myCards.find((c) => c.id === id);
+          const card = uc ? cardMap.get(uc.card_id) : undefined;
+          if (!uc || !card) return null;
+          return {
+            uc,
+            card,
+            rarity: rarityMap.get(card.rarity_id),
+            finish: finishMap.get(uc.finish_id),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+    [senderCardIds, myCards, cardMap, rarityMap, finishMap],
+  );
+
+  const selectedReceiverItems = useMemo(
+    () =>
+      receiverCardIds
+        .map((id) => {
+          const uc = partnerCards.find((c) => c.id === id);
+          const card = uc ? cardMap.get(uc.card_id) : undefined;
+          if (!uc || !card) return null;
+          return {
+            uc,
+            card,
+            rarity: rarityMap.get(card.rarity_id),
+            finish: finishMap.get(uc.finish_id),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+    [receiverCardIds, partnerCards, cardMap, rarityMap, finishMap],
+  );
 
   return (
-    <div className="flex h-[calc(100vh-58px)] w-full flex-col gap-4 px-6 pb-24 pt-4">
+    <div className="flex min-h-[calc(100vh-116px)] w-full flex-col gap-3 px-3 pb-44 pt-3 sm:px-6 lg:h-[calc(100vh-58px)] lg:gap-4 lg:pb-52 lg:pt-4">
       <div className="shrink-0">
         <button
           type="button"
@@ -102,7 +214,7 @@ export function TradeComposer({
         >
           {t("trading.backToTrading")}
         </button>
-        <h1 className="mt-1 text-3xl font-black tracking-tight text-white">
+        <h1 className="mt-1 text-2xl font-black tracking-tight text-white sm:text-3xl">
           {t("trading.tradeWith", { name: partner.username })}
         </h1>
         <p className="mt-1 text-xs text-slate-400">{t("trading.composerHint")}</p>
@@ -114,65 +226,166 @@ export function TradeComposer({
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-2">
-        <TradePanelGrid
-          title={t("trading.youGive")}
-          side="give"
-          partnerName={partner.username}
-          catalog={catalog}
-          panelCards={myCards}
-          myCards={myCards}
-          partnerCards={partnerCards}
-          recipientWishlist={partnerWishlistQuery.data ?? []}
-          selectedIds={senderCardIds}
-          pendingSet={pendingSet}
-          onToggle={toggleSenderCard}
-        />
-
-        <TradePanelGrid
-          title={t("trading.youGetFrom", { name: partner.username })}
-          side="get"
-          partnerName={partner.username}
-          catalog={catalog}
-          panelCards={partnerCards}
-          myCards={myCards}
-          partnerCards={partnerCards}
-          recipientWishlist={myWishlistQuery.data ?? []}
-          selectedIds={receiverCardIds}
-          pendingSet={new Set()}
-          onToggle={toggleReceiverCard}
-        />
+      <div className="grid shrink-0 grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-surface-900 p-1 text-xs lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileSide("give")}
+          className={`rounded-lg py-2 font-extrabold transition ${
+            mobileSide === "give"
+              ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50"
+              : "text-slate-400"
+          }`}
+        >
+          {t("trading.youGive")} ({senderCardIds.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileSide("get")}
+          className={`rounded-lg py-2 font-extrabold transition ${
+            mobileSide === "get"
+              ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50"
+              : "text-slate-400"
+          }`}
+        >
+          {t("trading.youGet")} ({receiverCardIds.length})
+        </button>
       </div>
 
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-white/10 bg-[#101116]/95 px-6 py-3.5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-1 flex-wrap items-center gap-4 text-xs">
-            <div className="min-w-[160px] max-w-sm">
-              <p className="font-bold text-white">
-                {t("trading.youGive")} ({senderCardIds.length}) ·{" "}
-                <span className="font-mono text-amber-300">{senderValue.toLocaleString()}</span>
-              </p>
-              <p className="truncate text-[11px] text-slate-400">
-                {senderCardIds.length > 0 ? summaryNames(senderCardIds, myCards).join(", ") : t("trading.nothingYet")}
-              </p>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className={mobileSide === "give" ? "flex min-h-0 flex-1 flex-col" : "hidden min-h-0 flex-1 flex-col lg:flex"}>
+          <TradePanelGrid
+            title={t("trading.youGive")}
+            side="give"
+            partnerName={partner.username}
+            catalog={catalog}
+            panelCards={myCards}
+            myCards={myCards}
+            partnerCards={partnerCards}
+            recipientWishlist={partnerWishlistQuery.data ?? []}
+            selectedIds={senderCardIds}
+            pendingSet={pendingSet}
+            onToggle={toggleSenderCard}
+          />
+        </div>
+
+        <div className={mobileSide === "get" ? "flex min-h-0 flex-1 flex-col" : "hidden min-h-0 flex-1 flex-col lg:flex"}>
+          <TradePanelGrid
+            title={t("trading.youGetFrom", { name: partner.username })}
+            side="get"
+            partnerName={partner.username}
+            catalog={catalog}
+            panelCards={partnerCards}
+            myCards={myCards}
+            partnerCards={partnerCards}
+            recipientWishlist={myWishlistQuery.data ?? []}
+            selectedIds={receiverCardIds}
+            pendingSet={new Set()}
+            onToggle={toggleReceiverCard}
+          />
+        </div>
+      </div>
+
+      <div className="fixed bottom-[calc(60px+env(safe-area-inset-bottom))] left-0 right-0 z-30 border-t border-white/10 bg-[#101116]/95 px-3 py-2.5 shadow-[0_-10px_30px_rgba(0,0,0,0.5)] backdrop-blur-md md:bottom-0 sm:px-6 sm:py-3.5">
+        <div className="mx-auto max-w-[1440px] space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileDockExpanded((v) => !v)}
+            className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-surface-900/90 px-3 py-1.5 text-xs font-bold text-slate-200 lg:hidden"
+          >
+            <span>
+              {t("trading.youGive")} ({senderCardIds.length}) ⇄ {t("trading.youGet")} ({receiverCardIds.length})
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
+              {mobileDockExpanded
+                ? language === "de"
+                  ? "Ausblenden"
+                  : "Hide"
+                : language === "de"
+                  ? "Karten zeigen"
+                  : "Show cards"}
+              {mobileDockExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+            </span>
+          </button>
+
+          <div
+            className={`${
+              mobileDockExpanded ? "grid" : "hidden"
+            } grid-cols-1 items-stretch gap-3 text-xs lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]`}
+          >
+            <div className="flex min-w-0 flex-col justify-between rounded-xl border border-amber-400/20 bg-surface-950/85 px-3 py-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="font-extrabold text-white">
+                  {t("trading.youGive")}{" "}
+                  <span className="font-mono text-slate-400">({senderCardIds.length})</span>
+                </span>
+                <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-amber-300">
+                  {senderValue.toLocaleString()} pts
+                </span>
+              </div>
+              {selectedSenderItems.length === 0 ? (
+                <div className="flex h-[60px] items-center justify-center rounded-lg border border-dashed border-white/[0.07] text-[11px] text-slate-500">
+                  {t("trading.nothingYet")}
+                </div>
+              ) : (
+                <div className="bommel-scroll flex items-center gap-2 overflow-x-auto pb-1">
+                  {selectedSenderItems.map((item) => (
+                    <SelectedTradeCardChip
+                      key={item.uc.id}
+                      card={item.card}
+                      rarity={item.rarity}
+                      finish={item.finish}
+                      mintNumber={item.uc.mint_number}
+                      language={language}
+                      accent="give"
+                      onRemove={() => toggleSenderCard(item.uc.id)}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
 
-            <ArrowLeftRight className="h-4 w-4 shrink-0 text-amber-400" />
-
-            <div className="min-w-[160px] max-w-sm">
-              <p className="font-bold text-white">
-                {t("trading.youGet")} ({receiverCardIds.length}) ·{" "}
-                <span className="font-mono text-sky-300">{receiverValue.toLocaleString()}</span>
-              </p>
-              <p className="truncate text-[11px] text-slate-400">
-                {receiverCardIds.length > 0
-                  ? summaryNames(receiverCardIds, partnerCards).join(", ")
-                  : t("trading.nothingYet")}
-              </p>
+            <div className="hidden items-center justify-center lg:flex">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-surface-900 text-amber-400 shadow">
+                <ArrowLeftRight className="h-4 w-4" />
+              </span>
             </div>
 
+            <div className="flex min-w-0 flex-col justify-between rounded-xl border border-sky-400/20 bg-surface-950/85 px-3 py-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="font-extrabold text-white">
+                  {t("trading.youGet")}{" "}
+                  <span className="font-mono text-slate-400">({receiverCardIds.length})</span>
+                </span>
+                <span className="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-sky-300">
+                  {receiverValue.toLocaleString()} pts
+                </span>
+              </div>
+              {selectedReceiverItems.length === 0 ? (
+                <div className="flex h-[60px] items-center justify-center rounded-lg border border-dashed border-white/[0.07] text-[11px] text-slate-500">
+                  {t("trading.nothingYet")}
+                </div>
+              ) : (
+                <div className="bommel-scroll flex items-center gap-2 overflow-x-auto pb-1">
+                  {selectedReceiverItems.map((item) => (
+                    <SelectedTradeCardChip
+                      key={item.uc.id}
+                      card={item.card}
+                      rarity={item.rarity}
+                      finish={item.finish}
+                      mintNumber={item.uc.mint_number}
+                      language={language}
+                      accent="get"
+                      onRemove={() => toggleReceiverCard(item.uc.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <span
-              className={`rounded-full border px-3 py-1 text-[11px] font-bold ${
+              className={`rounded-full border px-3.5 py-1 text-[11px] font-bold ${
                 fair.valid
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                   : fair.reason === "need_both"
@@ -186,23 +399,23 @@ export function TradeComposer({
                   ? t("trading.fairValueNeedBoth")
                   : t("trading.fairValueInvalid")}
             </span>
-          </div>
 
-          <button
-            type="button"
-            disabled={!canSend}
-            onClick={() =>
-              onSubmit({
-                receiverId: partner.id,
-                senderCardIds,
-                receiverCardIds,
-                parentTradeId,
-              })
-            }
-            className="rounded-xl bg-gradient-to-r from-[#d9534f] via-[#df7a3a] to-[#d99b38] px-6 py-2.5 text-sm font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {parentTradeId ? t("trading.sendCounter") : t("trading.reviewAndSend")}
-          </button>
+            <button
+              type="button"
+              disabled={!canSend}
+              onClick={() =>
+                onSubmit({
+                  receiverId: partner.id,
+                  senderCardIds,
+                  receiverCardIds,
+                  parentTradeId,
+                })
+              }
+              className="rounded-xl bg-gradient-to-r from-[#d9534f] via-[#df7a3a] to-[#d99b38] px-7 py-2 text-sm font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {parentTradeId ? t("trading.sendCounter") : t("trading.reviewAndSend")}
+            </button>
+          </div>
         </div>
       </div>
     </div>

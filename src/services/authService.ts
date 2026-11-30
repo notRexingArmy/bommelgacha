@@ -2,12 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ProfileRecord } from "@/types/domain";
+import { isTauriMobile, isTauriRuntime } from "@/utils/platform";
 import { sessionService } from "./sessionService";
 import { getSupabaseClient, hasSupabaseEnv } from "./supabaseClient";
-
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
 
 export function formatAuthError(code: string, err: unknown): Error {
   if (err instanceof Error) {
@@ -43,7 +40,9 @@ export const authService = {
     }
     const supabase = getSupabaseClient();
     let redirectTo = "bommelgacha://auth/callback";
-    if (isTauriRuntime()) {
+    if (isTauriMobile()) {
+      redirectTo = "bommelgacha://auth/callback";
+    } else if (isTauriRuntime()) {
       try {
         const port = await invoke<number>("start_oauth_loopback");
         redirectTo = `http://127.0.0.1:${port}/auth/callback`;
@@ -93,7 +92,11 @@ export const authService = {
     if (isTauriRuntime()) {
       unlisteners.push(await listen<string>("auth-callback", (event) => onUrl(event.payload)));
       try {
-        const { onOpenUrl } = await import("@tauri-apps/plugin-deep-link");
+        const { getCurrent, onOpenUrl } = await import("@tauri-apps/plugin-deep-link");
+        const initialUrls = await getCurrent().catch(() => null);
+        if (initialUrls && initialUrls.length > 0) {
+          initialUrls.forEach(onUrl);
+        }
         unlisteners.push(await onOpenUrl((urls) => urls.forEach(onUrl)));
       } catch {
       }

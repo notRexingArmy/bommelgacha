@@ -102,10 +102,14 @@ export function TradePanelGrid({
         if (side === "get" && (myCountByCard.get(card.id) ?? 0) > 0) continue;
       }
 
-      const sortedCopies = [...copies].sort(
+      const sortedCopies = [...copies].sort((a, b) => {
+        if (a.mint_number !== b.mint_number) return a.mint_number - b.mint_number;
+        return (finishMap.get(b.finish_id)?.tier_order ?? 0) - (finishMap.get(a.finish_id)?.tier_order ?? 0);
+      });
+      const highestFinishCopy = [...copies].sort(
         (a, b) => (finishMap.get(b.finish_id)?.tier_order ?? 0) - (finishMap.get(a.finish_id)?.tier_order ?? 0),
-      );
-      const bestFinish = finishMap.get(sortedCopies[0].finish_id);
+      )[0];
+      const bestFinish = finishMap.get(highestFinishCopy.finish_id);
       if (!bestFinish) continue;
 
       const matchesWishlist = recipientWishlist.some(
@@ -297,6 +301,7 @@ export function TradePanelGrid({
                   card={stack.card}
                   rarity={stack.rarity}
                   finish={stack.bestFinish}
+                  mintNumber={stack.copies[0]?.mint_number}
                   copyCount={stack.copies.length}
                   compact
                   isTraded={stack.copies.length === 1 && stack.hasTraded}

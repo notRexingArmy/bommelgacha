@@ -10,7 +10,6 @@
     "fs:default",
     "fs:allow-appcache-read-recursive",
     "fs:allow-appcache-write-recursive",
-    "process:default",
-    "updater:default"
+    "process:default"
   ]
 }

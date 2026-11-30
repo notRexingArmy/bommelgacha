@@ -1,6 +1,8 @@
 import { useMemo } from "react";
+import { ArrowRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { useUiStore } from "@/stores/uiStore";
 import type {
   CardRecord,
   CatalogSnapshot,
@@ -13,6 +15,7 @@ export interface InspectableCard {
   card: CardRecord;
   rarity: RarityRecord;
   finish: FinishVariantRecord;
+  mintNumber?: number | null;
   copyCount?: number;
   isTraded?: boolean;
   isFavorite?: boolean;
@@ -26,6 +29,9 @@ interface HomeCarouselsProps {
 
 export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsProps) {
   const { t } = useTranslation();
+  const homeSections = useUiStore((s) => s.homeSections);
+  const language = useUiStore((s) => s.language);
+  const setActiveTab = useUiStore((s) => s.setActiveTab);
 
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
@@ -56,6 +62,7 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
         card,
         rarity,
         finish,
+        mintNumber: uc.mint_number,
         copyCount: countByCard.get(uc.card_id) ?? 1,
         isTraded: uc.is_traded,
         isFavorite: uc.is_favorite,
@@ -96,6 +103,7 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
           card,
           rarity,
           finish,
+          mintNumber: uc.mint_number,
           copyCount: countByCard.get(uc.card_id) ?? 1,
           isTraded: uc.is_traded,
           isFavorite: uc.is_favorite,
@@ -108,7 +116,7 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
     if (!baseFinish) return [];
     return catalog.cards
       .filter((c) => !c.is_hidden)
-      .slice(0, 12)
+      .slice(0, 25)
       .map((card) => {
         const rarity = rarityMap.get(card.rarity_id);
         if (!rarity) return null;
@@ -117,7 +125,11 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [catalog.cards, rarityMap, baseFinish]);
 
-  const renderRow = (title: string, items: Array<InspectableCard & { key: string }>) => (
+  const renderRow = (
+    title: string,
+    items: Array<InspectableCard & { key: string }>,
+    showIndexTail = false,
+  ) => (
     <section className="space-y-3">
       <h2 className="text-base font-bold text-white">{title}</h2>
       {items.length === 0 ? (
@@ -132,6 +144,7 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
                 card={item.card}
                 rarity={item.rarity}
                 finish={item.finish}
+                mintNumber={item.mintNumber}
                 copyCount={item.copyCount}
                 isTraded={item.isTraded}
                 isFavorite={item.isFavorite}
@@ -139,16 +152,34 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
               />
             </div>
           ))}
+          {showIndexTail && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("index")}
+              className="group flex w-[140px] shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-amber-400/35 bg-surface-900/75 px-4 text-center transition hover:border-amber-400/80 hover:bg-amber-500/10"
+            >
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-amber-400/45 bg-amber-500/15 text-amber-300 transition group-hover:translate-x-1 group-hover:bg-amber-400 group-hover:text-surface-950">
+                <ArrowRight className="h-5 w-5" />
+              </span>
+              <span className="text-xs font-extrabold text-amber-200">
+                {language === "de" ? "Alle im Index" : "View Index"}
+              </span>
+            </button>
+          )}
         </div>
       )}
     </section>
   );
 
+  const showAny =
+    homeSections.recentlyCollected || homeSections.yourRarest || homeSections.featuredTop;
+  if (!showAny) return null;
+
   return (
     <div className="space-y-7">
-      {renderRow(t("home.recentlyCollected"), recentItems)}
-      {renderRow(t("home.yourRarest"), rarestItems)}
-      {renderRow(t("home.featuredTop"), featuredItems)}
+      {homeSections.recentlyCollected && renderRow(t("home.recentlyCollected"), recentItems)}
+      {homeSections.yourRarest && renderRow(t("home.yourRarest"), rarestItems)}
+      {homeSections.featuredTop && renderRow(t("home.featuredTop"), featuredItems, true)}
     </div>
   );
 }

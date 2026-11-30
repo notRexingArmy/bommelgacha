@@ -86,6 +86,7 @@ export interface RarityBorderPresentation {
   style: CSSProperties;
   badgeStyle: CSSProperties;
   isLightning?: boolean;
+  isDivine?: boolean;
   lightningPrimary?: string;
   lightningSecondary?: string;
   innerFxClassName?: string;
@@ -111,7 +112,18 @@ export function resolveRarityBorder(rarity: RarityRecord, card?: CardRecord): Ra
       : rarity.border_effect_type;
 
   if (effectiveType === "rainbow_animated") {
-    return { className: "bg-border-rainbow", style: {}, badgeStyle };
+    return {
+      className: "bg-border-rainbow",
+      style: {},
+      badgeStyle: {
+        background: "linear-gradient(135deg, #2d1d08 0%, #45290d 50%, #2b1438 100%)",
+        color: "#fef08a",
+        border: "1px solid rgba(253, 224, 71, 0.7)",
+        boxShadow: "0 0 12px rgba(251, 191, 36, 0.45)",
+      },
+      isDivine: true,
+      innerFxClassName: "border-divine-inner-fx",
+    };
   }
 
   if (effectiveType === "lightning") {
@@ -167,8 +179,11 @@ export function resolveRarityBorder(rarity: RarityRecord, card?: CardRecord): Ra
     const top = cardPrimary ?? String(cfg.topColor ?? "#9333ea");
     const bottom = cardSecondary ?? String(cfg.bottomColor ?? "#f97316");
     return {
-      className: "",
-      style: { backgroundImage: `linear-gradient(180deg, ${top}, ${bottom})` },
+      className: "bg-border-mythical",
+      style: {
+        "--mythical-top": top,
+        "--mythical-bottom": bottom,
+      } as CSSProperties,
       badgeStyle,
     };
   }

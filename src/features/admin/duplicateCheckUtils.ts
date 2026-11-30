@@ -1,10 +1,50 @@
 import type { CardRecord } from "@/types/domain";
 import { hammingDistanceHex64 } from "./imagePipeline";
 
-export const VISUAL_DUPLICATE_MAX_DISTANCE = 6;
+export const VISUAL_DUPLICATE_MAX_DISTANCE = 10;
 
 const IGNORED_PAIRS_KEY = "bommel_ignored_dupe_pairs_v1";
+const SCANNED_DHASHES_KEY = "bommel_scanned_dhashes_v1";
 const scannedVisualHashMap = new Map<string, string>();
+let persistTimer: number | null = null;
+
+try {
+  const raw = localStorage.getItem(SCANNED_DHASHES_KEY);
+  if (raw) {
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string" && v.length === 16) {
+          scannedVisualHashMap.set(k, v);
+        }
+      }
+    }
+  }
+} catch {
+}
+
+function schedulePersistScannedHashes(): void {
+  if (persistTimer !== null) return;
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    try {
+      const obj: Record<string, string> = {};
+      for (const [k, v] of scannedVisualHashMap.entries()) {
+        obj[k] = v;
+      }
+      localStorage.setItem(SCANNED_DHASHES_KEY, JSON.stringify(obj));
+    } catch {
+    }
+  }, 400);
+}
+
+export function clearScannedVisualHashes(): void {
+  scannedVisualHashMap.clear();
+  try {
+    localStorage.removeItem(SCANNED_DHASHES_KEY);
+  } catch {
+  }
+}
 
 export function makeDuplicatePairKey(cardIdA: string, cardIdB: string): string {
   return cardIdA < cardIdB ? `${cardIdA}:${cardIdB}` : `${cardIdB}:${cardIdA}`;
@@ -39,6 +79,7 @@ export function getScannedVisualHashMap(): Map<string, string> {
 export function setScannedVisualHash(cardId: string, dhash: string): void {
   if (dhash && dhash.length === 16) {
     scannedVisualHashMap.set(cardId, dhash);
+    schedulePersistScannedHashes();
   }
 }
 

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Shield, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isTradeBanned } from "@/features/profile/banUtils";
+import { EquippedBadgeIcon } from "@/features/profile/EquippedBadgeIcon";
 import { getUsernameStyle } from "@/features/profile/nameStyleUtils";
 import { collectionService } from "@/services/collectionService";
 import { settingsService } from "@/services/settingsService";
@@ -176,6 +177,13 @@ export function OwnersModal({ card, catalog, currentUserId, onClose }: OwnersMod
                     )}
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <EquippedBadgeIcon
+                        badgeKey={entry.profile.pinned_badge_family}
+                        userId={entry.profile.id}
+                        size={20}
+                        stopPropagation
+                        onBeforeNavigate={onClose}
+                      />
                       <button
                         type="button"
                         onClick={() => {

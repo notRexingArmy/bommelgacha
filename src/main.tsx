@@ -6,6 +6,9 @@ import "./config/cosmetics.css";
 import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { Providers } from "@/app/Providers";
 import { App } from "@/app/App";
+import { lockPortraitOrientation } from "@/utils/platform";
+
+lockPortraitOrientation();
 
 const syncWindowVisibility = () => {
   document.documentElement.classList.toggle("window-hidden", document.hidden);

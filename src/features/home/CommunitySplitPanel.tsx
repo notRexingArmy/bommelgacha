@@ -66,6 +66,7 @@ export function CommunitySplitPanel({
   const pushToast = useToastStore((s) => s.push);
   const language = useUiStore((s) => s.language);
   const openProfile = useUiStore((s) => s.openProfile);
+  const homeSections = useUiStore((s) => s.homeSections);
   const [openPickerPullId, setOpenPickerPullId] = useState<string | null>(null);
   const [hoveredReaction, setHoveredReaction] = useState<{ pullId: string; emoji: string } | null>(null);
   const [modalState, setModalState] = useState<{ groups: PullReactionGroup[]; emoji: string } | null>(null);
@@ -143,8 +144,14 @@ export function CommunitySplitPanel({
     return t("home.statusCancelled");
   };
 
+  const showTrades = homeSections.recentTrades;
+  const showPulls = homeSections.rarePulls;
+
+  if (!showTrades && !showPulls) return null;
+
   return (
-    <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <section className={`grid grid-cols-1 gap-6 ${showTrades && showPulls ? "lg:grid-cols-2" : ""}`}>
+      {showTrades && (
       <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
         <h2 className="mb-3.5 text-base font-bold text-white">{t("home.recentTrades")}</h2>
 
@@ -177,7 +184,9 @@ export function CommunitySplitPanel({
           </ul>
         )}
       </div>
+      )}
 
+      {showPulls && (
       <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
         <h2 className="mb-3.5 text-base font-bold text-white">{t("home.communityRarePulls")}</h2>
 
@@ -196,13 +205,23 @@ export function CommunitySplitPanel({
               const pullReactions = reactionsByPull.get(entry.id);
               const reactionGroups = pullReactions ? Array.from(pullReactions.values()) : [];
               const pickerOpen = openPickerPullId === entry.id;
+              const isFirstDiscovery = Boolean(entry.is_first_discovery);
               return (
                 <li
                   key={entry.id}
-                  className={`space-y-2 rounded-xl border px-3.5 py-2.5 text-xs ${accent.border} ${accent.bg}`}
+                  className={`space-y-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    isFirstDiscovery
+                      ? "border-fuchsia-400/65 bg-gradient-to-r from-fuchsia-600/20 via-purple-500/15 to-amber-500/20 shadow-[0_0_20px_rgba(232,121,249,0.2)]"
+                      : `${accent.border} ${accent.bg}`
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5 truncate">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      {isFirstDiscovery && (
+                        <span className="shrink-0 rounded-full border border-fuchsia-300/60 bg-fuchsia-500/25 px-2 py-0.5 font-mono text-[10px] font-black uppercase tracking-wider text-fuchsia-100">
+                          ✨ {language === "de" ? "Erstentdeckung!" : "First Discovery!"}
+                        </span>
+                      )}
                       <span className={`shrink-0 font-mono text-[11px] font-black uppercase tracking-wider ${accent.label}`}>
                         {rarityName}
                       </span>
@@ -355,6 +374,7 @@ export function CommunitySplitPanel({
           </ul>
         )}
       </div>
+      )}
       {modalState && (
         <ReactionsDetailModal
           groups={modalState.groups}

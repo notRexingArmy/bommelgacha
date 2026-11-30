@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { GAME_CONFIG } from "@/config/gameConfig";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
@@ -8,6 +8,7 @@ import type { PackStatus } from "@/types/domain";
 interface PackHeroProps {
   userId: string;
   status: PackStatus;
+  packRegenMultiplier?: number;
   isOpening: boolean;
   onOpenOne: () => void;
   onOpenAll: () => void;
@@ -23,6 +24,7 @@ function formatTimer(seconds: number): string {
 export function PackHero({
   userId,
   status,
+  packRegenMultiplier = 1,
   isOpening,
   onOpenOne,
   onOpenAll,
@@ -31,11 +33,15 @@ export function PackHero({
   const { t } = useTranslation();
   const { equipped } = useEquippedCosmetics(userId);
   const packSkin = equipped.packWrapper;
-  const [secondsLeft, setSecondsLeft] = useState(status.next_pack_in_seconds);
+  const speedMult = Math.max(1, packRegenMultiplier);
+  const effectiveRegenSeconds = Math.max(10, Math.round(GAME_CONFIG.PACK_REGEN_SECONDS / speedMult));
+  const [secondsLeft, setSecondsLeft] = useState(
+    Math.min(status.next_pack_in_seconds, effectiveRegenSeconds),
+  );
 
   useEffect(() => {
-    setSecondsLeft(status.next_pack_in_seconds);
-  }, [status.next_pack_in_seconds, status.packs_stored, status.last_pack_regen_at]);
+    setSecondsLeft(Math.min(status.next_pack_in_seconds, effectiveRegenSeconds));
+  }, [status.next_pack_in_seconds, status.packs_stored, status.last_pack_regen_at, effectiveRegenSeconds]);
 
   useEffect(() => {
     if (status.packs_stored >= status.pack_cap) return;
@@ -43,18 +49,19 @@ export function PackHero({
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           onTimerExpired();
-          return GAME_CONFIG.PACK_REGEN_SECONDS;
+          return effectiveRegenSeconds;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [status.packs_stored, status.pack_cap, onTimerExpired]);
+  }, [status.packs_stored, status.pack_cap, effectiveRegenSeconds, onTimerExpired]);
 
   const isFull = status.packs_stored >= status.pack_cap;
+  const isBoosted = speedMult > 1;
   const radius = 50;
   const circumference = 2 * Math.PI * radius;
-  const progress = isFull ? 1 : 1 - secondsLeft / GAME_CONFIG.PACK_REGEN_SECONDS;
+  const progress = isFull ? 1 : 1 - secondsLeft / effectiveRegenSeconds;
   const clamped = Math.max(0, Math.min(1, progress));
   const dashOffset = circumference * (1 - clamped);
   const angleRad = clamped * Math.PI * 2 - Math.PI / 2;
@@ -62,19 +69,25 @@ export function PackHero({
   const dotY = 64 + radius * Math.sin(angleRad);
 
   return (
-    <section className="rounded-2xl border border-white/[0.07] bg-surface-900 px-8 py-7">
-      <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[1fr_auto_1fr]">
-        <div className="max-w-sm space-y-2">
+    <section className="rounded-2xl border border-white/[0.07] bg-surface-900 px-4 py-5 sm:px-8 sm:py-7">
+      <div className="grid grid-cols-1 items-center gap-6 sm:gap-8 lg:grid-cols-[1fr_auto_1fr]">
+        <div className="mx-auto max-w-sm space-y-2 text-center lg:mx-0 lg:text-left">
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
             {t("home.packReady")}
           </p>
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-baseline justify-center gap-1.5 lg:justify-start">
             <span className="font-mono text-5xl font-black tracking-tight text-white">
               {status.packs_stored}
             </span>
             <span className="font-mono text-xl font-bold text-slate-400">/ {status.pack_cap}</span>
           </div>
           <p className="pt-1 text-xs leading-relaxed text-slate-400">{t("home.packRegenDesc")}</p>
+          {isBoosted && (
+            <p className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-300">
+              <Zap className="h-3 w-3" />
+              {speedMult}× · 1 Pack / {formatTimer(effectiveRegenSeconds)}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col items-center">
@@ -154,8 +167,8 @@ export function PackHero({
         </div>
 
         <div className="flex flex-col items-center lg:items-end">
-          <div className="relative flex h-32 w-32 items-center justify-center">
-            <svg className="h-32 w-32" viewBox="0 0 128 128">
+          <div className="relative flex h-36 w-36 items-center justify-center">
+            <svg className="h-36 w-36" viewBox="0 0 128 128">
               <circle cx="64" cy="64" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
               <circle
                 cx="64"
@@ -172,13 +185,19 @@ export function PackHero({
               />
               {!isFull && <circle cx={dotX} cy={dotY} r="5" fill="#fb923c" />}
             </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
+              <span className="max-w-[78px] text-[9px] font-bold uppercase leading-tight tracking-wide text-slate-400">
                 {t("home.nextPack")}
               </span>
-              <span className={`mt-0.5 font-mono text-xl font-black ${isFull ? "text-emerald-300" : "text-white"}`}>
+              <span className={`mt-1 font-mono text-xl font-black leading-none ${isFull ? "text-emerald-300" : isBoosted ? "text-emerald-300" : "text-white"}`}>
                 {isFull ? t("home.full") : formatTimer(secondsLeft)}
               </span>
+              {!isFull && isBoosted && (
+                <span className="mt-1 inline-flex items-center gap-0.5 font-mono text-[10px] font-black text-emerald-400">
+                  <Zap className="h-2.5 w-2.5" />
+                  {speedMult}×
+                </span>
+              )}
             </div>
           </div>
         </div>

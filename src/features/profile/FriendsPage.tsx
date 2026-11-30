@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
-import { Check } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSocialData } from "@/hooks/useSocialData";
 import { useTradeData } from "@/hooks/useTradeData";
+import { tradeService } from "@/services/tradeService";
 import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
 import { isTradeBanned } from "./banUtils";
 import { getUsernameStyle } from "./nameStyleUtils";
+import { EquippedBadgeIcon } from "./EquippedBadgeIcon";
 
 export function FriendsPage({
   userId,
@@ -16,9 +19,20 @@ export function FriendsPage({
   currentProfile: ProfileRecord;
 }) {
   const { t } = useTranslation();
-  const { openProfile, startTradeWith, openUserCollection } = useUiStore();
+  const { language, openProfile, startTradeWith, openUserCollection } = useUiStore();
   const { friends, sendFriend, respondFriend, removeFriend } = useSocialData(userId);
   const { players } = useTradeData(userId);
+
+  const wishlistMatchesQuery = useQuery({
+    queryKey: ["wishlist-trade-matches", userId],
+    queryFn: () => tradeService.getWishlistMatches(),
+    staleTime: 1000 * 60,
+  });
+
+  const matchByUserId = useMemo(
+    () => new Map((wishlistMatchesQuery.data ?? []).map((m) => [m.user_id, m])),
+    [wishlistMatchesQuery.data],
+  );
 
   const [usernameQuery, setUsernameQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -127,6 +141,12 @@ export function FriendsPage({
                     {f.other_profile.username.slice(0, 2).toUpperCase()}
                   </span>
                 )}
+                <EquippedBadgeIcon
+                  badgeKey={f.other_profile.pinned_badge_family}
+                  userId={f.other_profile.id}
+                  size={20}
+                  stopPropagation
+                />
                 <span className="font-bold hover:underline" style={getUsernameStyle(f.other_profile)}>
                   {f.other_profile.username}
                 </span>
@@ -169,15 +189,20 @@ export function FriendsPage({
             {accepted.map((f) => {
               const canTrade =
                 f.other_profile.accepting_trades && !selfTradeBanned && !isTradeBanned(f.other_profile);
+              const match = matchByUserId.get(f.other_profile.id);
               return (
                 <div
                   key={f.friendship_id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-surface-950/60 px-4 py-3 text-xs"
+                  className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+                    match?.is_mutual
+                      ? "border-emerald-400/35 bg-emerald-500/[0.06]"
+                      : "border-white/[0.06] bg-surface-950/60"
+                  }`}
                 >
                   <button
                     type="button"
                     onClick={() => openProfile(f.other_profile.id)}
-                    className="flex items-center gap-3 text-left"
+                    className="flex flex-wrap items-center gap-3 text-left"
                   >
                     {f.other_profile.avatar_url ? (
                       <img src={f.other_profile.avatar_url} alt="" className="h-9 w-9 rounded-lg object-cover ring-1 ring-white/10" />
@@ -186,9 +211,25 @@ export function FriendsPage({
                         {f.other_profile.username.slice(0, 2).toUpperCase()}
                       </span>
                     )}
+                    <EquippedBadgeIcon
+                      badgeKey={f.other_profile.pinned_badge_family}
+                      userId={f.other_profile.id}
+                      size={20}
+                      stopPropagation
+                    />
                     <span className="text-sm font-bold hover:underline" style={getUsernameStyle(f.other_profile)}>
                       {f.other_profile.username}
                     </span>
+                    {match?.is_mutual ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-200">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        {language === "de" ? "Beidseitiger Tausch-Match" : "Mutual Trade Match"}
+                      </span>
+                    ) : match ? (
+                      <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                        {language === "de" ? "Wunschlisten-Match" : "Wishlist Match"}
+                      </span>
+                    ) : null}
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">

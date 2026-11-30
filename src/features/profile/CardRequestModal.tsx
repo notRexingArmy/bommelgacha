@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Ban, CheckCircle2, Clock, Send, Sparkles, Upload, X, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Clock, Send, Sparkles, Trash2, Upload, X, XCircle } from "lucide-react";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import { findUploadDuplicates } from "@/features/admin/duplicateCheckUtils";
 import {
@@ -69,6 +69,7 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
   const catalog = catalogQuery.data;
 
   const [tab, setTab] = useState<"submit" | "mine">("submit");
+  const backdropDownRef = useRef(false);
   const [name, setName] = useState("");
   const [suggestedRarityId, setSuggestedRarityId] = useState("");
   const [sourceLabel, setSourceLabel] = useState("");
@@ -82,7 +83,10 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
   } | null>(null);
 
   const activeRarities = useMemo(
-    () => (catalog?.rarities ?? []).filter((r) => r.is_active).sort((a, b) => a.sort_order - b.sort_order),
+    () =>
+      (catalog?.rarities ?? [])
+        .filter((r) => r.is_active && !r.is_secret)
+        .sort((a, b) => a.sort_order - b.sort_order),
     [catalog?.rarities],
   );
 
@@ -116,6 +120,48 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
     queryFn: () => cardRequestService.listMyRequests(profile.id),
     enabled: open,
     staleTime: 1000 * 15,
+  });
+
+  const dismissMutation = useMutation({
+    mutationFn: (requestId: string) => cardRequestService.dismissMyRequest(requestId),
+    onMutate: async (requestId) => {
+      await queryClient.cancelQueries({ queryKey: ["my-card-requests", profile.id] });
+      const prev = queryClient.getQueryData<typeof myRequestsQuery.data>(["my-card-requests", profile.id]);
+      queryClient.setQueryData(
+        ["my-card-requests", profile.id],
+        (old: typeof myRequestsQuery.data) => (old ?? []).filter((r) => r.id !== requestId),
+      );
+      return { prev };
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(["my-card-requests", profile.id], ctx.prev);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["my-card-requests", profile.id] });
+    },
+  });
+
+  const dismissAllMutation = useMutation({
+    mutationFn: () => cardRequestService.dismissAllMyReviewedRequests(),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: ["my-card-requests", profile.id] });
+      const prev = queryClient.getQueryData<typeof myRequestsQuery.data>(["my-card-requests", profile.id]);
+      queryClient.setQueryData(
+        ["my-card-requests", profile.id],
+        (old: typeof myRequestsQuery.data) => (old ?? []).filter((r) => r.status === "pending"),
+      );
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(["my-card-requests", profile.id], ctx.prev);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["my-card-requests", profile.id] });
+    },
   });
 
   const submitMutation = useMutation({
@@ -213,7 +259,15 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
 
   return createPortal(
     <div
-      onClick={() => setOpen(false)}
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropDownRef.current && e.target === e.currentTarget) {
+          setOpen(false);
+        }
+        backdropDownRef.current = false;
+      }}
       className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
     >
       <div
@@ -297,7 +351,7 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_290px]">
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="space-y-1">
+                  <label className="space-y-1 sm:col-span-2">
                     <span className="text-slate-400">{language === "de" ? "Kartenname *" : "Card Name *"}</span>
                     <input
                       value={name}
@@ -308,22 +362,33 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
                     />
                   </label>
 
-                  <label className="space-y-1">
-                    <span className="text-slate-400">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <span className="block text-slate-400">
                       {language === "de" ? "Vorgeschlagene Seltenheit" : "Suggested Rarity"}
                     </span>
-                    <select
-                      value={suggestedRarityId}
-                      onChange={(e) => setSuggestedRarityId(e.target.value)}
-                      className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
-                    >
-                      {activeRarities.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {language === "de" ? r.name_de : r.name_en}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeRarities.map((r) => {
+                        const selected = suggestedRarityId === r.id;
+                        const cfg = (r.style_config ?? {}) as Record<string, string | undefined>;
+                        const accent = cfg.color ?? cfg.badgeText ?? "#f59e0b";
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => setSuggestedRarityId(r.id)}
+                            style={selected ? { borderColor: accent, color: accent } : undefined}
+                            className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                              selected
+                                ? "bg-white/10 shadow"
+                                : "border-white/10 bg-surface-950 text-slate-300 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            {language === "de" ? r.name_de : r.name_en}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <label className="space-y-1 sm:col-span-2">
                     <span className="text-slate-400">
@@ -431,6 +496,24 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
             )
           ) : (
             <div className="space-y-3 text-xs">
+              {(myRequestsQuery.data ?? []).some((r) => r.status !== "pending") && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-surface-900/70 px-3.5 py-2 text-[11px] text-slate-400">
+                  <span>
+                    {language === "de"
+                      ? "Klicke auf einen angenommenen oder abgelehnten Vorschlag, um ihn zu entfernen."
+                      : "Click an accepted or declined request to remove it from this list."}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={dismissAllMutation.isPending}
+                    onClick={() => dismissAllMutation.mutate()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 font-bold text-slate-200 hover:bg-surface-700 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {language === "de" ? "Alle geprüften entfernen" : "Clear Reviewed"}
+                  </button>
+                </div>
+              )}
               {(myRequestsQuery.data ?? []).length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-10 text-center text-slate-400">
                   {language === "de"
@@ -440,10 +523,21 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
               ) : (
                 (myRequestsQuery.data ?? []).map((req) => {
                   const rarity = rarityMap.get(req.accepted_rarity_id ?? req.suggested_rarity_id);
+                  const canDismiss = req.status === "approved" || req.status === "rejected";
                   return (
                     <div
                       key={req.id}
-                      className="flex flex-wrap items-center gap-4 rounded-xl border border-white/[0.08] bg-surface-900 p-3.5"
+                      onClick={canDismiss ? () => dismissMutation.mutate(req.id) : undefined}
+                      title={
+                        canDismiss
+                          ? language === "de"
+                            ? "Klicken zum Entfernen"
+                            : "Click to dismiss"
+                          : undefined
+                      }
+                      className={`flex flex-wrap items-center gap-4 rounded-xl border border-white/[0.08] bg-surface-900 p-3.5 transition ${
+                        canDismiss ? "cursor-pointer hover:border-amber-400/35 hover:bg-surface-800/80" : ""
+                      }`}
                     >
                       <SignedRequestThumb imagePath={req.image_path} alt={req.name} language={language} />
                       <div className="min-w-0 flex-1 space-y-1">
@@ -498,6 +592,19 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
                           </p>
                         )}
                       </div>
+                      {canDismiss && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dismissMutation.mutate(req.id);
+                          }}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-surface-950 text-slate-400 hover:border-rose-400/40 hover:text-rose-300"
+                          title={language === "de" ? "Entfernen" : "Dismiss"}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   );
                 })

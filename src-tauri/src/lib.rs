@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_dialog::DialogExt;
 
 const OAUTH_LOOPBACK_PORT: u16 = 17345;
@@ -107,23 +108,32 @@ fn collect_import_files(root: &Path, current: &Path, out: &mut Vec<ImportedDiskF
 
 #[tauri::command]
 async fn pick_import_folder(app: AppHandle) -> Result<Vec<ImportedDiskFile>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = app;
+        return Err("Folder import is only available on desktop".to_string());
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|e| format!("Folder dialog task failed: {e}"))?;
+
+        let Some(file_path) = picked else {
+            return Ok(Vec::new());
+        };
+
+        let root = file_path.into_path().map_err(|e| format!("Invalid folder path: {e}"))?;
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut results = Vec::new();
+            collect_import_files(&root, &root, &mut results)?;
+            Ok(results)
+        })
         .await
-        .map_err(|e| format!("Folder dialog task failed: {e}"))?;
-
-    let Some(file_path) = picked else {
-        return Ok(Vec::new());
-    };
-
-    let root = file_path.into_path().map_err(|e| format!("Invalid folder path: {e}"))?;
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut results = Vec::new();
-        collect_import_files(&root, &root, &mut results)?;
-        Ok(results)
-    })
-    .await
-    .map_err(|e| format!("Folder scan failed: {e}"))?
+        .map_err(|e| format!("Folder scan failed: {e}"))?
+    }
 }
 
 #[tauri::command]
@@ -185,6 +195,7 @@ fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
 
                         let callback_url = format!("http://127.0.0.1:{OAUTH_LOOPBACK_PORT}{path}");
                         let _ = app.emit("auth-callback", callback_url);
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.unminimize();
                             let _ = window.set_focus();

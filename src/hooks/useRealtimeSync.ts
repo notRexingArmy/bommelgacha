@@ -10,9 +10,14 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
 
-const HEARTBEAT_INTERVAL_MS = 90_000;
+const HEARTBEAT_INTERVAL_MS = 240_000;
+const VISIBILITY_REFETCH_MIN_HIDDEN_MS = 120_000;
 
-export function useRealtimeSync(userId: string | undefined, isApprovedActive: boolean) {
+export function useRealtimeSync(
+  userId: string | undefined,
+  isApprovedActive: boolean,
+  isReviewer = false,
+) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -23,8 +28,9 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
 
     const supabase = getSupabaseClient();
     const timers = new Map<string, number>();
+    let hiddenSinceMs: number | null = document.visibilityState === "hidden" ? Date.now() : null;
 
-    const scheduleInvalidate = (key: string, queryKey: unknown[], delayMs = 250) => {
+    const scheduleInvalidate = (key: string, queryKey: unknown[], delayMs = 350) => {
       const existing = timers.get(key);
       if (existing !== undefined) window.clearTimeout(existing);
       const id = window.setTimeout(() => {
@@ -41,53 +47,57 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
         timers.delete("catalog");
         catalogService.clearCache();
         void queryClient.invalidateQueries({ queryKey: ["catalog"] });
-        void queryClient.invalidateQueries({ queryKey: ["admin-batches"] });
-      }, 250);
+        void queryClient.invalidateQueries({ queryKey: ["admin-batches"], refetchType: "none" });
+      }, 350);
       timers.set("catalog", id);
     };
 
-    const ownProfileChannel = supabase
-      .channel(`own-profile-${userId}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "profiles", filter: `id=eq.${userId}` },
-        (payload) => {
-          const nextRow = payload.new as Partial<ProfileRecord> | null;
+    const handleTradeChange = () => {
+      scheduleInvalidate("my-trades", ["my-trades"], 300);
+      scheduleInvalidate("incoming-trades-count", ["incoming-trades-count"], 300);
+      scheduleInvalidate("pending-trade-card-ids", ["pending-trade-card-ids"], 350);
+      scheduleInvalidate("recent-trades", ["recent-trades"], 450);
+    };
+
+    let liveChannel = supabase.channel(`live-${userId}`).on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "profiles", filter: `id=eq.${userId}` },
+      (payload) => {
+        const nextRow = payload.new as Partial<ProfileRecord> | null;
+        if (nextRow && payload.eventType === "UPDATE") {
           const cached = queryClient.getQueryData<ProfileRecord | null>(["auth-profile"]);
-          if (nextRow && cached && payload.eventType === "UPDATE") {
-            const changedKeys = Object.keys(nextRow).filter(
-              (k) =>
-                nextRow[k as keyof ProfileRecord] !== cached[k as keyof ProfileRecord],
-            );
-            if (changedKeys.length === 1 && changedKeys[0] === "last_seen_at") {
-              queryClient.setQueryData<ProfileRecord | null>(["auth-profile"], (prev) =>
-                prev
-                  ? { ...prev, last_seen_at: nextRow.last_seen_at ?? prev.last_seen_at }
-                  : prev,
-              );
-              return;
-            }
+          if (cached) {
+            const statusOrBanChanged =
+              nextRow.status !== cached.status ||
+              nextRow.role !== cached.role ||
+              nextRow.is_permanently_banned !== cached.is_permanently_banned ||
+              nextRow.game_banned_until !== cached.game_banned_until;
+            queryClient.setQueryData<ProfileRecord | null>(["auth-profile"], {
+              ...cached,
+              ...nextRow,
+            });
+            if (!statusOrBanChanged) return;
           }
-          scheduleInvalidate("auth-profile", ["auth-profile"], 150);
-          scheduleInvalidate("pack-status", ["pack-status"], 150);
-        },
-      )
-      .subscribe();
+        }
+        scheduleInvalidate("auth-profile", ["auth-profile"], 250);
+      },
+    );
 
     if (!isApprovedActive) {
+      liveChannel.subscribe();
       usePresenceStore.getState().clear();
       return () => {
         timers.forEach((id) => window.clearTimeout(id));
         timers.clear();
-        void supabase.removeChannel(ownProfileChannel);
+        void supabase.removeChannel(liveChannel);
       };
     }
 
-    const dbChannel = supabase
-      .channel(`db-live-sync-${userId}`)
+    liveChannel = liveChannel
       .on("postgres_changes", { event: "*", schema: "public", table: "system_config" }, (payload) => {
         scheduleCatalogRefresh();
         scheduleInvalidate("pack-status", ["pack-status"]);
+        scheduleInvalidate("live-events", ["live-events"]);
         const nextRow = payload.new as { latest_app_version?: string | null } | null;
         const prevRow = payload.old as { latest_app_version?: string | null } | null;
         if (nextRow?.latest_app_version && nextRow.latest_app_version !== prevRow?.latest_app_version) {
@@ -96,80 +106,52 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
           );
         }
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "rarities" }, () => {
-        scheduleCatalogRefresh();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "finish_variants" }, () => {
-        scheduleCatalogRefresh();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "pack_types" }, () => {
-        scheduleCatalogRefresh();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "cards" }, () => {
-        scheduleCatalogRefresh();
-        scheduleInvalidate("card-rank-history", ["card-rank-history"]);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "card_batches" }, () => {
-        scheduleCatalogRefresh();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "card_requests" }, () => {
-        scheduleInvalidate("admin-card-requests", ["admin-card-requests"], 300);
-        scheduleInvalidate("my-card-requests", ["my-card-requests"], 300);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, (payload) => {
-        const nextRow = payload.new as Partial<ProfileRecord> | null;
-        const targetId = nextRow?.id ?? (payload.old as { id?: string } | null)?.id;
-        if (targetId) {
-          scheduleInvalidate(`profile-view-${targetId}`, ["profile-view", targetId], 300);
+      .on(
+        "postgres_changes",
+        isReviewer
+          ? { event: "*", schema: "public", table: "card_requests" }
+          : { event: "*", schema: "public", table: "card_requests", filter: `requester_id=eq.${userId}` },
+        () => {
+          if (isReviewer) {
+            scheduleInvalidate("pending-card-requests-count", ["pending-card-requests-count"], 300);
+            scheduleInvalidate("admin-card-requests", ["admin-card-requests"], 400);
+          }
+          scheduleInvalidate("my-card-requests", ["my-card-requests"], 400);
+        },
+      )
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "rare_pulls_feed" }, (payload) => {
+        scheduleInvalidate("rare-pulls-feed", ["rare-pulls-feed"], 350);
+        const row = payload.new as { is_first_discovery?: boolean } | null;
+        if (row?.is_first_discovery) {
+          scheduleCatalogRefresh();
+          const lang = useUiStore.getState().language;
+          useToastStore.getState().push(
+            lang === "de"
+              ? "✨ ERSTENTDECKUNG! Eine geheime Karte wurde gerade zum ersten Mal gezogen!"
+              : "✨ FIRST DISCOVERY! A hidden Secret card was just discovered for the first time!",
+            "success",
+            { durationMs: 8000 },
+          );
         }
-        scheduleInvalidate("leaderboard", ["leaderboard"], 800);
-        scheduleInvalidate("friends", ["friends"], 800);
-        scheduleInvalidate("approved-players", ["approved-players"], 800);
-        scheduleInvalidate("admin-users", ["admin-users"], 800);
-        scheduleInvalidate("admin-pending", ["admin-pending"], 500);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_cards" }, (payload) => {
-        const row = (payload.new || payload.old) as { user_id?: string; card_id?: string } | null;
-        if (row?.user_id) {
-          scheduleInvalidate(`user-cards-${row.user_id}`, ["user-cards", row.user_id], 250);
-        } else {
-          scheduleInvalidate("user-cards", ["user-cards"], 250);
-        }
-        scheduleInvalidate("card-owners", ["card-owners"], 400);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_stats" }, (payload) => {
-        const row = (payload.new || payload.old) as { user_id?: string } | null;
-        if (row?.user_id) {
-          scheduleInvalidate(`user-stats-${row.user_id}`, ["user-stats", row.user_id], 250);
-        } else {
-          scheduleInvalidate("user-stats", ["user-stats"], 250);
-        }
-        scheduleInvalidate("leaderboard", ["leaderboard"], 400);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "rare_pulls_feed" }, () => {
-        scheduleInvalidate("rare-pulls-feed", ["rare-pulls-feed"], 200);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "rare_pull_reactions" }, () => {
-        scheduleInvalidate("rare-pull-reactions", ["rare-pull-reactions"], 150);
+        scheduleInvalidate("rare-pull-reactions", ["rare-pull-reactions"], 350);
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_wishlists" }, () => {
-        scheduleInvalidate("user-wishlist", ["user-wishlist"], 200);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_badges" }, () => {
-        scheduleInvalidate("user-badges", ["user-badges"], 250);
-        scheduleInvalidate("badge-percentages", ["badge-percentages"], 400);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "trades" }, () => {
-        scheduleInvalidate("my-trades", ["my-trades"], 200);
-        scheduleInvalidate("pending-trade-card-ids", ["pending-trade-card-ids"], 200);
-        scheduleInvalidate("recent-trades", ["recent-trades"], 300);
-        scheduleInvalidate("admin-trades", ["admin-trades"], 300);
-      })
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "trades", filter: `sender_id=eq.${userId}` },
+        handleTradeChange,
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "trades", filter: `receiver_id=eq.${userId}` },
+        handleTradeChange,
+      )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
         (payload) => {
-          scheduleInvalidate("notifications", ["notifications", userId], 150);
+          scheduleInvalidate("notifications", ["notifications", userId], 250);
           if (payload.eventType === "INSERT") {
             const row = payload.new as Partial<NotificationRecord> | null;
             const data =
@@ -187,7 +169,7 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
                   onAction: () => useUiStore.getState().openFriends(),
                 },
               );
-              scheduleInvalidate("friends", ["friends"], 150);
+              scheduleInvalidate("friends", ["friends"], 250);
             } else if (row?.type === "friend_request_accepted") {
               const name = typeof data.by_username === "string" ? data.by_username : "Player";
               const byUserId = typeof data.by_user_id === "string" ? data.by_user_id : null;
@@ -205,65 +187,38 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
                   },
                 },
               );
-              scheduleInvalidate("friends", ["friends"], 150);
+              scheduleInvalidate("friends", ["friends"], 250);
+            } else if (row?.type === "trade_accepted") {
+              scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 250);
+              scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 250);
             }
           }
         },
       )
-      .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => {
-        scheduleInvalidate("friends", ["friends"], 200);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_blocks" }, () => {
-        scheduleInvalidate("blocked-users", ["blocked-users"], 200);
-        scheduleInvalidate("blocked-between", ["blocked-between"], 200);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "redeem_codes" }, () => {
-        scheduleInvalidate("admin-codes", ["admin-codes"], 250);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "bug_reports" }, () => {
-        scheduleInvalidate("bug-reports", ["bug-reports"], 250);
-        scheduleInvalidate("admin-reports", ["admin-reports"], 250);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "card_requests" }, () => {
-        scheduleInvalidate("pending-card-requests-count", ["pending-card-requests-count"], 150);
-        scheduleInvalidate("admin-card-requests", ["admin-card-requests"], 200);
-        scheduleInvalidate("my-card-requests", ["my-card-requests"], 200);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "admin_audit_logs" }, () => {
-        scheduleInvalidate("admin-audit-logs", ["admin-audit-logs"], 300);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_sessions" }, () => {
-        scheduleInvalidate("admin-user-sessions", ["admin-user-sessions"], 300);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "shop_items" }, () => {
-        scheduleInvalidate("shop-items", ["shop-items"], 300);
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_cosmetics" }, (payload) => {
-        const row = (payload.new || payload.old) as { user_id?: string } | null;
-        if (row?.user_id) {
-          scheduleInvalidate(`user-cosmetics-${row.user_id}`, ["user-cosmetics", row.user_id], 200);
-        } else {
-          scheduleInvalidate("user-cosmetics", ["user-cosmetics"], 200);
-        }
-      })
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "user_daily_pack_purchases", filter: `user_id=eq.${userId}` },
-        () => {
-          scheduleInvalidate("daily-pack-shop-status", ["daily-pack-shop-status", userId], 150);
-        },
+        { event: "*", schema: "public", table: "friendships", filter: `requester_id=eq.${userId}` },
+        () => scheduleInvalidate("friends", ["friends"], 350),
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "friendships", filter: `addressee_id=eq.${userId}` },
+        () => scheduleInvalidate("friends", ["friends"], 350),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "shop_items" }, () => {
+        scheduleInvalidate("shop-items", ["shop-items"], 500);
+      })
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "profile_revert_notices", filter: `user_id=eq.${userId}` },
         () => {
-          scheduleInvalidate("profile-revert-notices", ["profile-revert-notices", userId], 100);
-          scheduleInvalidate("auth-profile", ["auth-profile"], 150);
-          scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 150);
-          scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 150);
-          scheduleInvalidate("user-badges", ["user-badges"], 150);
-          scheduleInvalidate("pack-status", ["pack-status"], 150);
-          scheduleInvalidate("leaderboard", ["leaderboard"], 300);
+          scheduleInvalidate("profile-revert-notices", ["profile-revert-notices", userId], 150);
+          scheduleInvalidate("auth-profile", ["auth-profile"], 200);
+          scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 200);
+          scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 200);
+          scheduleInvalidate("user-badges", ["user-badges"], 200);
+          scheduleInvalidate("pack-status", ["pack-status"], 200);
+          scheduleInvalidate("leaderboard", ["leaderboard"], 400);
         },
       )
       .subscribe();
@@ -293,15 +248,21 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
     void sessionService.startSession().catch(() => {});
 
     const touchPresence = () => {
-      if (!navigator.onLine) return;
+      if (!navigator.onLine || document.visibilityState !== "visible") return;
       void sessionService.heartbeatSession().catch(() => {});
     };
 
     const heartbeatId = window.setInterval(touchPresence, HEARTBEAT_INTERVAL_MS);
 
     const onVisibilityChange = () => {
-      touchPresence();
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "hidden") {
+        hiddenSinceMs = Date.now();
+        return;
+      }
+      const hiddenDuration = hiddenSinceMs ? Date.now() - hiddenSinceMs : 0;
+      hiddenSinceMs = null;
+      if (hiddenDuration >= VISIBILITY_REFETCH_MIN_HIDDEN_MS) {
+        touchPresence();
         void queryClient.invalidateQueries({ refetchType: "active" });
       }
     };
@@ -324,11 +285,8 @@ export function useRealtimeSync(userId: string | undefined, isApprovedActive: bo
       window.removeEventListener("beforeunload", onBeforeUnload);
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
-      void sessionService.heartbeatSession().catch(() => {});
-      usePresenceStore.getState().clear();
+      void supabase.removeChannel(liveChannel);
       void supabase.removeChannel(presenceChannel);
-      void supabase.removeChannel(dbChannel);
-      void supabase.removeChannel(ownProfileChannel);
     };
-  }, [userId, isApprovedActive, queryClient]);
+  }, [userId, isApprovedActive, isReviewer, queryClient]);
 }

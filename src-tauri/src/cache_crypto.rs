@@ -24,7 +24,7 @@ pub struct EncryptedCacheInit {
 }
 
 fn cache_base_url() -> String {
-    if cfg!(target_os = "windows") {
+    if cfg!(any(target_os = "windows", target_os = "android")) {
         "http://bommelcache.localhost".to_string()
     } else {
         "bommelcache://localhost".to_string()

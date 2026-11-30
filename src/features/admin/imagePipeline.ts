@@ -128,21 +128,55 @@ export function computePerceptualDHash(
   return hex;
 }
 
-export async function computeDHashFromImageUrl(url: string): Promise<string | null> {
+async function loadImageElement(url: string, withCors: boolean): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      try {
-        const hash = computePerceptualDHash(img);
-        resolve(hash || null);
-      } catch {
-        resolve(null);
-      }
-    };
+    if (withCors) img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = url;
   });
+}
+
+export async function computeDHashFromImageUrl(url: string): Promise<string | null> {
+  if (!url) return null;
+  try {
+    const resp = await fetch(url);
+    if (resp.ok) {
+      const blob = await resp.blob();
+      if (typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(blob);
+        try {
+          const hash = computePerceptualDHash(bitmap);
+          if (hash && hash.length === 16) return hash;
+        } finally {
+          bitmap.close();
+        }
+      }
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        const img = await loadImageElement(objUrl, false);
+        if (img) {
+          const hash = computePerceptualDHash(img);
+          if (hash && hash.length === 16) return hash;
+        }
+      } finally {
+        URL.revokeObjectURL(objUrl);
+      }
+    }
+  } catch {
+  }
+
+  for (const withCors of [true, false]) {
+    const img = await loadImageElement(url, withCors);
+    if (!img) continue;
+    try {
+      const hash = computePerceptualDHash(img);
+      if (hash && hash.length === 16) return hash;
+    } catch {
+    }
+  }
+  return null;
 }
 
 export function hammingDistanceHex64(a: string, b: string): number {

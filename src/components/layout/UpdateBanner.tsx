@@ -1,6 +1,7 @@
 import { Download, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { PendingUpdateInfo } from "@/hooks/useAppUpdater";
+import { useUiStore } from "@/stores/uiStore";
 
 interface UpdateBannerProps {
   update: PendingUpdateInfo | null;
@@ -9,6 +10,7 @@ interface UpdateBannerProps {
 
 export function UpdateBanner({ update, onInstall }: UpdateBannerProps) {
   const { t } = useTranslation();
+  const language = useUiStore((s) => s.language);
 
   if (!update) return null;
 
@@ -22,7 +24,11 @@ export function UpdateBanner({ update, onInstall }: UpdateBannerProps) {
         className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1 font-extrabold text-surface-950 shadow hover:bg-amber-300"
       >
         <Download className="h-3.5 w-3.5" />
-        {t("admin.installUpdate")}
+        {update.isMobileDownload
+          ? language === "de"
+            ? "APK herunterladen"
+            : "Download APK"
+          : t("admin.installUpdate")}
       </button>
     </div>
   );

@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
@@ -10,13 +11,14 @@ import {
   RefreshCw,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { adminService } from "@/services/adminService";
 import { getSupabaseClient } from "@/services/supabaseClient";
 import { usePresenceStore } from "@/stores/presenceStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { CatalogSnapshot } from "@/types/domain";
+import type { CatalogSnapshot, EconomyOnlineUser } from "@/types/domain";
 
 export function EconomyDashboardSection({
   catalog,
@@ -30,6 +32,7 @@ export function EconomyDashboardSection({
   const openProfile = useUiStore((s) => s.openProfile);
   const onlineUserIds = usePresenceStore((s) => s.onlineUserIds);
   const onlineIdsList = useMemo(() => Array.from(onlineUserIds).sort(), [onlineUserIds]);
+  const [onlineModalOpen, setOnlineModalOpen] = useState(false);
 
   const dashboardQuery = useQuery({
     queryKey: ["admin-economy-dashboard"],
@@ -37,21 +40,39 @@ export function EconomyDashboardSection({
     staleTime: 30_000,
   });
 
-  const liveOnlineQuery = useQuery({
-    queryKey: ["economy-live-online", onlineIdsList.join(",")],
-    queryFn: async () => {
-      if (onlineIdsList.length === 0) return 0;
-      const { count, error } = await getSupabaseClient()
+  const liveOnlineProfilesQuery = useQuery({
+    queryKey: ["economy-live-online-users", onlineIdsList.join(",")],
+    queryFn: async (): Promise<EconomyOnlineUser[]> => {
+      if (onlineIdsList.length === 0) return [];
+      const { data, error } = await getSupabaseClient()
         .from("profiles")
-        .select("id", { count: "exact", head: true })
+        .select("id, username, avatar_url, role, name_color, last_seen_at")
         .eq("status", "approved")
         .eq("is_invisible", false)
         .in("id", onlineIdsList);
-      if (error) return onlineIdsList.length;
-      return count ?? 0;
+      if (error || !data) return [];
+      return data.map((p) => ({
+        user_id: p.id,
+        username: p.username,
+        avatar_url: p.avatar_url,
+        role: p.role,
+        name_color: p.name_color,
+        last_seen_at: p.last_seen_at,
+      }));
     },
     staleTime: 10_000,
   });
+
+  const onlineUsersList = useMemo<EconomyOnlineUser[]>(() => {
+    const byId = new Map<string, EconomyOnlineUser>();
+    for (const u of dashboardQuery.data?.online_users_list ?? []) {
+      byId.set(u.user_id, u);
+    }
+    for (const u of liveOnlineProfilesQuery.data ?? []) {
+      byId.set(u.user_id, u);
+    }
+    return Array.from(byId.values()).sort((a, b) => a.username.localeCompare(b.username));
+  }, [dashboardQuery.data?.online_users_list, liveOnlineProfilesQuery.data]);
 
   const rarityStyleMap = new Map(
     catalog.rarities.map((r) => [r.id, (r.style_config ?? {}) as Record<string, string | undefined>]),
@@ -70,8 +91,7 @@ export function EconomyDashboardSection({
   }
 
   const data = dashboardQuery.data;
-  const onlinePlayersCount =
-    onlineIdsList.length > 0 ? (liveOnlineQuery.data ?? onlineIdsList.length) : (data.online_players ?? 0);
+  const onlinePlayersCount = onlineUsersList.length;
 
   return (
     <div className="space-y-4 text-xs">
@@ -146,7 +166,11 @@ export function EconomyDashboardSection({
           </p>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/25 bg-surface-900 p-3.5">
+        <button
+          type="button"
+          onClick={() => setOnlineModalOpen(true)}
+          className="rounded-xl border border-emerald-500/25 bg-surface-900 p-3.5 text-left transition hover:border-emerald-400/70 hover:bg-emerald-500/[0.08]"
+        >
           <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
             <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
             {language === "de" ? "Spieler online" : "Online Players"}
@@ -154,7 +178,10 @@ export function EconomyDashboardSection({
           <p className="mt-1 font-mono text-lg font-black text-white">
             {onlinePlayersCount.toLocaleString()}
           </p>
-        </div>
+          <p className="mt-0.5 text-[10px] font-semibold text-emerald-300/80">
+            {language === "de" ? "Klicken für Liste" : "Click to view"}
+          </p>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -341,6 +368,89 @@ export function EconomyDashboardSection({
           ))}
         </div>
       </section>
+
+      {onlineModalOpen &&
+        createPortal(
+          <div
+            onClick={() => setOnlineModalOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md space-y-4 rounded-2xl border border-emerald-500/30 bg-[#15161d] p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-2 text-sm font-black text-white">
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                  {language === "de" ? "Spieler online" : "Online Players"}
+                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] font-extrabold text-emerald-300">
+                    {onlineUsersList.length}
+                  </span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setOnlineModalOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {onlineUsersList.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  {language === "de" ? "Aktuell keine Spieler online." : "No players online right now."}
+                </p>
+              ) : (
+                <ul className="bommel-scroll max-h-80 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                  {onlineUsersList.map((u) => (
+                    <li key={u.user_id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOnlineModalOpen(false);
+                          openProfile(u.user_id);
+                        }}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-surface-900/80 px-3 py-2 text-left transition hover:border-emerald-400/45 hover:bg-surface-800"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {u.avatar_url ? (
+                            <img
+                              src={u.avatar_url}
+                              alt=""
+                              className="h-7 w-7 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                            />
+                          ) : (
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface-800 text-[10px] font-black text-white">
+                              {u.username.slice(0, 2).toUpperCase()}
+                            </span>
+                          )}
+                          <span
+                            className="truncate font-bold"
+                            style={{ color: u.name_color ?? "#ffffff" }}
+                          >
+                            {u.username}
+                          </span>
+                          {u.role === "admin" && (
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                              ADMIN
+                            </span>
+                          )}
+                          {u.role === "helper" && (
+                            <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-black text-cyan-300">
+                              HELPER
+                            </span>
+                          )}
+                        </div>
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

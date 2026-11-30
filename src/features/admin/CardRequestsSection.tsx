@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,6 +7,7 @@ import {
   Clock,
   Edit3,
   Eye,
+  RefreshCw,
   RotateCcw,
   ScanSearch,
   Search,
@@ -42,6 +43,7 @@ import type {
   RarityRecord,
 } from "@/types/domain";
 import {
+  clearScannedVisualHashes,
   findUploadDuplicates,
   getCardDHash,
   setScannedVisualHash,
@@ -247,6 +249,7 @@ function DeclinedCardPreviewModal({
     catalog.rarities.find((r) => r.id === request.suggested_rarity_id) ?? catalog.rarities[0];
   const finish = catalog.finishes.find((f) => f.id === finishId) ?? catalog.finishes[0];
   const remainingDays = getRemainingPreviewDays(request.reviewed_at);
+  const backdropDownRef = useRef(false);
 
   const declinedCard: CardRecord = {
     id: `declined-${request.id}`,
@@ -276,7 +279,15 @@ function DeclinedCardPreviewModal({
 
   return createPortal(
     <div
-      onClick={onClose}
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropDownRef.current = false;
+      }}
       className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
     >
       <div
@@ -401,6 +412,8 @@ export function CardRequestsSection({
   const [declinedPreview, setDeclinedPreview] = useState<CardRequestWithRequester | null>(null);
   const [visualHashesVersion, setVisualHashesVersion] = useState(0);
   const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
+  const [liveRequestDHash, setLiveRequestDHash] = useState<string | null>(null);
+  const scanRunningRef = useRef(false);
   const [revertTargetId, setRevertTargetId] = useState<string | null>(null);
   const [revertReason, setRevertReason] = useState("");
 
@@ -685,27 +698,92 @@ export function CardRequestsSection({
     [catalog.cards, visualHashesVersion],
   );
 
-  const handleScanVisualCatalog = async () => {
-    const targets = catalog.cards.filter((c) => c.status === "active" && !getCardDHash(c));
-    if (targets.length === 0) return;
-    setScanProgress({ done: 0, total: targets.length });
-    let done = 0;
-    for (const card of targets) {
-      try {
-        const url = await storageService.getCardImageUrl(card, "thumb");
-        const dhash = await computeDHashFromImageUrl(url);
-        if (dhash) setScannedVisualHash(card.id, dhash);
-      } catch {
-      }
-      done += 1;
-      if (done % 4 === 0 || done === targets.length) {
-        setScanProgress({ done, total: targets.length });
+  useEffect(() => {
+    setLiveRequestDHash(null);
+    if (!activeRequest || !activeSignedUrl || reviewMode === "edit-accepted") return;
+    let active = true;
+    void computeDHashFromImageUrl(activeSignedUrl).then((dhash) => {
+      if (active && dhash) setLiveRequestDHash(dhash);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeRequest?.id, activeSignedUrl, reviewMode]);
+
+  const handleScanVisualCatalog = useCallback(
+    async (forceRescan = false) => {
+      if (scanRunningRef.current) return;
+      if (forceRescan) {
+        clearScannedVisualHashes();
         setVisualHashesVersion((v) => v + 1);
       }
+
+      if (activeSignedUrl && reviewMode !== "edit-accepted") {
+        const freshReqHash = await computeDHashFromImageUrl(activeSignedUrl);
+        if (freshReqHash) setLiveRequestDHash(freshReqHash);
+      }
+
+      const targets = catalog.cards.filter(
+        (c) => c.status === "active" && (forceRescan || !getCardDHash(c)),
+      );
+      if (targets.length === 0) {
+        setVisualHashesVersion((v) => v + 1);
+        return;
+      }
+
+      scanRunningRef.current = true;
+      setScanProgress({ done: 0, total: targets.length });
+      let done = 0;
+      let cursor = 0;
+      const concurrency = 2;
+      const newlyComputed: Record<string, string> = {};
+
+      const worker = async () => {
+        while (cursor < targets.length) {
+          const idx = cursor;
+          cursor += 1;
+          const card = targets[idx];
+          try {
+            let url = await storageService.getCardImageUrl(card, "thumb");
+            let dhash = await computeDHashFromImageUrl(url);
+            if (!dhash) {
+              url = await storageService.createSignedCardUrl(card.image_path, 900);
+              dhash = await computeDHashFromImageUrl(url);
+            }
+            if (dhash) {
+              setScannedVisualHash(card.id, dhash);
+              newlyComputed[card.id] = dhash;
+            }
+          } catch {
+          }
+          done += 1;
+          if (done % 8 === 0 || done === targets.length) {
+            setScanProgress({ done, total: targets.length });
+            setVisualHashesVersion((v) => v + 1);
+          }
+        }
+      };
+
+      try {
+        await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+        if (Object.keys(newlyComputed).length > 0) {
+          void cardRequestService.saveScannedCardDHashes(newlyComputed);
+        }
+      } finally {
+        scanRunningRef.current = false;
+        setScanProgress(null);
+        setVisualHashesVersion((v) => v + 1);
+      }
+    },
+    [catalog.cards, activeSignedUrl, reviewMode],
+  );
+
+  useEffect(() => {
+    if (!activeRequest || reviewMode === "edit-accepted") return;
+    if (missingVisualCount > 0 && !scanRunningRef.current) {
+      void handleScanVisualCatalog(false);
     }
-    setScanProgress(null);
-    setVisualHashesVersion((v) => v + 1);
-  };
+  }, [activeRequest?.id, reviewMode, missingVisualCount, handleScanVisualCatalog]);
 
   const allRequests = requestsQuery.data ?? [];
   const pendingList = useMemo(() => allRequests.filter((r) => r.status === "pending"), [allRequests]);
@@ -738,22 +816,46 @@ export function CardRequestsSection({
     );
   }, [view, pendingList, approvedList, rejectedList, search]);
 
+  const effectiveRequestDHash = normalized?.dhash ?? liveRequestDHash ?? activeRequest?.image_dhash ?? null;
+
   const activeDupes = useMemo(() => {
     if (!activeRequest) return [];
-    return findUploadDuplicates(
+    const primary = findUploadDuplicates(
       {
         imageHash: normalized?.hash ?? activeRequest.image_hash,
-        imageDHash: normalized?.dhash ?? activeRequest.image_dhash,
+        imageDHash: effectiveRequestDHash,
         name: editName.trim() || activeRequest.name,
       },
       catalog.cards,
     );
-  }, [activeRequest, normalized, editName, catalog.cards, visualHashesVersion]);
+    if (
+      activeRequest.image_dhash &&
+      effectiveRequestDHash &&
+      activeRequest.image_dhash !== effectiveRequestDHash
+    ) {
+      const secondary = findUploadDuplicates(
+        {
+          imageHash: null,
+          imageDHash: activeRequest.image_dhash,
+          name: null,
+        },
+        catalog.cards,
+      );
+      const seen = new Set(primary.map((m) => m.card.id));
+      for (const m of secondary) {
+        if (!seen.has(m.card.id)) {
+          seen.add(m.card.id);
+          primary.push(m);
+        }
+      }
+    }
+    return primary;
+  }, [activeRequest, normalized, effectiveRequestDHash, editName, catalog.cards, visualHashesVersion]);
 
   const activePendingDupes = useMemo(() => {
     if (!activeRequest) return [];
     const curHash = normalized?.hash ?? activeRequest.image_hash;
-    const curDHash = normalized?.dhash ?? activeRequest.image_dhash;
+    const curDHash = effectiveRequestDHash;
     const curName = (editName.trim() || activeRequest.name).toLowerCase();
     return pendingList.filter((other) => {
       if (other.id === activeRequest.id) return false;
@@ -767,7 +869,7 @@ export function CardRequestsSection({
       }
       return Boolean(curName && other.name.trim().toLowerCase() === curName);
     });
-  }, [activeRequest, normalized, editName, pendingList]);
+  }, [activeRequest, normalized, effectiveRequestDHash, editName, pendingList]);
 
   const pendingDupesById = useMemo(() => {
     const map = new Map<string, number>();
@@ -859,8 +961,104 @@ export function CardRequestsSection({
       }
     : null;
 
+  const rarityDistribution = useMemo(() => {
+    const activeCards = catalog.cards.filter((c) => c.status === "active");
+    const countByRarity = new Map<string, number>();
+    for (const c of activeCards) {
+      countByRarity.set(c.rarity_id, (countByRarity.get(c.rarity_id) ?? 0) + 1);
+    }
+    const sortedRarities = [...catalog.rarities]
+      .filter((r) => r.is_active)
+      .sort((a, b) => a.sort_order - b.sort_order);
+
+    const resolveColor = (r: RarityRecord): string => {
+      const cfg = r.style_config as Record<string, unknown> | null;
+      if (cfg && typeof cfg.color === "string" && cfg.color.trim()) return cfg.color;
+      if (r.slug === "divine") return "#34d399";
+      if (r.slug === "special_edition") return "#38bdf8";
+      if (r.slug === "mythical") return "#f43f5e";
+      if (r.slug === "legendary") return "#f59e0b";
+      if (r.slug === "thumbnails") return "#ec4899";
+      if (r.slug === "epic") return "#a855f7";
+      if (r.slug === "rare") return "#3b82f6";
+      if (r.slug === "uncommon") return "#22c55e";
+      return "#94a3b8";
+    };
+
+    const total = activeCards.length;
+    return {
+      total,
+      rows: sortedRarities.map((r) => {
+        const count = countByRarity.get(r.id) ?? 0;
+        const pct = total > 0 ? (count / total) * 100 : 0;
+        return {
+          rarity: r,
+          count,
+          pct,
+          color: resolveColor(r),
+        };
+      }),
+    };
+  }, [catalog.cards, catalog.rarities]);
+
   return (
     <div className="space-y-5 text-xs">
+      <div className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-extrabold uppercase tracking-wider text-slate-300">
+            {language === "de" ? "Aktuelle Kartenverteilung nach Seltenheit" : "Current Cards by Rarity"}
+          </span>
+          <span className="font-mono text-[11px] font-bold text-amber-300">
+            {rarityDistribution.total.toLocaleString()}{" "}
+            {language === "de" ? "aktive Karten" : "active cards"}
+          </span>
+        </div>
+
+        <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-950 ring-1 ring-white/10">
+          {rarityDistribution.rows
+            .filter((row) => row.count > 0)
+            .map((row) => {
+              const label = language === "de" ? row.rarity.name_de : row.rarity.name_en;
+              return (
+                <div
+                  key={row.rarity.id}
+                  title={`${label}: ${row.count} (${row.pct.toFixed(1)}%)`}
+                  style={{
+                    width: `${Math.max(row.pct, 0.8)}%`,
+                    backgroundColor: row.color,
+                  }}
+                  className="h-full border-r border-black/35 last:border-r-0 transition-all"
+                />
+              );
+            })}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {rarityDistribution.rows.map((row) => {
+            const label = language === "de" ? row.rarity.name_de : row.rarity.name_en;
+            const isSelected = Boolean(activeRequest && editRarityId === row.rarity.id);
+            return (
+              <div
+                key={row.rarity.id}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                  isSelected
+                    ? "border-amber-400/65 bg-amber-500/15 text-white ring-1 ring-amber-400/40"
+                    : "border-white/[0.07] bg-surface-950/75 text-slate-300"
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: row.color }}
+                />
+                <span className="font-bold">{label}</span>
+                <span className="font-mono font-black text-white">{row.count}</span>
+                <span className="font-mono text-[10px] text-slate-500">({row.pct.toFixed(1)}%)</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -988,21 +1186,37 @@ export function CardRequestsSection({
                   )}
                 </div>
 
-                {missingVisualCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={Boolean(scanProgress)}
-                    onClick={() => void handleScanVisualCatalog()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-surface-900 px-2.5 py-1 text-[10px] font-bold text-slate-200 hover:bg-surface-800 disabled:opacity-50"
-                  >
-                    <ScanSearch className="h-3.5 w-3.5 text-amber-300" />
-                    {scanProgress
-                      ? `${scanProgress.done} / ${scanProgress.total}`
-                      : language === "de"
-                        ? `Visueller Bild-Check (${missingVisualCount} fehlen)`
-                        : `Scan catalog images (${missingVisualCount} left)`}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {scanProgress ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-surface-900 px-2.5 py-1 font-mono text-[10px] font-bold text-amber-300">
+                      <ScanSearch className="h-3.5 w-3.5 animate-pulse" />
+                      {language === "de" ? "Scanne" : "Scanning"} {scanProgress.done} / {scanProgress.total}
+                    </span>
+                  ) : (
+                    <>
+                      {missingVisualCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleScanVisualCatalog(false)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-surface-900 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-surface-800"
+                        >
+                          <ScanSearch className="h-3.5 w-3.5 text-amber-300" />
+                          {language === "de"
+                            ? `Fehlende scannen (${missingVisualCount})`
+                            : `Scan remaining (${missingVisualCount})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleScanVisualCatalog(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-surface-900 px-2.5 py-1 text-[10px] font-bold text-slate-200 hover:bg-surface-800"
+                      >
+                        <RefreshCw className="h-3 w-3 text-sky-300" />
+                        {language === "de" ? "Suche wiederholen" : "Retry Search"}
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {(activeDupes.length > 0 || activePendingDupes.length > 0) && (
@@ -1125,11 +1339,14 @@ export function CardRequestsSection({
                   onChange={(e) => setEditRarityId(e.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
                 >
-                  {catalog.rarities.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.sort_order}. {language === "de" ? r.name_de : r.name_en}
-                    </option>
-                  ))}
+                  {catalog.rarities
+                    .filter((r) => isAdmin || !r.is_secret)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.sort_order}. {language === "de" ? r.name_de : r.name_en}
+                        {r.is_secret ? " (Secret)" : ""}
+                      </option>
+                    ))}
                 </select>
               </label>
 

@@ -12,11 +12,22 @@ interface EncryptedCacheInit {
 }
 
 const MAX_CONCURRENT = 5;
+const BATCH_WINDOW_MS = 18;
+const MAX_BATCH_PATHS = 60;
+const SIGNED_URL_TTL_SEC = 7200;
+const SIGNED_URL_CACHE_MS = 55 * 60 * 1000;
 
 const memoryUrlCache = new LruUrlCache();
+const signedPathCache = new Map<string, { url: string; expiresAt: number }>();
 const inflightMap = new Map<string, Promise<string>>();
 const pendingQueue: Array<() => void> = [];
 let activeDownloads = 0;
+
+let batchTimer: number | null = null;
+const batchPending = new Map<
+  string,
+  Array<{ resolve: (url: string) => void; reject: (err: unknown) => void }>
+>();
 
 let cacheBaseUrl: string | null = null;
 const cachedFullFiles = new Set<string>();
@@ -51,6 +62,72 @@ async function ensureCacheReady(): Promise<void> {
     });
   }
   await initPromise;
+}
+
+function flushSignedUrlBatch(): void {
+  batchTimer = null;
+  if (batchPending.size === 0) return;
+
+  const entries = Array.from(batchPending.entries());
+  batchPending.clear();
+
+  for (let i = 0; i < entries.length; i += MAX_BATCH_PATHS) {
+    const chunk = entries.slice(i, i + MAX_BATCH_PATHS);
+    const paths = chunk.map(([path]) => path);
+    void (async () => {
+      try {
+        const { data, error } = await getSupabaseClient()
+          .storage
+          .from("card-images")
+          .createSignedUrls(paths, SIGNED_URL_TTL_SEC);
+        if (error) throw error;
+
+        const byPath = new Map<string, string>();
+        for (const item of data ?? []) {
+          if (item.path && item.signedUrl) {
+            byPath.set(item.path, item.signedUrl);
+          }
+        }
+
+        const now = Date.now();
+        for (const [path, waiters] of chunk) {
+          const url = byPath.get(path);
+          if (url) {
+            signedPathCache.set(path, { url, expiresAt: now + SIGNED_URL_CACHE_MS });
+            for (const w of waiters) w.resolve(url);
+          } else {
+            const err = new Error(`Signed URL unavailable for ${path}`);
+            for (const w of waiters) w.reject(err);
+          }
+        }
+      } catch (err) {
+        for (const [, waiters] of chunk) {
+          for (const w of waiters) w.reject(err);
+        }
+      }
+    })();
+  }
+}
+
+function getBatchedSignedUrl(path: string): Promise<string> {
+  const cached = signedPathCache.get(path);
+  if (cached && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached.url);
+  }
+  return new Promise<string>((resolve, reject) => {
+    const existing = batchPending.get(path);
+    if (existing) {
+      existing.push({ resolve, reject });
+    } else {
+      batchPending.set(path, [{ resolve, reject }]);
+    }
+    if (batchPending.size >= MAX_BATCH_PATHS) {
+      if (batchTimer !== null) window.clearTimeout(batchTimer);
+      flushSignedUrlBatch();
+    } else if (batchTimer === null) {
+      batchTimer = window.setTimeout(flushSignedUrlBatch, BATCH_WINDOW_MS);
+    }
+  });
 }
 
 function enqueueDownload<T>(task: () => Promise<T>): Promise<T> {
@@ -102,7 +179,7 @@ async function resolveInTauri(card: CardRecord, variant: CardImageVariant): Prom
     return url;
   }
 
-  const signedUrl = await storageService.createSignedCardUrl(card.image_path, 300);
+  const signedUrl = await getBatchedSignedUrl(card.image_path);
   const response = await fetch(signedUrl);
   if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -157,6 +234,13 @@ export const storageService = {
   },
 
   async createSignedCardUrl(path: string, expiresInSeconds = 3600): Promise<string> {
+    if (expiresInSeconds >= 900) {
+      return getBatchedSignedUrl(path);
+    }
+    const cached = signedPathCache.get(path);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.url;
+    }
     const { data, error } = await getSupabaseClient()
       .storage
       .from("card-images")
@@ -184,6 +268,12 @@ export const storageService = {
       }
     }
 
+    const signedCached = signedPathCache.get(card.image_path);
+    if (signedCached && signedCached.expiresAt > Date.now()) {
+      memoryUrlCache.set(cacheKey, signedCached.url);
+      return signedCached.url;
+    }
+
     return null;
   },
 
@@ -194,13 +284,14 @@ export const storageService = {
     const inflightKey = `${card.id}:${card.image_hash}`;
     let pending = inflightMap.get(inflightKey);
     if (!pending) {
-      pending = enqueueDownload(async () => {
-        if (isTauriRuntime()) return resolveInTauri(card, variant);
-        const signed = await storageService.createSignedCardUrl(card.image_path, 3600);
-        memoryUrlCache.set(`${inflightKey}:full`, signed);
-        memoryUrlCache.set(`${inflightKey}:thumb`, signed);
-        return signed;
-      }).finally(() => {
+      pending = (isTauriRuntime()
+        ? enqueueDownload(() => resolveInTauri(card, variant))
+        : getBatchedSignedUrl(card.image_path).then((signed) => {
+            memoryUrlCache.set(`${inflightKey}:full`, signed);
+            memoryUrlCache.set(`${inflightKey}:thumb`, signed);
+            return signed;
+          })
+      ).finally(() => {
         inflightMap.delete(inflightKey);
       });
       inflightMap.set(inflightKey, pending);
@@ -212,6 +303,7 @@ export const storageService = {
 
   async clearDiskCache(): Promise<void> {
     memoryUrlCache.clear();
+    signedPathCache.clear();
     cachedFullFiles.clear();
     cachedThumbFiles.clear();
     initPromise = null;

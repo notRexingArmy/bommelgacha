@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeftRight, Ban, Check, Edit3, FolderOpen, Heart, Shield, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Ban, Check, Clock, Edit3, FolderOpen, Heart, Shield, Sparkles, UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
@@ -20,6 +20,8 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
 import { BadgesShowcase } from "./BadgesShowcase";
+import { normalizeProfileSectionOrder } from "./CustomizeProfileModal";
+import { EquippedBadgeIcon } from "./EquippedBadgeIcon";
 import { getActiveProfileBans, isTradeBanned } from "./banUtils";
 import {
   getBannerGradientStyle,
@@ -157,6 +159,66 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
       return new Date(a.obtained_at).getTime() - new Date(b.obtained_at).getTime();
     })
     .slice(0, 8);
+  const rarestCards = (() => {
+    const byCard = new Map<
+      string,
+      {
+        card: NonNullable<ReturnType<typeof cardById.get>>;
+        rarity: NonNullable<ReturnType<typeof rarityMap.get>>;
+        bestCopy: NonNullable<typeof cardsQuery.data>[number];
+        bestFinish: NonNullable<ReturnType<typeof finishMap.get>>;
+        lowestMint: number;
+        copyCount: number;
+        isFavorite: boolean;
+      }
+    >();
+
+    for (const uc of cardsQuery.data ?? []) {
+      const card = cardById.get(uc.card_id);
+      if (!card || card.is_hidden) continue;
+      const rarity = rarityMap.get(card.rarity_id);
+      const finish = finishMap.get(uc.finish_id);
+      if (!rarity || !finish) continue;
+      const existing = byCard.get(card.id);
+      if (!existing) {
+        byCard.set(card.id, {
+          card,
+          rarity,
+          bestCopy: uc,
+          bestFinish: finish,
+          lowestMint: uc.mint_number,
+          copyCount: 1,
+          isFavorite: Boolean(uc.is_favorite),
+        });
+      } else {
+        existing.copyCount += 1;
+        if (uc.is_favorite) existing.isFavorite = true;
+        if (uc.mint_number < existing.lowestMint) {
+          existing.lowestMint = uc.mint_number;
+        }
+        if (
+          finish.tier_order > existing.bestFinish.tier_order ||
+          (finish.tier_order === existing.bestFinish.tier_order && uc.mint_number < existing.bestCopy.mint_number)
+        ) {
+          existing.bestCopy = uc;
+          existing.bestFinish = finish;
+        }
+      }
+    }
+
+    return Array.from(byCard.values())
+      .sort((a, b) => {
+        if (a.card.rank !== b.card.rank) return a.card.rank - b.card.rank;
+        return b.bestFinish.tier_order - a.bestFinish.tier_order;
+      })
+      .slice(0, 12);
+  })();
+  const recentPulls = (cardsQuery.data ?? [])
+    .filter((uc) => {
+      const card = cardById.get(uc.card_id);
+      return Boolean(card && !card.is_hidden && rarityMap.has(card.rarity_id) && finishMap.has(uc.finish_id));
+    })
+    .slice(0, 12);
   const baseFinish = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order)[0];
   const sortedWishlist = [...(wishlistQuery.data ?? [])]
     .filter((item) => cardById.has(item.card_id))
@@ -259,6 +321,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
 
             <div className="pt-11">
               <div className="flex flex-wrap items-center gap-2">
+                <EquippedBadgeIcon badgeKey={profile.pinned_badge_family} userId={profile.id} size={28} />
                 <h1
                   className={`text-2xl font-black ${equipped.nameStyle?.className ?? ""}`}
                   style={equipped.nameStyle ? undefined : getUsernameStyle(profile)}
@@ -408,76 +471,165 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
         isOwn={isOwn}
       />
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">{t("profile.favorites")}</h2>
-        {favorites.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
-            {t("profile.noFavorites")}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
-            {favorites.map((uc) => {
-              const card = catalog.cards.find((c) => c.id === uc.card_id);
-              const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
-              const finish = finishMap.get(uc.finish_id);
-              if (!card || !rarity || !finish) return null;
-              return (
-                <CardFace
-                  key={uc.id}
-                  card={card}
-                  rarity={rarity}
-                  finish={finish}
-                  isFavorite
-                  onClick={() => setDetailCardId(card.id)}
-                />
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
-            <Heart className="h-4 w-4 text-rose-400" />
-            {t("wishlist.title")}
-          </h2>
-          <span className="font-mono text-[11px] text-slate-400">
-            {(wishlistQuery.data ?? []).length} / 20
-          </span>
-        </div>
-        {(wishlistQuery.data ?? []).length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
-            {t("wishlist.empty")}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
-            {sortedWishlist.map((item) => {
-              const card = cardById.get(item.card_id);
-              const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
-              const finish = item.finish_id ? finishMap.get(item.finish_id) ?? baseFinish : baseFinish;
-              if (!card || !rarity || !finish) return null;
-              return (
-                <div key={item.id} className="space-y-1.5">
-                  <CardFace
-                    card={card}
-                    rarity={rarity}
-                    finish={finish}
-                    onClick={() => setDetailCardId(card.id)}
-                  />
-                  <p className="truncate text-center text-[11px] font-semibold text-rose-300">
-                    {item.finish_id
-                      ? language === "de"
-                        ? finish.name_de
-                        : finish.name_en
-                      : t("wishlist.anyFinish")}
-                  </p>
+      {normalizeProfileSectionOrder(profile.profile_section_order).map((secKey) => {
+        if (secKey === "favorites") {
+          return (
+            <section key="favorites" className="space-y-3">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">{t("profile.favorites")}</h2>
+              {favorites.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
+                  {t("profile.noFavorites")}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-4 xl:grid-cols-6">
+                  {favorites.map((uc) => {
+                    const card = catalog.cards.find((c) => c.id === uc.card_id);
+                    const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
+                    const finish = finishMap.get(uc.finish_id);
+                    if (!card || !rarity || !finish) return null;
+                    return (
+                      <CardFace
+                        key={uc.id}
+                        card={card}
+                        rarity={rarity}
+                        finish={finish}
+                        mintNumber={uc.mint_number}
+                        isFavorite
+                        onClick={() => setDetailCardId(card.id)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (secKey === "rarest") {
+          return (
+            <section key="rarest" className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
+                  <Sparkles className="h-4 w-4 text-amber-400" />
+                  {language === "de" ? "Seltenste Karten" : "Rarest Cards"}
+                </h2>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {rarestCards.length} / 12
+                </span>
+              </div>
+              {rarestCards.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
+                  {language === "de" ? "Noch keine Karten gesammelt." : "No cards collected yet."}
+                </div>
+              ) : (
+                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-2">
+                  {rarestCards.map((item) => (
+                    <div key={item.card.id} className="w-[215px] shrink-0">
+                      <CardFace
+                        card={item.card}
+                        rarity={item.rarity}
+                        finish={item.bestFinish}
+                        mintNumber={item.lowestMint}
+                        copyCount={item.copyCount}
+                        isFavorite={item.isFavorite}
+                        onClick={() => setDetailCardId(item.card.id)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (secKey === "recent") {
+          return (
+            <section key="recent" className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
+                  <Clock className="h-4 w-4 text-sky-400" />
+                  {language === "de" ? "Zuletzt gezogen" : "Recently Pulled"}
+                </h2>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {recentPulls.length} / 12
+                </span>
+              </div>
+              {recentPulls.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
+                  {language === "de" ? "Noch keine Karten gezogen." : "No cards pulled yet."}
+                </div>
+              ) : (
+                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-2">
+                  {recentPulls.map((uc) => {
+                    const card = cardById.get(uc.card_id);
+                    const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
+                    const finish = finishMap.get(uc.finish_id);
+                    if (!card || !rarity || !finish) return null;
+                    return (
+                      <div key={uc.id} className="w-[215px] shrink-0">
+                        <CardFace
+                          card={card}
+                          rarity={rarity}
+                          finish={finish}
+                          mintNumber={uc.mint_number}
+                          isTraded={uc.is_traded}
+                          isFavorite={uc.is_favorite}
+                          onClick={() => setDetailCardId(card.id)}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        return (
+          <section key="wishlist" className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
+                <Heart className="h-4 w-4 text-rose-400" />
+                {t("wishlist.title")}
+              </h2>
+              <span className="font-mono text-[11px] text-slate-400">
+                {(wishlistQuery.data ?? []).length} / 20
+              </span>
+            </div>
+            {(wishlistQuery.data ?? []).length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
+                {t("wishlist.empty")}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-4 xl:grid-cols-6">
+                {sortedWishlist.map((item) => {
+                  const card = cardById.get(item.card_id);
+                  const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
+                  const finish = item.finish_id ? finishMap.get(item.finish_id) ?? baseFinish : baseFinish;
+                  if (!card || !rarity || !finish) return null;
+                  return (
+                    <div key={item.id} className="space-y-1.5">
+                      <CardFace
+                        card={card}
+                        rarity={rarity}
+                        finish={finish}
+                        onClick={() => setDetailCardId(card.id)}
+                      />
+                      <p className="truncate text-center text-[11px] font-semibold text-rose-300">
+                        {item.finish_id
+                          ? language === "de"
+                            ? finish.name_de
+                            : finish.name_en
+                          : t("wishlist.anyFinish")}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })}
 
       {detailCardId && (() => {
         const detailCard = catalog.cards.find((c) => c.id === detailCardId);

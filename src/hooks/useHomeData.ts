@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { catalogService } from "@/services/catalogService";
 import { collectionService } from "@/services/collectionService";
 import { gachaService } from "@/services/gachaService";
 import { usePackSessionStore } from "@/stores/packSessionStore";
-import type { UserCardRecord } from "@/types/domain";
+import type { ProfileRecord, UserCardRecord, UserStatsRecord } from "@/types/domain";
 
 export function useHomeData(userId: string) {
   const queryClient = useQueryClient();
@@ -11,31 +12,31 @@ export function useHomeData(userId: string) {
   const packStatus = useQuery({
     queryKey: ["pack-status", userId],
     queryFn: () => gachaService.getPackStatus(),
-    staleTime: 1000 * 30,
+    staleTime: 1000 * 60,
   });
 
   const userStats = useQuery({
     queryKey: ["user-stats", userId],
     queryFn: () => collectionService.fetchUserStats(userId),
-    staleTime: 1000 * 30,
+    staleTime: 1000 * 60,
   });
 
   const userCards = useQuery({
     queryKey: ["user-cards", userId],
     queryFn: () => collectionService.fetchUserCards(userId),
-    staleTime: 1000 * 30,
+    staleTime: 1000 * 60,
   });
 
   const rarePulls = useQuery({
     queryKey: ["rare-pulls-feed"],
     queryFn: () => gachaService.fetchRarePullsFeed(20),
-    staleTime: 1000 * 20,
+    staleTime: 1000 * 45,
   });
 
   const recentTrades = useQuery({
     queryKey: ["recent-trades", userId],
     queryFn: () => gachaService.fetchRecentTrades(userId, 10),
-    staleTime: 1000 * 30,
+    staleTime: 1000 * 60,
   });
 
   const openPacksMutation = useMutation({
@@ -45,6 +46,27 @@ export function useHomeData(userId: string) {
       const ownedVariantsBefore = new Set(existingCopies.map((c) => `${c.card_id}:${c.finish_id}`));
       const idempotencyKey = crypto.randomUUID();
       const result = await gachaService.openPacks(vars.packTypeId, vars.packCount, idempotencyKey);
+
+      const cachedCatalog = queryClient.getQueryData<{
+        cards: Array<{ id: string }>;
+        rarities: Array<{ id: string }>;
+      }>(["catalog"]);
+      const knownCardIds = new Set(cachedCatalog?.cards.map((c) => c.id) ?? []);
+      const knownRarityIds = new Set(cachedCatalog?.rarities.map((r) => r.id) ?? []);
+      const needsCatalogRefresh =
+        !cachedCatalog ||
+        result.pulls.some(
+          (p) => p.is_first_discovery || !knownCardIds.has(p.card_id) || !knownRarityIds.has(p.rarity_id),
+        );
+
+      if (needsCatalogRefresh) {
+        catalogService.clearCache();
+        await queryClient.fetchQuery({
+          queryKey: ["catalog"],
+          queryFn: () => catalogService.fetchCatalog(),
+        });
+      }
+
       const newCardIds = Array.from(
         new Set(result.pulls.map((p) => p.card_id).filter((id) => !ownedBefore.has(id))),
       );
@@ -64,6 +86,56 @@ export function useHomeData(userId: string) {
         last_pack_regen_at: result.last_pack_regen_at,
         next_pack_in_seconds: result.next_pack_in_seconds,
       });
+
+      if (result.stats) {
+        queryClient.setQueryData<UserStatsRecord>(["user-stats", userId], result.stats);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["user-stats", userId] });
+      }
+
+      queryClient.setQueryData<ProfileRecord | null>(["auth-profile"], (prev) =>
+        prev
+          ? {
+              ...prev,
+              packs_stored: result.packs_stored,
+              last_pack_regen_at: result.last_pack_regen_at,
+              bommel_coins: result.new_bommel_coins ?? prev.bommel_coins,
+            }
+          : prev,
+      );
+
+      const addedCards: UserCardRecord[] = result.pulls
+        .filter((p) => !p.auto_dismantled)
+        .map((p) => ({
+          id: p.user_card_id,
+          user_id: userId,
+          card_id: p.card_id,
+          finish_id: p.finish_id,
+          mint_number: p.mint_number,
+          rank_when_obtained: p.rank_when_obtained ?? null,
+          original_owner_id: userId,
+          origin: "pack",
+          is_traded: false,
+          is_favorite: false,
+          is_locked: false,
+          is_mint_hidden: false,
+          obtained_at: p.obtained_at,
+        }));
+
+      const cachedCards = queryClient.getQueryData<UserCardRecord[]>(["user-cards", userId]);
+      if (cachedCards) {
+        const existingIds = new Set(cachedCards.map((c) => c.id));
+        const uniqueNew = addedCards.filter((c) => !existingIds.has(c.id));
+        if (uniqueNew.length > 0) {
+          queryClient.setQueryData<UserCardRecord[]>(
+            ["user-cards", userId],
+            [...uniqueNew.reverse(), ...cachedCards],
+          );
+        }
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["user-cards", userId], refetchType: "none" });
+      }
+
       startSession(
         vars.packCount > 1 ? "all" : "single",
         vars.packCount,
@@ -71,11 +143,18 @@ export function useHomeData(userId: string) {
         newCardIds,
         newVariantKeys,
       );
-      void queryClient.invalidateQueries({ queryKey: ["user-stats", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["user-cards", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
-      void queryClient.invalidateQueries({ queryKey: ["user-badges", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", userId] });
+
+      if (result.pulls.some((p) => p.is_first_discovery)) {
+        catalogService.clearCache();
+        void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      }
+
+      if (result.announced) {
+        void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
+      }
+
+      void queryClient.invalidateQueries({ queryKey: ["user-badges", userId], refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", userId], refetchType: "none" });
     },
   });
 

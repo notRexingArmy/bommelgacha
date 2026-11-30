@@ -25,6 +25,7 @@ type RarePullsFeedRow = {
   finish_id: string;
   rarity_id: string;
   mint_number: number;
+  is_first_discovery?: boolean;
   created_at: string;
 };
 

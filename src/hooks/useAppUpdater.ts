@@ -1,25 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Update } from "@tauri-apps/plugin-updater";
 import i18n from "@/i18n";
 import { useToastStore } from "@/stores/toastStore";
+import { compareSemver, GITHUB_RELEASES_URL, isTauriDesktop, isTauriMobile } from "@/utils/platform";
 
 export type UpdaterPhase = "checking" | "downloading" | "installing" | "error" | "ready";
 
 export interface PendingUpdateInfo {
   version: string;
   currentVersion: string;
+  isMobileDownload?: boolean;
+  downloadUrl?: string;
 }
 
 const STARTUP_CHECK_TIMEOUT_MS = 6000;
-const BACKGROUND_CHECK_INTERVAL_MS = 2 * 60 * 1000;
-const MIN_FOCUS_CHECK_GAP_MS = 30 * 1000;
+const BACKGROUND_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const MOBILE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const MIN_FOCUS_CHECK_GAP_MS = 60 * 1000;
+const GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/notRexingArmy/bommelgacha/releases/latest";
 
-function isTauriProduction(): boolean {
-  return !import.meta.env.DEV && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+function isTauriDesktopProd(): boolean {
+  return !import.meta.env.DEV && isTauriDesktop();
+}
+
+function isTauriMobileProd(): boolean {
+  return !import.meta.env.DEV && isTauriMobile();
 }
 
 export function useAppUpdater() {
-  const tauriProd = isTauriProduction();
+  const tauriProd = isTauriDesktopProd();
+  const mobileProd = isTauriMobileProd();
   const [phase, setPhase] = useState<UpdaterPhase>(tauriProd ? "checking" : "ready");
   const [activeVersion, setActiveVersion] = useState<string | null>(null);
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
@@ -92,6 +104,10 @@ export function useAppUpdater() {
       setPhase("installing");
       setProgress(100);
 
+      try {
+        localStorage.setItem("bommel_just_updated_version", found.version);
+      } catch {
+      }
       await found.install();
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
@@ -179,7 +195,64 @@ export function useAppUpdater() {
     }
   }, [tauriProd]);
 
+  const checkMobileVersion = useCallback(async (force = false) => {
+    if (!mobileProd || !navigator.onLine) return;
+    const now = Date.now();
+    if (!force && now - lastBgCheckAtRef.current < MIN_FOCUS_CHECK_GAP_MS) return;
+    lastBgCheckAtRef.current = now;
+    try {
+      const running = await getVersion();
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), STARTUP_CHECK_TIMEOUT_MS);
+      let latest: string | null = null;
+      let apkUrl: string | undefined;
+      try {
+        const res = await fetch(GITHUB_LATEST_RELEASE_API, {
+          headers: { Accept: "application/vnd.github+json" },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            tag_name?: string;
+            assets?: Array<{ name?: string; browser_download_url?: string }>;
+          };
+          latest = json.tag_name?.replace(/^[vV]/, "").trim() ?? null;
+          const apkAsset = (json.assets ?? []).find((a) =>
+            (a.name ?? "").toLowerCase().endsWith(".apk"),
+          );
+          apkUrl = apkAsset?.browser_download_url;
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+      if (!latest || !mountedRef.current) return;
+      if (compareSemver(latest, running) > 0) {
+        setPendingUpdate({
+          version: latest,
+          currentVersion: running,
+          isMobileDownload: true,
+          downloadUrl: apkUrl ?? GITHUB_RELEASES_URL,
+        });
+        if (notifiedVersionRef.current !== latest) {
+          notifiedVersionRef.current = latest;
+          useToastStore
+            .getState()
+            .push(i18n.t("notifications.appUpdateAvailable", { version: latest }), "info");
+        }
+      }
+    } catch {
+    }
+  }, [mobileProd]);
+
   const installPendingUpdate = useCallback(async () => {
+    if (mobileProd || pendingUpdate?.isMobileDownload) {
+      const targetUrl = pendingUpdate?.downloadUrl ?? GITHUB_RELEASES_URL;
+      await openUrl(targetUrl).catch(() => {
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+      });
+      return;
+    }
     if (!tauriProd || busyRef.current) return;
     const cached = pendingUpdateObjRef.current;
     pendingUpdateObjRef.current = null;
@@ -188,7 +261,7 @@ export function useAppUpdater() {
       return;
     }
     await runStartupCheck();
-  }, [tauriProd, runInstall, runStartupCheck]);
+  }, [mobileProd, pendingUpdate?.isMobileDownload, pendingUpdate?.downloadUrl, tauriProd, runInstall, runStartupCheck]);
 
   const retryUpdate = useCallback(async () => {
     if (!tauriProd || busyRef.current) return;
@@ -199,6 +272,8 @@ export function useAppUpdater() {
     mountedRef.current = true;
     if (tauriProd) {
       void runStartupCheck();
+    } else if (mobileProd) {
+      void checkMobileVersion();
     }
     return () => {
       mountedRef.current = false;
@@ -206,7 +281,33 @@ export function useAppUpdater() {
       pendingUpdateObjRef.current = null;
       void pending?.close().catch(() => {});
     };
-  }, [tauriProd, runStartupCheck]);
+  }, [tauriProd, mobileProd, runStartupCheck, checkMobileVersion]);
+
+  useEffect(() => {
+    if (!mobileProd) return;
+    const onForceCheck = () => {
+      void checkMobileVersion(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void checkMobileVersion(false);
+      }
+    };
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void checkMobileVersion(false);
+      }
+    }, MOBILE_CHECK_INTERVAL_MS);
+    window.addEventListener("bommel-check-update", onForceCheck);
+    window.addEventListener("online", onForceCheck);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("bommel-check-update", onForceCheck);
+      window.removeEventListener("online", onForceCheck);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [mobileProd, checkMobileVersion]);
 
   useEffect(() => {
     if (!tauriProd) return;

@@ -55,7 +55,7 @@ export const catalogService = {
     const sourceUserIds = Array.from(
       new Set(
         cardsRes.data
-          .map((c) => c.source_user_id)
+          .flatMap((c) => [c.source_user_id, c.first_discovered_by])
           .filter((id): id is string => Boolean(id)),
       ),
     );

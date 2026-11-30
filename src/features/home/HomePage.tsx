@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
 import { OwnersModal } from "@/features/index/OwnersModal";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useCollectionData } from "@/hooks/useCollectionData";
 import { useHomeData } from "@/hooks/useHomeData";
+import { liveEventService } from "@/services/liveEventService";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { ActiveEventBanner } from "./ActiveEventBanner";
 import { CommunitySplitPanel } from "./CommunitySplitPanel";
 import { HomeCarousels } from "./HomeCarousels";
 import { PackHero } from "./PackHero";
@@ -22,6 +25,25 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
     openPacks,
   } = useHomeData(profile.id);
   const { pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profile.id);
+
+  const liveEventsQuery = useQuery({
+    queryKey: ["live-events"],
+    queryFn: () => liveEventService.listActiveEvents(),
+    staleTime: 1000 * 60 * 3,
+  });
+
+  const packRegenMultiplier = (liveEventsQuery.data ?? []).reduce(
+    (max, ev) => Math.max(max, Number(ev.pack_regen_multiplier) || 1),
+    1,
+  );
+
+  const prevMultRef = useRef(packRegenMultiplier);
+  useEffect(() => {
+    if (prevMultRef.current !== packRegenMultiplier) {
+      prevMultRef.current = packRegenMultiplier;
+      void packStatus.refetch();
+    }
+  }, [packRegenMultiplier, packStatus]);
 
   const [detailCardId, setDetailCardId] = useState<string | null>(null);
   const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
@@ -41,11 +63,13 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
 
   return (
     <>
-      <div className="w-full space-y-6 px-6 py-5">
+      <div className="w-full space-y-6 px-3 py-4 sm:px-6 sm:py-5">
+        <ActiveEventBanner />
         {packStatus.data && (
           <PackHero
             userId={profile.id}
             status={packStatus.data}
+            packRegenMultiplier={packRegenMultiplier}
             isOpening={openPacks.isPending}
             onOpenOne={() => handleOpen(1)}
             onOpenAll={() => handleOpen(packStatus.data.packs_stored)}

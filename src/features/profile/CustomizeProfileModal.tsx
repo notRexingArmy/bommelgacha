@@ -1,12 +1,34 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, Heart, ListOrdered, Sparkles, Star, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { useUiStore } from "@/stores/uiStore";
+import {
+  DEFAULT_PROFILE_SECTION_ORDER,
+  type CardRecord,
+  type ProfileRecord,
+  type ProfileSectionKey,
+} from "@/types/domain";
 import { ColorSwatchPicker } from "./ColorSwatchPicker";
 import { CustomizeBannerPicker } from "./CustomizeBannerPicker";
 import { CustomizeProfilePreview } from "./CustomizeProfilePreview";
 import { resolveBannerMode } from "./nameStyleUtils";
+
+export function normalizeProfileSectionOrder(raw?: string[] | null): ProfileSectionKey[] {
+  const valid = new Set<ProfileSectionKey>(DEFAULT_PROFILE_SECTION_ORDER);
+  const out: ProfileSectionKey[] = [];
+  if (Array.isArray(raw)) {
+    for (const k of raw) {
+      if (valid.has(k as ProfileSectionKey) && !out.includes(k as ProfileSectionKey)) {
+        out.push(k as ProfileSectionKey);
+      }
+    }
+  }
+  for (const k of DEFAULT_PROFILE_SECTION_ORDER) {
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
 
 export interface ProfileCustomizationPayload {
   theme_color: string | null;
@@ -19,6 +41,7 @@ export interface ProfileCustomizationPayload {
   banner_gradient_to: string | null;
   banner_position_y: number;
   banner_zoom: number;
+  profile_section_order: ProfileSectionKey[];
 }
 
 interface CustomizeProfileModalProps {
@@ -37,6 +60,7 @@ export function CustomizeProfileModal({
   onSave,
 }: CustomizeProfileModalProps) {
   const { t } = useTranslation();
+  const language = useUiStore((s) => s.language);
   const [themeColor, setThemeColor] = useState<string | null>(profile.theme_color ?? null);
   const [nameColor, setNameColor] = useState<string | null>(profile.name_color ?? null);
   const [useGradient, setUseGradient] = useState(Boolean(profile.name_gradient_to));
@@ -50,6 +74,20 @@ export function CustomizeProfileModal({
   const [bannerGradTo, setBannerGradTo] = useState(profile.banner_gradient_to ?? "#701a75");
   const [bannerPositionY, setBannerPositionY] = useState(profile.banner_position_y ?? 50);
   const [bannerZoom, setBannerZoom] = useState(profile.banner_zoom ?? 100);
+  const [sectionOrder, setSectionOrder] = useState<ProfileSectionKey[]>(() =>
+    normalizeProfileSectionOrder(profile.profile_section_order),
+  );
+
+  const moveSection = (index: number, delta: -1 | 1) => {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= sectionOrder.length) return;
+    setSectionOrder((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -75,6 +113,7 @@ export function CustomizeProfileModal({
     setBannerGradTo("#701a75");
     setBannerPositionY(50);
     setBannerZoom(100);
+    setSectionOrder([...DEFAULT_PROFILE_SECTION_ORDER]);
   };
 
   const handleSave = () => {
@@ -89,6 +128,7 @@ export function CustomizeProfileModal({
       banner_gradient_to: bannerMode === "gradient" ? bannerGradTo : null,
       banner_position_y: bannerPositionY,
       banner_zoom: bannerZoom,
+      profile_section_order: sectionOrder,
     });
   };
 
@@ -199,6 +239,76 @@ export function CustomizeProfileModal({
             onChangeGradientFrom={setBannerGradFrom}
             onChangeGradientTo={setBannerGradTo}
           />
+
+          <div className="space-y-3 rounded-xl border border-white/[0.08] bg-surface-900/70 p-4 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="inline-flex items-center gap-1.5 font-extrabold text-white">
+                  <ListOrdered className="h-4 w-4 text-amber-400" />
+                  {language === "de" ? "Reihenfolge der Profilbereiche" : "Profile Section Order"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {language === "de"
+                    ? "Ordne Favoriten, Seltenste Karten, Zuletzt gezogen und Wunschliste von oben nach unten."
+                    : "Arrange Favorites, Rarest Cards, Recently Pulled, and Wishlist from top to bottom."}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              {sectionOrder.map((key, idx) => {
+                const meta =
+                  key === "favorites"
+                    ? { label: t("profile.favorites"), icon: Star, color: "text-amber-400" }
+                    : key === "rarest"
+                      ? {
+                          label: language === "de" ? "Seltenste Karten" : "Rarest Cards",
+                          icon: Sparkles,
+                          color: "text-amber-300",
+                        }
+                      : key === "recent"
+                        ? {
+                            label: language === "de" ? "Zuletzt gezogen" : "Recently Pulled",
+                            icon: Clock,
+                            color: "text-sky-400",
+                          }
+                        : { label: t("wishlist.title"), icon: Heart, color: "text-rose-400" };
+                const Icon = meta.icon;
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-surface-950/80 px-3.5 py-2"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/10 font-mono text-[10px] font-black text-slate-300">
+                        {idx + 1}
+                      </span>
+                      <Icon className={`h-3.5 w-3.5 ${meta.color}`} />
+                      <span className="font-bold text-slate-100">{meta.label}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveSection(idx, -1)}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-200 transition hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === sectionOrder.length - 1}
+                        onClick={() => moveSection(idx, 1)}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-200 transition hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center justify-between border-t border-white/[0.07] bg-[#101116] px-6 py-4">

@@ -1,11 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bug } from "lucide-react";
+import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { TopNav } from "@/components/layout/TopNav";
 import { UpdateBanner } from "@/components/layout/UpdateBanner";
 import { UpdateSplashScreen } from "@/components/layout/UpdateSplashScreen";
 import { ToastContainer } from "@/components/ui/ToastContainer";
+import { CHANGELOG_ENTRIES } from "@/config/changelog";
 import { BannedScreen } from "@/features/auth/BannedScreen";
 import { LoginScreen } from "@/features/auth/LoginScreen";
 import { PendingApprovalScreen } from "@/features/auth/PendingApprovalScreen";
@@ -22,7 +25,7 @@ import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { accountSwitcherService } from "@/services/accountSwitcherService";
 import { sessionService } from "@/services/sessionService";
 import { soundService } from "@/services/soundService";
-import { streakService } from "@/services/streakService";
+import { getBerlinDateKey, getMsUntilNextBerlinMidnight, streakService } from "@/services/streakService";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { LoginStreakClaimResult } from "@/types/domain";
@@ -30,6 +33,7 @@ import { ReconnectOverlay } from "./ReconnectOverlay";
 
 const AdminPage = lazy(() => import("@/features/admin/AdminPage").then((m) => ({ default: m.AdminPage })));
 const CollectionPage = lazy(() => import("@/features/collection/CollectionPage").then((m) => ({ default: m.CollectionPage })));
+const FusionPage = lazy(() => import("@/features/fusion/FusionPage").then((m) => ({ default: m.FusionPage })));
 const IndexPage = lazy(() => import("@/features/index/IndexPage").then((m) => ({ default: m.IndexPage })));
 const LeaderboardPage = lazy(() => import("@/features/leaderboard/LeaderboardPage").then((m) => ({ default: m.LeaderboardPage })));
 const BugReportModal = lazy(() => import("@/features/profile/BugReportModal").then((m) => ({ default: m.BugReportModal })));
@@ -42,6 +46,9 @@ const RedeemCodeModal = lazy(() => import("@/features/shop/RedeemCodeModal").the
 const ShopPage = lazy(() => import("@/features/shop/ShopPage").then((m) => ({ default: m.ShopPage })));
 const TradingPage = lazy(() => import("@/features/trading/TradingPage").then((m) => ({ default: m.TradingPage })));
 const GameUpdatesPage = lazy(() => import("@/features/updates/GameUpdatesPage").then((m) => ({ default: m.GameUpdatesPage })));
+const RecapModal = lazy(() => import("@/features/recap/RecapModal").then((m) => ({ default: m.RecapModal })));
+const QuestsModal = lazy(() => import("@/features/quests/QuestsModal").then((m) => ({ default: m.QuestsModal })));
+const BountyBoardPage = lazy(() => import("@/features/bounties/BountyBoardPage").then((m) => ({ default: m.BountyBoardPage })));
 
 export function App() {
   const { t } = useTranslation();
@@ -58,6 +65,9 @@ export function App() {
   const setDebugExitModalOpen = useUiStore((s) => s.setDebugExitModalOpen);
   const claimedForUserRef = useRef<string | null>(null);
   const hydratedPrefsRef = useRef<string | null>(null);
+  const checkedVersionForUserRef = useRef<string | null>(null);
+  const [berlinDayKey, setBerlinDayKey] = useState<string>(() => getBerlinDateKey());
+  const [streakSyncSeq, setStreakSyncSeq] = useState(0);
   const [streakClaimPopup, setStreakClaimPopup] = useState<LoginStreakClaimResult | null>(null);
 
   const gameBanned = isGameBanned(profile);
@@ -65,7 +75,8 @@ export function App() {
     updater.phase === "ready" && profile && profile.status === "approved" && !gameBanned,
   );
 
-  useRealtimeSync(profile?.id, isApprovedActive);
+  const isReviewer = Boolean(profile && (profile.role === "admin" || profile.role === "helper"));
+  useRealtimeSync(profile?.id, isApprovedActive, isReviewer);
 
   const { equipped: ownEquipped } = useEquippedCosmetics(isApprovedActive ? profile?.id : undefined);
 
@@ -147,14 +158,95 @@ export function App() {
 
   useEffect(() => {
     if (!profile?.id || !isApprovedActive) {
+      checkedVersionForUserRef.current = null;
+      return;
+    }
+    if (checkedVersionForUserRef.current === profile.id) return;
+    checkedVersionForUserRef.current = profile.id;
+
+    const checkInstalledVersion = async () => {
+      let runningVersion: string | null = null;
+      if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+        try {
+          runningVersion = await getVersion();
+        } catch {
+          runningVersion = null;
+        }
+      }
+      if (!runningVersion) {
+        runningVersion = CHANGELOG_ENTRIES[0]?.version ?? null;
+      }
+      if (!runningVersion) return;
+
+      const profileKey = `bommel_last_seen_app_version_${profile.id}`;
+      let lastSeen: string | null = null;
+      let justUpdated: string | null = null;
+      try {
+        lastSeen = localStorage.getItem(profileKey);
+        justUpdated = localStorage.getItem("bommel_just_updated_version");
+      } catch {
+        return;
+      }
+
+      const upgradedProfile = Boolean(lastSeen && lastSeen !== runningVersion);
+      const justInstalledThisVersion = Boolean(justUpdated && justUpdated === runningVersion);
+
+      try {
+        localStorage.setItem(profileKey, runningVersion);
+        if (justInstalledThisVersion) {
+          localStorage.removeItem("bommel_just_updated_version");
+        }
+      } catch {
+      }
+
+      if (upgradedProfile || justInstalledThisVersion) {
+        useUiStore.getState().openUpdates();
+      }
+    };
+
+    void checkInstalledVersion();
+  }, [profile?.id, isApprovedActive]);
+
+  useEffect(() => {
+    const syncBerlinDay = () => {
+      const nextKey = getBerlinDateKey();
+      setBerlinDayKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+
+    const delayMs = getMsUntilNextBerlinMidnight() + 1500;
+    const midnightTimeout = window.setTimeout(syncBerlinDay, delayMs);
+    const pollInterval = window.setInterval(syncBerlinDay, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncBerlinDay();
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", syncBerlinDay);
+
+    return () => {
+      window.clearTimeout(midnightTimeout);
+      window.clearInterval(pollInterval);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", syncBerlinDay);
+    };
+  }, [berlinDayKey, streakSyncSeq]);
+
+  useEffect(() => {
+    if (!profile?.id || !isApprovedActive) {
       claimedForUserRef.current = null;
       return;
     }
-    if (claimedForUserRef.current === profile.id) return;
-    claimedForUserRef.current = profile.id;
+    const claimKey = `${profile.id}:${berlinDayKey}`;
+    if (claimedForUserRef.current === claimKey) return;
+    claimedForUserRef.current = claimKey;
     void streakService
       .claimDailyStreak()
       .then((res) => {
+        setStreakSyncSeq((n) => n + 1);
+        const syncedDay = getBerlinDateKey();
+        if (syncedDay !== berlinDayKey) {
+          setBerlinDayKey(syncedDay);
+        }
         if (res.claimed_now) {
           if (useUiStore.getState().showStreakPopup) {
             setStreakClaimPopup(res);
@@ -172,12 +264,17 @@ export function App() {
           }
           void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
           void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
+          void queryClient.invalidateQueries({ queryKey: ["daily-pack-shop-status", profile.id] });
           void queryClient.invalidateQueries({ queryKey: ["user-badges", profile.id] });
           void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", profile.id] });
         }
       })
-      .catch(() => {});
-  }, [profile?.id, isApprovedActive, pushToast, queryClient, t]);
+      .catch(() => {
+        if (claimedForUserRef.current === claimKey) {
+          claimedForUserRef.current = null;
+        }
+      });
+  }, [profile?.id, isApprovedActive, berlinDayKey, pushToast, queryClient, t]);
 
   if (updater.phase !== "ready") {
     return (
@@ -242,10 +339,14 @@ export function App() {
     if (viewingProfileId) return <ProfilePage currentProfile={profile} profileId={viewingProfileId} />;
     if (activeTab === "home") return <HomePage profile={profile} />;
     if (activeTab === "collection") return <CollectionPage profile={profile} />;
+    if (activeTab === "fusion") return <FusionPage profile={profile} />;
     if (activeTab === "index") return <IndexPage profile={profile} />;
     if (activeTab === "leaderboard") return <LeaderboardPage profile={profile} />;
     if (activeTab === "trading") {
       return isTradeBanned(profile) ? <TradeBannedNotice profile={profile} /> : <TradingPage profile={profile} />;
+    }
+    if (activeTab === "bounties") {
+      return isTradeBanned(profile) ? <TradeBannedNotice profile={profile} /> : <BountyBoardPage profile={profile} />;
     }
     if (activeTab === "shop") return <ShopPage profile={profile} />;
     if (activeTab === "admin" && (profile.role === "admin" || profile.role === "helper")) {
@@ -281,17 +382,20 @@ export function App() {
         onInstall={() => void updater.installPendingUpdate()}
       />
       <TopNav profile={profile} onSignedOut={() => void refetch()} />
-      <main className="mx-auto w-full max-w-[1440px]">
+      <main className="mx-auto w-full max-w-[1440px] pb-24 md:pb-0">
         <Suspense fallback={<p className="p-6 text-sm text-slate-400">Loading...</p>}>
           {renderMain()}
         </Suspense>
       </main>
+      <MobileBottomNav profile={profile} />
       {profile.role === "admin" && <DebugExitModal userId={profile.id} />}
       <Suspense fallback={null}>
         <LoginStreakModal profile={profile} />
         <RedeemCodeModal userId={profile.id} />
         <CardRequestModal profile={profile} />
         <BugReportModal userId={profile.id} />
+        <RecapModal profile={profile} />
+        <QuestsModal profile={profile} />
       </Suspense>
       {activeRevertNotice && (
         <ProfileRevertNoticeModal

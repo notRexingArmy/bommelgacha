@@ -26,6 +26,104 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.2.0",
+    date: "2026-11-30",
+    title: {
+      en: "Android Support, Card Fusion, Quests, Bounties & Live Events",
+      de: "Android-App, Karten-Fusion, Quests, Kopfgeld & Live Events",
+    },
+    summary: {
+      en: "Android mobile support, Card Fusion, rotating Daily & Weekly Quests, Bounty Board, Live Events, Wishlist Auto-Match, Card Locking, Auto-Dismantle, and a big wave of quality-of-life & performance upgrades.",
+      de: "Android-Unterstützung, Karten-Fusion, rotierende Tägliche & Wöchentliche Quests, Kopfgeld-Tafel, Live Events, Wunschlisten Auto-Match, Karten-Sperre, Auto-Zerlegen sowie viele Komfort- & Performance-Verbesserungen.",
+    },
+    changes: [
+      {
+        tag: "feature",
+        text: {
+          en: "Android Mobile Support: play Bommel Gacha on Android with a dedicated mobile layout and navigation bar.",
+          de: "Android-Unterstützung: Spiele Bommel Gacha jetzt auch auf Android mit eigenem mobilem Layout und eigener Navigation.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Card Fusion: combine duplicate cards of the same rarity and finish for a chance to upgrade to a higher rarity up to Legendary.",
+          de: "Karten-Fusion: Kombiniere doppelte Karten derselben Seltenheit und desselben Finish für die Chance auf eine höhere Seltenheit bis Legendär.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Rotating Daily & Weekly Quests: fresh daily and weekly goals to claim bonus BommelCoins and free packs.",
+          de: "Rotierende Tägliche & Wöchentliche Quests: Immer neue tägliche und wöchentliche Aufgaben für Bonus-Coins und Gratis-Packs.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Bounty Board: post bounties offering BommelCoins and/or cards for a specific card so other players can fulfill the trade directly.",
+          de: "Kopfgeld-Tafel: Schreibe Kopfgelder mit BommelCoins und/oder Karten für eine gesuchte Karte aus, die andere Spieler direkt erfüllen können.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Live Events & Discord Rare Pulls: timed special events (like 2× Holo weekends) with a Home banner, plus automatic Discord announcements for rare pulls.",
+          de: "Live Events & Discord-Meldungen: Zeitlich begrenzte Events (z. B. 2× Holo-Wochenenden) mit Banner auf der Startseite sowie automatische Discord-Meldungen für seltene Pulls.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Wishlist Auto-Match: Trading and Friends now highlight players who own cards from your wishlist and are looking for your duplicates.",
+          de: "Wunschlisten Auto-Match: Im Handel und bei Freunden werden jetzt automatisch Spieler hervorgehoben, die deine Wunsch-Karten besitzen und deine Duplikate suchen.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Card Locking & Auto-Dismantle: lock important cards to protect them from dismantling, fusing, or trading, and optionally auto-dismantle extra Normal duplicates in Settings.",
+          de: "Karten-Sperre & Auto-Zerlegen: Sperre wichtige Karten als Schutz vor Zerlegen, Fusionieren oder Tauschen und zerlege überschüssige normale Duplikate auf Wunsch automatisch in den Einstellungen.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Mint numbers & trade history: Mint # badges are now visible across your collection and trades, and Card Details now show full ownership and trade history.",
+          de: "Mint-Nummern & Tausch-Verlauf: Mint-#-Abzeichen werden jetzt in Sammlung und Handel angezeigt, und in den Kartendetails siehst du den vollständigen Besitzer- und Tausch-Verlauf.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Profiles & customization: equipable badges next to usernames, Rarest Cards and Recently Pulled sections, customizable profile section order, and Homepage section toggles.",
+          de: "Profile & Anpassung: Ausrüstbare Abzeichen neben Spielernamen, neue Bereiche für Seltenste & Zuletzt gezogene Karten, anpassbare Profil-Reihenfolge und Startseiten-Einstellungen.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Upgraded Mythical & Divine card visuals: Mythical borders now smoothly flow and Divine cards have a brand-new Celestial Gold & Prismatic Halo design.",
+          de: "Überarbeitete Optik für Mythisch & Göttlich: Mythische Rahmen fließen jetzt animiert und Göttliche Karten haben ein neues Celestial-Gold-&-Prisma-Design erhalten.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "UI & comfort upgrades: cleaner grouped navigation, faster one-click trade declining with an always-ready reason bar, improved 3D card zoom, reworked Daily Login Streak menu, and automatic changelog opening after updates.",
+          de: "UI & Komfort: Übersichtlichere Navigation, schnelleres Ablehnen von Tauschangeboten mit direkt sichtbarem Grund-Feld, Zoom in der 3D-Kartenansicht, neues Daily-Login-Menü und automatisches Öffnen der Patchnotes nach Updates.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Smoother server performance and fixed Daily Login Streak midnight resets.",
+          de: "Flüssigere Server-Performance und behobener Mitternachts-Reset der Login-Serie.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.1.3",
     date: "2026-11-29",
     title: {

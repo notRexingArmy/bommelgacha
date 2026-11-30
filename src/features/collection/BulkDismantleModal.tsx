@@ -61,7 +61,11 @@ export function BulkDismantleModal({
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-base font-extrabold text-white">{t("bulk.title")}</h2>
-            <p className="text-xs text-slate-400">{t("bulk.subtitle")}</p>
+            <p className="text-xs text-slate-400">
+              {language === "de"
+                ? "Getauschte und gesperrte Kopien werden immer automatisch übersprungen."
+                : "Traded and locked copies are always skipped automatically."}
+            </p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-surface-800 hover:text-white">
             <X className="h-4 w-4" />

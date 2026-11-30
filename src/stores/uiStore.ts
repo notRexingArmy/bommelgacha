@@ -3,7 +3,41 @@ import i18n from "@/i18n";
 import type { AppLanguage, CollectionLayout } from "@/types/domain";
 import { useTradeDraftStore } from "./tradeDraftStore";
 
-export type NavTab = "home" | "collection" | "index" | "leaderboard" | "trading" | "shop" | "admin";
+export type NavTab = "home" | "collection" | "index" | "fusion" | "leaderboard" | "trading" | "bounties" | "shop" | "admin";
+
+export type HomeSectionKey =
+  | "recentlyCollected"
+  | "yourRarest"
+  | "featuredTop"
+  | "recentTrades"
+  | "rarePulls";
+
+export type HomeSectionsConfig = Record<HomeSectionKey, boolean>;
+
+const DEFAULT_HOME_SECTIONS: HomeSectionsConfig = {
+  recentlyCollected: true,
+  yourRarest: true,
+  featuredTop: true,
+  recentTrades: true,
+  rarePulls: true,
+};
+
+function loadHomeSections(): HomeSectionsConfig {
+  try {
+    const raw = localStorage.getItem("bommel_home_sections_v1");
+    if (!raw) return { ...DEFAULT_HOME_SECTIONS };
+    const parsed = JSON.parse(raw) as Partial<Record<HomeSectionKey, unknown>>;
+    return {
+      recentlyCollected: parsed.recentlyCollected !== false,
+      yourRarest: parsed.yourRarest !== false,
+      featuredTop: parsed.featuredTop !== false,
+      recentTrades: parsed.recentTrades !== false,
+      rarePulls: parsed.rarePulls !== false,
+    };
+  } catch {
+    return { ...DEFAULT_HOME_SECTIONS };
+  }
+}
 
 export interface RouteSnapshot {
   activeTab: NavTab;
@@ -60,6 +94,8 @@ interface UiState {
   reducedMotion: boolean;
   showStreakPopup: boolean;
   confirmShopPurchase: boolean;
+  confirmTop3MintFusion: boolean;
+  homeSections: HomeSectionsConfig;
   shopPackBuyQty: number;
   acceptingTrades: boolean;
   activeTab: NavTab;
@@ -69,9 +105,12 @@ interface UiState {
   redeemModalOpen: boolean;
   cardRequestModalOpen: boolean;
   bugReportModalOpen: boolean;
+  recapModalOpen: boolean;
+  questsModalOpen: boolean;
   debugExitModalOpen: boolean;
   viewingFriends: boolean;
   viewingProfileId: string | null;
+  viewingProfileBadgeFamily: string | null;
   viewingCollectionUserId: string | null;
   history: RouteSnapshot[];
   historyIndex: number;
@@ -83,6 +122,8 @@ interface UiState {
   toggleReducedMotion: () => void;
   setShowStreakPopup: (value: boolean) => void;
   setConfirmShopPurchase: (value: boolean) => void;
+  setConfirmTop3MintFusion: (value: boolean) => void;
+  setHomeSectionVisible: (key: HomeSectionKey, visible: boolean) => void;
   setShopPackBuyQty: (qty: number) => void;
   setAcceptingTrades: (value: boolean) => void;
   setActiveTab: (tab: NavTab) => void;
@@ -95,7 +136,11 @@ interface UiState {
   setFriendsModalOpen: (open: boolean) => void;
   openFriends: () => void;
   setBugReportModalOpen: (open: boolean) => void;
+  setRecapModalOpen: (open: boolean) => void;
+  setQuestsModalOpen: (open: boolean) => void;
   openProfile: (userId: string) => void;
+  openProfileBadge: (userId: string, familyId: string) => void;
+  clearProfileBadgeFocus: () => void;
   openUserCollection: (userId: string) => void;
   startTradeWith: (partnerId: string) => void;
   goBack: () => void;
@@ -116,6 +161,8 @@ export const useUiStore = create<UiState>((set) => ({
   reducedMotion: localStorage.getItem("bommel_reduced_motion") === "true",
   showStreakPopup: localStorage.getItem("bommel_streak_popup") !== "false",
   confirmShopPurchase: localStorage.getItem("bommel_confirm_shop_purchase") !== "false",
+  confirmTop3MintFusion: localStorage.getItem("bommel_confirm_top3_mint_fusion") !== "false",
+  homeSections: loadHomeSections(),
   shopPackBuyQty: Number.isFinite(storedPackQty) && storedPackQty >= 1 ? Math.min(10, Math.floor(storedPackQty)) : 1,
   acceptingTrades: true,
   ...INITIAL_ROUTE,
@@ -123,7 +170,10 @@ export const useUiStore = create<UiState>((set) => ({
   redeemModalOpen: false,
   cardRequestModalOpen: false,
   bugReportModalOpen: false,
+  recapModalOpen: false,
+  questsModalOpen: false,
   debugExitModalOpen: false,
+  viewingProfileBadgeFamily: null,
   history: [INITIAL_ROUTE],
   historyIndex: 0,
   setLanguage: (language) => {
@@ -164,6 +214,19 @@ export const useUiStore = create<UiState>((set) => ({
     localStorage.setItem("bommel_confirm_shop_purchase", String(confirmShopPurchase));
     set({ confirmShopPurchase });
   },
+  setConfirmTop3MintFusion: (confirmTop3MintFusion) => {
+    localStorage.setItem("bommel_confirm_top3_mint_fusion", String(confirmTop3MintFusion));
+    set({ confirmTop3MintFusion });
+  },
+  setHomeSectionVisible: (key, visible) =>
+    set((state) => {
+      const next: HomeSectionsConfig = { ...state.homeSections, [key]: visible };
+      try {
+        localStorage.setItem("bommel_home_sections_v1", JSON.stringify(next));
+      } catch {
+      }
+      return { homeSections: next };
+    }),
   setShopPackBuyQty: (qty) => {
     const clamped = Math.max(1, Math.min(10, Math.floor(qty || 1)));
     localStorage.setItem("bommel_shop_pack_qty", String(clamped));
@@ -230,9 +293,11 @@ export const useUiStore = create<UiState>((set) => ({
       }),
     ),
   setBugReportModalOpen: (bugReportModalOpen) => set({ bugReportModalOpen }),
+  setRecapModalOpen: (recapModalOpen) => set({ recapModalOpen }),
+  setQuestsModalOpen: (questsModalOpen) => set({ questsModalOpen }),
   openProfile: (userId) =>
-    set((state) =>
-      navigateTo(state, {
+    set((state) => ({
+      ...navigateTo(state, {
         activeTab: state.activeTab,
         viewingProfileId: userId,
         viewingFriends: false,
@@ -240,7 +305,21 @@ export const useUiStore = create<UiState>((set) => ({
         viewingUpdates: false,
         viewingCollectionUserId: null,
       }),
-    ),
+      viewingProfileBadgeFamily: null,
+    })),
+  openProfileBadge: (userId, familyId) =>
+    set((state) => ({
+      ...navigateTo(state, {
+        activeTab: state.activeTab,
+        viewingProfileId: userId,
+        viewingFriends: false,
+        viewingSettings: false,
+        viewingUpdates: false,
+        viewingCollectionUserId: null,
+      }),
+      viewingProfileBadgeFamily: familyId,
+    })),
+  clearProfileBadgeFocus: () => set({ viewingProfileBadgeFamily: null }),
   openUserCollection: (userId) =>
     set((state) =>
       navigateTo(state, {

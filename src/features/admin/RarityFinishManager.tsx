@@ -504,6 +504,18 @@ export function RarityFinishManager({ catalog }: { catalog: CatalogSnapshot }) {
             </label>
           </div>
 
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-fuchsia-400/25 bg-fuchsia-500/10 px-3 py-2 text-fuchsia-200">
+            <input
+              type="checkbox"
+              checked={Boolean(editRarity.is_secret)}
+              onChange={(e) => setEditRarity({ ...editRarity, is_secret: e.target.checked })}
+              className="h-4 w-4 accent-fuchsia-500"
+            />
+            <span className="font-semibold">
+              Secret / Easter Egg Rarity (Admin-only, hidden from Index until First Discovery)
+            </span>
+          </label>
+
           <button
             type="button"
             disabled={saveRarity.isPending}

@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pin } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BADGE_FAMILIES, pickBadgeText, type BadgeFamilyDef } from "@/config/badges";
 import { badgeService } from "@/services/badgeService";
@@ -8,6 +8,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import { BadgeArt } from "./BadgeArt";
 import { BadgeDetailModal } from "./BadgeDetailModal";
+import { resolveEquippedBadge } from "./EquippedBadgeIcon";
 
 export function BadgesShowcase({
   profileId,
@@ -20,9 +21,25 @@ export function BadgesShowcase({
 }) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
+  const viewingProfileBadgeFamily = useUiStore((s) => s.viewingProfileBadgeFamily);
+  const clearProfileBadgeFocus = useUiStore((s) => s.clearProfileBadgeFocus);
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [selectedFamily, setSelectedFamily] = useState<BadgeFamilyDef | null>(null);
+
+  const equippedResolved = useMemo(() => resolveEquippedBadge(pinnedFamily), [pinnedFamily]);
+  const equippedFamilyId = equippedResolved?.family.id ?? null;
+
+  useEffect(() => {
+    if (!viewingProfileBadgeFamily) return;
+    const found = BADGE_FAMILIES.find((f) => f.id === viewingProfileBadgeFamily);
+    if (found) {
+      setSelectedFamily(found);
+      sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    clearProfileBadgeFocus();
+  }, [viewingProfileBadgeFamily, clearProfileBadgeFocus]);
 
   const userBadgesQuery = useQuery({
     queryKey: ["user-badges", profileId],
@@ -41,12 +58,24 @@ export function BadgesShowcase({
     staleTime: 30_000,
   });
 
-  const pinMutation = useMutation({
-    mutationFn: (nextFamily: string | null) => badgeService.setPinnedBadge(nextFamily),
-    onSuccess: (_data, nextFamily) => {
-      pushToast(nextFamily ? t("badges.pinnedToast") : t("badges.unpinnedToast"), "success");
+  const equipMutation = useMutation({
+    mutationFn: (nextBadgeKey: string | null) => badgeService.setPinnedBadge(nextBadgeKey),
+    onSuccess: (_data, nextBadgeKey) => {
+      pushToast(
+        nextBadgeKey
+          ? language === "de"
+            ? "Abzeichen ausgerüstet!"
+            : "Badge equipped!"
+          : language === "de"
+            ? "Abzeichen abgelegt."
+            : "Badge unequipped.",
+        "success",
+      );
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
       void queryClient.invalidateQueries({ queryKey: ["profile-view", profileId] });
+      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["card-owners"] });
+      void queryClient.invalidateQueries({ queryKey: ["friends"] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
   });
@@ -63,20 +92,20 @@ export function BadgesShowcase({
 
   const orderedFamilies = useMemo(() => {
     return [...BADGE_FAMILIES].sort((a, b) => {
-      const aPinned = pinnedFamily === a.id ? 1 : 0;
-      const bPinned = pinnedFamily === b.id ? 1 : 0;
-      if (aPinned !== bPinned) return bPinned - aPinned;
+      const aEquipped = equippedFamilyId === a.id ? 1 : 0;
+      const bEquipped = equippedFamilyId === b.id ? 1 : 0;
+      if (aEquipped !== bEquipped) return bEquipped - aEquipped;
       const aEarned = a.tiers.some((tier) => earnedMap.has(tier.key)) ? 1 : 0;
       const bEarned = b.tiers.some((tier) => earnedMap.has(tier.key)) ? 1 : 0;
       if (aEarned !== bEarned) return bEarned - aEarned;
       return 0;
     });
-  }, [pinnedFamily, earnedMap]);
+  }, [equippedFamilyId, earnedMap]);
 
   const progress = progressQuery.data ?? null;
 
   return (
-    <section className="space-y-3">
+    <section ref={sectionRef} className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-extrabold tracking-wide text-amber-300">{t("profile.badges")}</h2>
         <span className="font-mono text-[11px] text-slate-400">
@@ -100,7 +129,8 @@ export function BadgesShowcase({
             nextProg && nextProg.target > 0
               ? Math.min(100, Math.round((nextProg.current / nextProg.target) * 100))
               : 0;
-          const isPinned = pinnedFamily === family.id;
+          const isEquipped = equippedFamilyId === family.id;
+          const displayTier = isEquipped && equippedResolved ? equippedResolved.tier : highestTier;
 
           return (
             <button
@@ -108,24 +138,29 @@ export function BadgesShowcase({
               type="button"
               onClick={() => setSelectedFamily(family)}
               className={`group relative flex w-[112px] shrink-0 flex-col items-center rounded-2xl border px-2.5 py-3 text-center transition hover:-translate-y-0.5 ${
-                isMaxed
-                  ? "border-fuchsia-400/55 bg-gradient-to-b from-surface-900 to-[#191624] shadow-[0_0_16px_rgba(168,85,247,0.18)]"
-                  : isUnlocked
-                    ? "border-white/10 bg-surface-900 hover:border-amber-400/40"
-                    : "border-white/[0.05] bg-surface-900/55 opacity-75 hover:opacity-100"
+                isEquipped
+                  ? "border-amber-400/70 bg-gradient-to-b from-amber-500/10 to-surface-900 shadow-[0_0_16px_rgba(251,191,36,0.2)]"
+                  : isMaxed
+                    ? "border-fuchsia-400/55 bg-gradient-to-b from-surface-900 to-[#191624] shadow-[0_0_16px_rgba(168,85,247,0.18)]"
+                    : isUnlocked
+                      ? "border-white/10 bg-surface-900 hover:border-amber-400/40"
+                      : "border-white/[0.05] bg-surface-900/55 opacity-75 hover:opacity-100"
               }`}
             >
-              {isPinned && (
-                <span className="absolute right-2 top-2 text-amber-400" title={t("badges.pinned")}>
-                  <Pin className="h-3 w-3 fill-amber-400" />
+              {isEquipped && (
+                <span
+                  className="absolute right-2 top-2 text-amber-400"
+                  title={language === "de" ? "Ausgerüstet" : "Equipped"}
+                >
+                  <Sparkles className="h-3.5 w-3.5 fill-amber-400/40" />
                 </span>
               )}
 
               <BadgeArt
                 shape={family.shape}
                 icon={family.icon}
-                metal={highestTier.metal}
-                pill={highestTier.pill}
+                metal={displayTier.metal}
+                pill={displayTier.pill}
                 locked={!isUnlocked}
                 size={54}
               />
@@ -135,7 +170,7 @@ export function BadgesShowcase({
                   isUnlocked ? "text-slate-100" : "text-slate-500"
                 }`}
               >
-                {pickBadgeText(highestTier.name, language)}
+                {pickBadgeText(displayTier.name, language)}
               </span>
 
               {family.tiers.length > 1 && (
@@ -171,11 +206,9 @@ export function BadgesShowcase({
           pctMap={pctMap}
           progress={progress}
           isOwn={isOwn}
-          isPinned={pinnedFamily === selectedFamily.id}
-          pinPending={pinMutation.isPending}
-          onTogglePin={() =>
-            pinMutation.mutate(pinnedFamily === selectedFamily.id ? null : selectedFamily.id)
-          }
+          equippedBadgeKey={pinnedFamily}
+          equipPending={equipMutation.isPending}
+          onEquipBadge={(badgeKey) => equipMutation.mutate(badgeKey)}
           onClose={() => setSelectedFamily(null)}
         />
       )}

@@ -10,7 +10,7 @@ async function pingSupabase(): Promise<boolean> {
   if (!navigator.onLine) return false;
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return navigator.onLine;
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 10000);
   try {
     const res = await fetch(`${SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/health`, {
       method: "GET",
@@ -32,72 +32,55 @@ export function ReconnectOverlay() {
   const [offline, setOffline] = useState(!navigator.onLine);
   const [checking, setChecking] = useState(false);
   const wasOfflineRef = useRef(!navigator.onLine);
-  const failCountRef = useRef(0);
 
-  const checkConnection = useCallback(
-    async (immediate = false) => {
-      if (!navigator.onLine) {
-        failCountRef.current = 2;
-        wasOfflineRef.current = true;
-        setOffline(true);
-        return;
-      }
-      setChecking(true);
-      const ok = await pingSupabase();
-      setChecking(false);
+  const checkConnection = useCallback(async () => {
+    if (!navigator.onLine) {
+      wasOfflineRef.current = true;
+      setOffline(true);
+      return;
+    }
+    setChecking(true);
+    const ok = await pingSupabase();
+    setChecking(false);
 
-      if (ok) {
-        failCountRef.current = 0;
-        const recovered = wasOfflineRef.current;
-        wasOfflineRef.current = false;
-        setOffline(false);
-        if (recovered) {
-          void queryClient.invalidateQueries({ refetchType: "active" });
-        }
-      } else {
-        failCountRef.current += 1;
-        if (immediate || failCountRef.current >= 2) {
-          wasOfflineRef.current = true;
-          setOffline(true);
-        }
+    if (ok) {
+      const recovered = wasOfflineRef.current;
+      wasOfflineRef.current = false;
+      setOffline(false);
+      if (recovered) {
+        void queryClient.invalidateQueries({ refetchType: "active" });
       }
-    },
-    [queryClient],
-  );
+    } else {
+      wasOfflineRef.current = true;
+      setOffline(true);
+    }
+  }, [queryClient]);
 
   useEffect(() => {
-    void checkConnection(true);
-
     const onOffline = () => {
-      failCountRef.current = 2;
       wasOfflineRef.current = true;
       setOffline(true);
     };
     const onOnline = () => {
-      void checkConnection(true);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void checkConnection(false);
-      }
+      void checkConnection();
     };
 
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
-    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
-      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [checkConnection]);
 
   useEffect(() => {
-    const intervalMs = offline ? 5000 : 15000;
+    if (!offline) return;
     const id = window.setInterval(() => {
-      void checkConnection(false);
-    }, intervalMs);
+      if (document.visibilityState === "visible") {
+        void checkConnection();
+      }
+    }, 10000);
     return () => window.clearInterval(id);
   }, [offline, checkConnection]);
 
@@ -123,7 +106,7 @@ export function ReconnectOverlay() {
         <button
           type="button"
           disabled={checking}
-          onClick={() => void checkConnection(true)}
+          onClick={() => void checkConnection()}
           className="mt-6 inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-extrabold text-surface-950 hover:bg-amber-400 disabled:opacity-55"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />

@@ -1,4 +1,4 @@
-import type { BlockedUserEntry, CollectionLayout, ProfileRecord } from "@/types/domain";
+import type { BlockedUserEntry, CollectionLayout, DismantleResult, ProfileRecord } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const settingsService = {
@@ -35,6 +35,7 @@ export const settingsService = {
     banner_gradient_to: string | null;
     banner_position_y: number;
     banner_zoom: number;
+    profile_section_order?: string[];
   }): Promise<ProfileRecord> {
     const { data, error } = await getSupabaseClient().rpc("update_my_profile_customization", {
       p_theme_color: input.theme_color,
@@ -47,8 +48,9 @@ export const settingsService = {
       p_banner_gradient_to: input.banner_gradient_to,
       p_banner_position_y: input.banner_position_y,
       p_banner_zoom: input.banner_zoom,
+      p_section_order: input.profile_section_order,
     });
-    if (error) throw error;
+    if (error) throw new Error(error.message);
     return data as unknown as ProfileRecord;
   },
 
@@ -120,5 +122,27 @@ export const settingsService = {
     const { error } = await supabase.rpc("delete_my_account", { p_confirm_username: confirmUsername });
     if (error) throw error;
     await supabase.auth.signOut();
+  },
+
+  async saveAutoDismantleSettings(input: {
+    enabled: boolean;
+    keepCount: number;
+    maxRaritySort: number;
+  }): Promise<ProfileRecord> {
+    const { data, error } = await getSupabaseClient().rpc("update_auto_dismantle_settings", {
+      p_enabled: input.enabled,
+      p_keep_count: input.keepCount,
+      p_max_rarity_sort: input.maxRaritySort,
+    });
+    if (error) throw new Error(error.message);
+    return data as unknown as ProfileRecord;
+  },
+
+  async runAutoDismantleNow(idempotencyKey: string): Promise<DismantleResult> {
+    const { data, error } = await getSupabaseClient().rpc("run_auto_dismantle_now", {
+      p_idempotency_key: idempotencyKey,
+    });
+    if (error) throw new Error(error.message);
+    return data as unknown as DismantleResult;
   },
 };

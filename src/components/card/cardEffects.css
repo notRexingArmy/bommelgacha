@@ -4,6 +4,41 @@
   100% { background-position: 0% 50%; }
 }
 
+@keyframes divine-halo-breathe {
+  0%, 100% {
+    box-shadow:
+      0 0 6px rgba(251, 191, 36, 0.58),
+      0 0 12px rgba(232, 121, 249, 0.24);
+  }
+  50% {
+    box-shadow:
+      0 0 10px rgba(254, 240, 138, 0.78),
+      0 0 16px rgba(56, 189, 248, 0.32);
+  }
+}
+
+@keyframes divine-beam-sweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 1;
+  }
+  88%, 100% {
+    transform: translate3d(280%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes divine-star-twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 0.95; transform: scale(1.15); }
+}
+
 @keyframes lightning-border-flow {
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
@@ -97,6 +132,11 @@
   }
 }
 
+@keyframes mythical-gradient-flow {
+  0% { background-position: 50% 0%; }
+  100% { background-position: 50% 200%; }
+}
+
 @keyframes metallic-sweep {
   0% { background-position: -180% 0; }
   100% { background-position: 180% 0; }
@@ -122,9 +162,69 @@
 }
 
 .bg-border-rainbow {
-  background: linear-gradient(120deg, #ff0080, #ff8c00, #ffee00, #00e676, #00b0ff, #7c4dff, #ff0080);
-  background-size: 300% 300%;
-  animation: rainbow-flow 4s linear infinite;
+  background: linear-gradient(
+    125deg,
+    #f59e0b 0%,
+    #fef08a 16%,
+    #ffffff 24%,
+    #f472b6 38%,
+    #a855f7 52%,
+    #38bdf8 66%,
+    #fef08a 82%,
+    #f59e0b 100%
+  );
+  background-size: 320% 320%;
+  animation:
+    rainbow-flow 4.8s ease-in-out infinite,
+    divine-halo-breathe 3.6s ease-in-out infinite;
+}
+
+.card-inner-divine {
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(254, 240, 138, 0.22), transparent 52%),
+    radial-gradient(ellipse at 15% 105%, rgba(232, 121, 249, 0.18), transparent 54%),
+    radial-gradient(ellipse at 85% 105%, rgba(56, 189, 248, 0.16), transparent 54%),
+    linear-gradient(180deg, #211a12 0%, #17141f 48%, #16131c 100%);
+}
+
+.border-divine-inner-fx {
+  overflow: hidden;
+  border-radius: inherit;
+  clip-path: inset(0 round 10px);
+  box-shadow:
+    inset 0 0 18px rgba(251, 191, 36, 0.34),
+    inset 0 0 6px rgba(254, 249, 195, 0.45);
+}
+
+.border-divine-inner-fx::before {
+  content: "";
+  position: absolute;
+  top: -10%;
+  bottom: -10%;
+  left: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(254, 240, 138, 0.14) 28%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(232, 121, 249, 0.14) 72%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: divine-beam-sweep 4.4s linear infinite;
+}
+
+.divine-star-a {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: divine-star-twinkle 2.8s ease-in-out infinite;
+}
+
+.divine-star-b {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: divine-star-twinkle 3.4s ease-in-out 1.4s infinite;
 }
 
 .bg-border-lightning {
@@ -191,6 +291,20 @@
 .border-fire-inner-fx {
   background: radial-gradient(circle at 50% 100%, color-mix(in srgb, var(--fire-primary) 30%, transparent), transparent 68%);
   box-shadow: inset 0 -14px 20px color-mix(in srgb, var(--fire-primary) 40%, transparent);
+}
+
+.bg-border-mythical {
+  background: linear-gradient(
+    180deg,
+    var(--mythical-top) 0%,
+    var(--mythical-bottom) 50%,
+    var(--mythical-top) 100%
+  );
+  background-size: 100% 200%;
+  animation: mythical-gradient-flow 3.6s linear infinite;
+  box-shadow:
+    0 0 12px color-mix(in srgb, var(--mythical-top) 45%, transparent),
+    0 0 20px color-mix(in srgb, var(--mythical-bottom) 30%, transparent);
 }
 
 .bg-border-metallic {

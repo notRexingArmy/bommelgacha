@@ -42,10 +42,34 @@ export const cardRequestService = {
       .from("card_requests")
       .select("*")
       .eq("requester_id", userId)
+      .is("requester_dismissed_at", null)
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) throw error;
     return data;
+  },
+
+  async dismissMyRequest(requestId: string): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("dismiss_my_card_request", {
+      p_request_id: requestId,
+    });
+    if (error) throw error;
+  },
+
+  async dismissAllMyReviewedRequests(): Promise<number> {
+    const { data, error } = await getSupabaseClient().rpc("dismiss_all_my_reviewed_card_requests");
+    if (error) throw error;
+    return Number(data ?? 0);
+  },
+
+  async saveScannedCardDHashes(hashes: Record<string, string>): Promise<number> {
+    const keys = Object.keys(hashes);
+    if (keys.length === 0) return 0;
+    const { data, error } = await getSupabaseClient().rpc("save_scanned_card_dhashes", {
+      p_hashes: hashes as unknown as Json,
+    });
+    if (error) return 0;
+    return Number(data ?? 0);
   },
 
   async listAllRequests(): Promise<CardRequestWithRequester[]> {

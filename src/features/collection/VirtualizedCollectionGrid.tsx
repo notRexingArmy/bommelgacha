@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeftRight, Heart, HelpCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { getMintBadgeClass } from "@/components/card/mintUtils";
 import { useCardImage } from "@/hooks/useCardImage";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot, CollectionLayout, FinishVariantRecord } from "@/types/domain";
@@ -87,6 +88,17 @@ function CollectionListRow({
           <span className="truncate text-xs font-bold text-white">
             {stack.card.name}
           </span>
+          {stack.isOwned && stack.copies.length > 0 && (() => {
+            const lowestMint = Math.min(...stack.copies.map((c) => c.mint_number));
+            return lowestMint > 0 ? (
+              <span
+                title={`Mint #${lowestMint}`}
+                className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-black leading-none ${getMintBadgeClass(lowestMint)}`}
+              >
+                #{lowestMint}
+              </span>
+            ) : null;
+          })()}
           {stack.hasPendingTrade && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
               <ArrowLeftRight className="h-2.5 w-2.5" />
@@ -199,10 +211,18 @@ export function VirtualizedCollectionGrid({
   }, []);
 
   const isList = density === "list";
-  const targetCardWidth = density === "compact" ? 205 : 265;
-  const cols = isList ? 1 : Math.max(1, Math.floor((containerWidth + GAP) / (targetCardWidth + GAP)));
-  const cardWidth = Math.max(165, (containerWidth - GAP * (cols - 1)) / cols);
-  const estimatedRowHeight = isList ? LIST_ROW_HEIGHT : Math.ceil(cardWidth * 1.4 + GAP);
+  const isNarrow = containerWidth < 540;
+  const gridGap = isNarrow ? 10 : GAP;
+  const targetCardWidth = density === "compact" ? (isNarrow ? 148 : 205) : isNarrow ? 210 : 265;
+  const cols = isList
+    ? 1
+    : density === "compact" && isNarrow
+      ? containerWidth >= 300
+        ? 2
+        : 1
+      : Math.max(1, Math.floor((containerWidth + gridGap) / (targetCardWidth + gridGap)));
+  const cardWidth = Math.max(130, (containerWidth - gridGap * (cols - 1)) / cols);
+  const estimatedRowHeight = isList ? LIST_ROW_HEIGHT : Math.ceil(cardWidth * 1.44 + gridGap);
 
   const rowCount = isList ? items.length : Math.ceil(items.length / cols);
   const virtualizer = useVirtualizer({
@@ -217,7 +237,7 @@ export function VirtualizedCollectionGrid({
   }, [cols, containerWidth, density, items.length, virtualizer]);
 
   return (
-    <div ref={parentRef} className="bommel-scroll h-[calc(100vh-220px)] min-h-[460px] overflow-y-auto p-4">
+    <div ref={parentRef} className="bommel-scroll h-[calc(100vh-220px)] min-h-[420px] overflow-y-auto p-2.5 sm:p-4">
       <div ref={contentRef} className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
         {virtualizer.getVirtualItems().map((vRow) => {
           if (isList) {
@@ -250,35 +270,42 @@ export function VirtualizedCollectionGrid({
               key={vRow.key}
               data-index={vRow.index}
               ref={virtualizer.measureElement}
-              className="absolute left-0 top-0 grid w-full items-stretch pb-3.5"
+              className="absolute left-0 top-0 grid w-full items-stretch pb-2.5 sm:pb-3.5"
               style={{
-                gap: `${GAP}px`,
+                gap: `${gridGap}px`,
                 transform: `translateY(${vRow.start}px)`,
                 gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
               }}
             >
-              {rowItems.map((stack) => (
-                <CardFace
-                  key={stack.card.id}
-                  card={stack.card}
-                  rarity={stack.rarity}
-                  finish={stack.bestFinish}
-                  copyCount={stack.copies.length}
-                  copyBadgeText={stack.copyBadgeText}
-                  isTraded={stack.copies.some((c) => c.is_traded)}
-                  isFavorite={stack.hasFavorite}
-                  inPendingTrade={stack.hasPendingTrade}
-                  isUndiscovered={!stack.isOwned}
-                  compact={density === "compact"}
-                  onClick={() => onSelect(stack)}
-                  onSourceClick={
-                    stack.card.source_user_id ? () => openProfile(stack.card.source_user_id!) : undefined
-                  }
-                  onToggleFavorite={
-                    isOwnCollection && stack.isOwned ? () => onToggleFavorite(stack) : undefined
-                  }
-                />
-              ))}
+              {rowItems.map((stack) => {
+                const displayMint =
+                  stack.isOwned && stack.copies.length > 0
+                    ? Math.min(...stack.copies.map((c) => c.mint_number))
+                    : null;
+                return (
+                  <CardFace
+                    key={stack.card.id}
+                    card={stack.card}
+                    rarity={stack.rarity}
+                    finish={stack.bestFinish}
+                    mintNumber={displayMint}
+                    copyCount={stack.copies.length}
+                    copyBadgeText={stack.copyBadgeText}
+                    isTraded={stack.copies.some((c) => c.is_traded)}
+                    isFavorite={stack.hasFavorite}
+                    inPendingTrade={stack.hasPendingTrade}
+                    isUndiscovered={!stack.isOwned}
+                    compact={density === "compact"}
+                    onClick={() => onSelect(stack)}
+                    onSourceClick={
+                      stack.card.source_user_id ? () => openProfile(stack.card.source_user_id!) : undefined
+                    }
+                    onToggleFavorite={
+                      isOwnCollection && stack.isOwned ? () => onToggleFavorite(stack) : undefined
+                    }
+                  />
+                );
+              })}
             </div>
           );
         })}

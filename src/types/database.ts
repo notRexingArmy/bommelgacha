@@ -97,6 +97,7 @@ type DatabaseFunctions = {
       p_banner_gradient_to: string | null;
       p_banner_position_y: number;
       p_banner_zoom?: number;
+      p_section_order?: string[];
     };
     Returns: Json;
   };
@@ -141,6 +142,7 @@ type DatabaseFunctions = {
       p_border_effect_type: string;
       p_style_config: Json;
       p_is_active: boolean;
+      p_is_secret?: boolean;
     };
     Returns: string;
   };
@@ -282,6 +284,10 @@ type DatabaseFunctions = {
     Args: { p_user_card_id: string; p_is_favorite: boolean };
     Returns: undefined;
   };
+  toggle_card_lock: {
+    Args: { p_user_card_id: string; p_is_locked: boolean };
+    Returns: undefined;
+  };
   refresh_my_avatar: {
     Args: { p_avatar_url: string };
     Returns: undefined;
@@ -389,6 +395,151 @@ type DatabaseFunctions = {
   announce_app_update: {
     Args: { p_version: string };
     Returns: number;
+  };
+  dismiss_my_card_request: {
+    Args: { p_request_id: string };
+    Returns: undefined;
+  };
+  dismiss_all_my_reviewed_card_requests: {
+    Args: Record<string, never>;
+    Returns: number;
+  };
+  fuse_cards: {
+    Args: {
+      p_user_card_ids: string[];
+      p_idempotency_key: string;
+    };
+    Returns: Json;
+  };
+  update_auto_dismantle_settings: {
+    Args: {
+      p_enabled: boolean;
+      p_keep_count: number;
+      p_max_rarity_sort?: number;
+    };
+    Returns: Json;
+  };
+  run_auto_dismantle_now: {
+    Args: {
+      p_idempotency_key: string;
+    };
+    Returns: Json;
+  };
+  get_wishlist_trade_matches: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  get_recap_wrapped: {
+    Args: {
+      p_period_type: string;
+      p_period_key?: string | null;
+      p_scope?: string;
+      p_live_current?: boolean;
+    };
+    Returns: Json;
+  };
+  list_available_recaps: {
+    Args: {
+      p_period_type: string;
+      p_scope?: string;
+    };
+    Returns: Json;
+  };
+  get_globally_collected_card_ids: {
+    Args: Record<string, never>;
+    Returns: string[];
+  };
+  save_scanned_card_dhashes: {
+    Args: {
+      p_hashes: Json;
+    };
+    Returns: number;
+  };
+  list_active_live_events: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  admin_list_live_events: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  admin_upsert_live_event: {
+    Args: {
+      p_id: string | null;
+      p_title_de: string;
+      p_title_en: string;
+      p_description_de: string;
+      p_description_en: string;
+      p_accent_color: string;
+      p_holo_multiplier: number;
+      p_bommel_multiplier: number;
+      p_dismantle_multiplier: number;
+      p_pack_regen_multiplier: number;
+      p_starts_at: string;
+      p_ends_at: string;
+      p_is_active: boolean;
+    };
+    Returns: string;
+  };
+  admin_delete_live_event: {
+    Args: { p_id: string };
+    Returns: undefined;
+  };
+  admin_get_discord_webhook_config: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  admin_save_discord_webhook_config: {
+    Args: {
+      p_webhook_url: string;
+      p_enabled: boolean;
+      p_min_rarity_sort: number;
+      p_include_first_discovery: boolean;
+      p_include_bommel_finish: boolean;
+    };
+    Returns: Json;
+  };
+  admin_test_discord_webhook: {
+    Args: Record<string, never>;
+    Returns: undefined;
+  };
+  get_my_quests: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  claim_quest_reward: {
+    Args: {
+      p_period_type: string;
+      p_quest_key: string;
+    };
+    Returns: Json;
+  };
+  list_bounties: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  create_bounty: {
+    Args: {
+      p_wanted_card_id: string;
+      p_wanted_finish_id?: string | null;
+      p_reward_coins?: number;
+      p_offered_user_card_ids?: string[];
+      p_note?: string | null;
+      p_idempotency_key?: string | null;
+    };
+    Returns: Json;
+  };
+  cancel_bounty: {
+    Args: { p_bounty_id: string };
+    Returns: Json;
+  };
+  fulfill_bounty: {
+    Args: {
+      p_bounty_id: string;
+      p_user_card_id: string;
+      p_idempotency_key: string;
+    };
+    Returns: Json;
   };
 };
 

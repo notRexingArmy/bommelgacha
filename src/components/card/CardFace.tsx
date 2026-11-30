@@ -6,12 +6,14 @@ import { useCardImage } from "@/hooks/useCardImage";
 import { useInView } from "@/hooks/useInView";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, FinishVariantRecord, RarityRecord } from "@/types/domain";
+import { getMintBadgeClass } from "./mintUtils";
 import "./cardEffects.css";
 
 export interface CardFaceProps {
   card: CardRecord;
   rarity: RarityRecord;
   finish: FinishVariantRecord;
+  mintNumber?: number | null;
   copyCount?: number;
   copyBadgeText?: string;
   deltaBadge?: { text: string; tone: "positive" | "negative" };
@@ -30,6 +32,7 @@ export const CardFace = memo(function CardFace({
   card,
   rarity,
   finish,
+  mintNumber,
   copyCount,
   copyBadgeText,
   deltaBadge,
@@ -74,7 +77,9 @@ export const CardFace = memo(function CardFace({
       style={isUndiscovered ? undefined : border.style}
     >
       <div
-        className={`relative flex h-full flex-col overflow-hidden rounded-[10px] bg-[#17181f] ${
+        className={`relative flex h-full flex-col overflow-hidden rounded-[10px] ${
+          !isUndiscovered && border.isDivine ? "card-inner-divine" : "bg-[#17181f]"
+        } ${
           compact ? "p-2.5" : "p-3"
         }`}
         style={{ contain: "layout style", isolation: "isolate", clipPath: "inset(0 round 10px)" }}
@@ -84,6 +89,28 @@ export const CardFace = memo(function CardFace({
             className={`pointer-events-none absolute inset-0 z-[15] rounded-[10px] ${border.innerFxClassName}`}
             style={border.innerFxStyle}
           />
+        )}
+
+        {!isUndiscovered && border.isDivine && (
+          <svg
+            viewBox="0 0 200 280"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[16] h-full w-full"
+          >
+            <g fill="none" stroke="#fde047" strokeOpacity="0.5" strokeWidth="1">
+              <path d="M 4 14 L 4 4 L 14 4" />
+              <path d="M 196 14 L 196 4 L 186 4" />
+              <path d="M 4 266 L 4 276 L 14 276" />
+              <path d="M 196 266 L 196 276 L 186 276" />
+              <rect x="2.5" y="2.5" width="195" height="275" rx="8" ry="8" strokeOpacity="0.22" strokeWidth="0.8" />
+            </g>
+            <g fill="#fef08a">
+              <path d="M 182 260 L 183.3 256.5 L 184.6 260 L 188.1 261.3 L 184.6 262.6 L 183.3 266.1 L 182 262.6 L 178.5 261.3 Z" className="divine-star-a" />
+              <path d="M 164 252 L 164.9 249.5 L 165.8 252 L 168.3 252.9 L 165.8 253.8 L 164.9 256.3 L 164 253.8 L 161.5 252.9 Z" fill="#f5d0fe" className="divine-star-b" />
+              <path d="M 18 258 L 19 255 L 20 258 L 23 259 L 20 260 L 19 263 L 18 260 L 15 259 Z" fill="#bae6fd" className="divine-star-b" />
+            </g>
+          </svg>
         )}
 
         {!isUndiscovered && border.isLightning && (
@@ -204,9 +231,11 @@ export const CardFace = memo(function CardFace({
             } ${
               isUndiscovered
                 ? "text-slate-400"
-                : hasIntenseFinish
-                  ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                  : "text-white"
+                : border.isDivine
+                  ? "text-amber-200 drop-shadow-[0_1px_6px_rgba(251,191,36,0.55)]"
+                  : hasIntenseFinish
+                    ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                    : "text-white"
             }`}
           >
             #{card.rank}
@@ -219,11 +248,17 @@ export const CardFace = memo(function CardFace({
                 : border.badgeStyle
             }
           >
-            {rarityName}
+            {!isUndiscovered && border.isDivine ? `✦ ${rarityName} ✦` : rarityName}
           </span>
         </div>
 
-        <div className="relative z-20 aspect-video w-full shrink-0 overflow-hidden rounded-md bg-black/60 ring-1 ring-white/20">
+        <div
+          className={`relative z-20 aspect-video w-full shrink-0 overflow-hidden rounded-md bg-black/60 ${
+            !isUndiscovered && border.isDivine
+              ? "ring-1 ring-amber-300/60 shadow-[0_0_16px_rgba(251,191,36,0.22)]"
+              : "ring-1 ring-white/20"
+          }`}
+        >
           {src ? (
             <img
               src={src}
@@ -244,19 +279,29 @@ export const CardFace = memo(function CardFace({
         </div>
 
         <div className="relative z-20 mt-2.5 flex-1">
-          <h3
-            className={`line-clamp-2 font-black leading-tight ${
-              compact ? "text-[15px]" : "text-base"
-            } ${
-              isUndiscovered
-                ? "text-slate-400"
-                : hasIntenseFinish
-                  ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                  : "text-white"
-            }`}
-          >
-            {card.name}
-          </h3>
+          <div className="flex items-start justify-between gap-1.5">
+            <h3
+              className={`min-w-0 line-clamp-2 font-black leading-tight ${
+                compact ? "text-[15px]" : "text-base"
+              } ${
+                isUndiscovered
+                  ? "text-slate-400"
+                  : hasIntenseFinish
+                    ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                    : "text-white"
+              }`}
+            >
+              {card.name}
+            </h3>
+            {!isUndiscovered && mintNumber !== null && mintNumber !== undefined && mintNumber > 0 && (
+              <span
+                title={`Mint #${mintNumber}`}
+                className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-black leading-none ${getMintBadgeClass(mintNumber)}`}
+              >
+                #{mintNumber}
+              </span>
+            )}
+          </div>
           <p
             className={`mt-1 truncate text-[11px] ${
               hasIntenseFinish

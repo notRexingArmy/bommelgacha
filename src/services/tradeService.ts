@@ -1,4 +1,4 @@
-import type { AcceptTradeResult, ProfileRecord, TradeDetail } from "@/types/domain";
+import type { AcceptTradeResult, ProfileRecord, TradeDetail, WishlistTradeMatch } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const tradeService = {
@@ -11,6 +11,16 @@ export const tradeService = {
       .order("username", { ascending: true });
     if (error) throw error;
     return data;
+  },
+
+  async getIncomingPendingCount(userId: string): Promise<number> {
+    const { count, error } = await getSupabaseClient()
+      .from("trades")
+      .select("id", { count: "exact", head: true })
+      .eq("receiver_id", userId)
+      .eq("status", "pending");
+    if (error) throw error;
+    return count ?? 0;
   },
 
   async listMyTrades(userId: string): Promise<TradeDetail[]> {
@@ -33,10 +43,31 @@ export const tradeService = {
     ]);
 
     const pMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
+    const allUserCardIds = Array.from(
+      new Set(
+        (itemsRes.data ?? [])
+          .map((item) => item.user_card_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const mintByUserCardId = new Map<string, number>();
+    if (allUserCardIds.length > 0) {
+      const { data: ucRows } = await supabase
+        .from("user_cards")
+        .select("id, mint_number")
+        .in("id", allUserCardIds);
+      for (const row of ucRows ?? []) {
+        mintByUserCardId.set(row.id, row.mint_number);
+      }
+    }
+
     const itemsByTrade = new Map<string, TradeDetail["items"]>();
     for (const item of itemsRes.data ?? []) {
       const arr = itemsByTrade.get(item.trade_id) ?? [];
-      arr.push(item);
+      arr.push({
+        ...item,
+        mint_number: item.user_card_id ? (mintByUserCardId.get(item.user_card_id) ?? null) : null,
+      });
       itemsByTrade.set(item.trade_id, arr);
     }
 
@@ -91,6 +122,12 @@ export const tradeService = {
       p_idempotency_key: idempotencyKey,
     });
     if (error) throw error;
+  },
+
+  async getWishlistMatches(): Promise<WishlistTradeMatch[]> {
+    const { data, error } = await getSupabaseClient().rpc("get_wishlist_trade_matches");
+    if (error) throw new Error(error.message);
+    return (Array.isArray(data) ? data : []) as unknown as WishlistTradeMatch[];
   },
 
   subscribeUserTrades(userId: string, onChange: () => void): () => void {

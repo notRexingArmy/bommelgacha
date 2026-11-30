@@ -40,6 +40,7 @@ export function TradeCopyPickerModal({
   const sortedCopies = useMemo(
     () =>
       [...copies].sort((a, b) => {
+        if (a.mint_number !== b.mint_number) return a.mint_number - b.mint_number;
         const ta = finishMap.get(a.finish_id)?.tier_order ?? 0;
         const tb = finishMap.get(b.finish_id)?.tier_order ?? 0;
         if (tb !== ta) return tb - ta;
@@ -96,6 +97,7 @@ export function TradeCopyPickerModal({
                     card={card}
                     rarity={rarity}
                     finish={finish}
+                    mintNumber={uc.mint_number}
                     compact
                     isTraded={uc.is_traded}
                     inPendingTrade={pendingSet.has(uc.id)}

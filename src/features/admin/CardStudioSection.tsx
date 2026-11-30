@@ -557,6 +557,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
                 {catalog.rarities.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.sort_order}. {language === "de" ? r.name_de : r.name_en}
+                    {r.is_secret ? " (Secret)" : ""}
                   </option>
                 ))}
               </select>

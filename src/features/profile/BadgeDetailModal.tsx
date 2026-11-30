@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { Pin, X } from "lucide-react";
+import { Check, Sparkles, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { pickBadgeText, type BadgeFamilyDef } from "@/config/badges";
 import { useUiStore } from "@/stores/uiStore";
@@ -13,9 +13,9 @@ interface BadgeDetailModalProps {
   pctMap: Map<string, number>;
   progress: UserBadgeProgress | null;
   isOwn: boolean;
-  isPinned: boolean;
-  pinPending: boolean;
-  onTogglePin: () => void;
+  equippedBadgeKey: string | null;
+  equipPending: boolean;
+  onEquipBadge: (badgeKey: string | null) => void;
   onClose: () => void;
 }
 
@@ -25,22 +25,28 @@ export function BadgeDetailModal({
   pctMap,
   progress,
   isOwn,
-  isPinned,
-  pinPending,
-  onTogglePin,
+  equippedBadgeKey,
+  equipPending,
+  onEquipBadge,
   onClose,
 }: BadgeDetailModalProps) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
 
+  const equippedTierIdx = family.tiers.findIndex((tier) => tier.key === equippedBadgeKey);
   const highestEarnedIndex = family.tiers.reduce(
     (best, tier, idx) => (earnedMap.has(tier.key) ? idx : best),
     -1,
   );
-  const [selectedIdx, setSelectedIdx] = useState(highestEarnedIndex >= 0 ? highestEarnedIndex : 0);
+  const [selectedIdx, setSelectedIdx] = useState(
+    equippedTierIdx >= 0 ? equippedTierIdx : highestEarnedIndex >= 0 ? highestEarnedIndex : 0,
+  );
 
   const selectedTier = family.tiers[selectedIdx] ?? family.tiers[0];
   const earnedRecord = earnedMap.get(selectedTier.key);
+  const isSelectedEquipped =
+    equippedBadgeKey === selectedTier.key ||
+    (equippedBadgeKey === family.id && selectedIdx === Math.max(0, highestEarnedIndex));
   const playerPct = pctMap.get(selectedTier.key) ?? 0;
   const allEarned = family.tiers.every((tier) => earnedMap.has(tier.key));
   const nextLockedTier = family.tiers.find((tier) => !earnedMap.has(tier.key)) ?? null;
@@ -77,19 +83,25 @@ export function BadgeDetailModal({
           <X className="h-4 w-4" />
         </button>
 
-        {isOwn && highestEarnedIndex >= 0 && (
+        {isOwn && earnedRecord && (
           <button
             type="button"
-            disabled={pinPending}
-            onClick={onTogglePin}
+            disabled={equipPending}
+            onClick={() => onEquipBadge(isSelectedEquipped ? null : selectedTier.key)}
             className={`absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
-              isPinned
+              isSelectedEquipped
                 ? "border-amber-400/60 bg-amber-500/15 text-amber-300"
-                : "border-white/10 bg-surface-800 text-slate-300 hover:bg-surface-700"
+                : "border-white/10 bg-surface-800 text-slate-200 hover:border-amber-400/40 hover:bg-surface-700"
             }`}
           >
-            <Pin className="h-3.5 w-3.5" />
-            {isPinned ? t("badges.unpin") : t("badges.pinFirst")}
+            {isSelectedEquipped ? <Check className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5 text-amber-300" />}
+            {isSelectedEquipped
+              ? language === "de"
+                ? "Ablegen"
+                : "Unequip"
+              : language === "de"
+                ? "Ausrüsten"
+                : "Equip Badge"}
           </button>
         )}
 

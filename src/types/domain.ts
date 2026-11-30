@@ -40,11 +40,20 @@ export interface PulledCardResult {
   rarity_id: string;
   finish_id: string;
   mint_number: number;
+  rank_when_obtained?: number | null;
   obtained_at: string;
+  auto_dismantled?: boolean;
+  auto_dismantle_coins?: number;
+  is_first_discovery?: boolean;
 }
 
 export interface OpenPacksResult extends PackStatus {
   pulls: PulledCardResult[];
+  auto_dismantled_count?: number;
+  auto_dismantled_coins?: number;
+  new_bommel_coins?: number;
+  announced?: boolean;
+  stats?: UserStatsRecord;
 }
 
 export interface RarePullEntry {
@@ -56,6 +65,7 @@ export interface RarePullEntry {
   finish_id: string;
   rarity_id: string;
   mint_number: number;
+  is_first_discovery?: boolean;
   created_at: string;
 }
 
@@ -113,6 +123,22 @@ export interface CardOwnerEntry {
   finishCounts: Record<string, number>;
 }
 
+export interface CardCopyTradeEvent {
+  tradeId: string;
+  fromUserId: string;
+  fromUsername: string;
+  toUserId: string;
+  toUsername: string;
+  tradedAt: string;
+}
+
+export interface CardCopyHistory {
+  userCardId: string;
+  originalOwnerId: string | null;
+  originalOwnerUsername: string | null;
+  trades: CardCopyTradeEvent[];
+}
+
 export interface TradeItemDetail {
   id: string;
   user_card_id: string | null;
@@ -121,6 +147,7 @@ export interface TradeItemDetail {
   owner_side: "sender" | "receiver";
   was_traded_before: boolean;
   snapshot_point_value: number;
+  mint_number?: number | null;
 }
 
 export interface TradeDetail {
@@ -302,6 +329,27 @@ export interface LoginStreakClaimResult {
   reward_packs: number;
   last_claim_date: string | null;
   next_reset_at: string;
+  server_now?: string;
+}
+
+export interface FuseCardsResult {
+  success: boolean;
+  chance_pct: number;
+  consumed_count: number;
+  source_rarity_id: string;
+  target_rarity_id: string;
+  source_finish_id: string;
+  salvage_coins: number;
+  new_balance: number;
+  result_card: {
+    user_card_id: string;
+    card_id: string;
+    rarity_id: string;
+    finish_id: string;
+    mint_number: number;
+    obtained_at: string;
+    upgraded_finish: boolean;
+  } | null;
 }
 
 export type CollectionLayout = "compact" | "large" | "list";
@@ -387,6 +435,24 @@ export interface UserCosmeticRecord {
   acquired_at: string;
 }
 
+export type ProfileSectionKey = "favorites" | "rarest" | "recent" | "wishlist";
+
+export const DEFAULT_PROFILE_SECTION_ORDER: ProfileSectionKey[] = [
+  "favorites",
+  "rarest",
+  "recent",
+  "wishlist",
+];
+
+export interface EconomyOnlineUser {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  role: "admin" | "helper" | "user";
+  name_color: string | null;
+  last_seen_at: string | null;
+}
+
 export interface EconomyDashboardData {
   total_coins_in_circulation: number;
   average_coins: number;
@@ -395,6 +461,7 @@ export interface EconomyDashboardData {
   total_accepted_trades: number;
   total_players?: number;
   online_players?: number;
+  online_users_list?: EconomyOnlineUser[];
   total_active_players: number;
   unpulled_card_count: number;
   top_coin_holders: Array<{
@@ -447,3 +514,190 @@ export interface EconomyDashboardData {
     luck_score: number;
   }>;
 }
+
+export interface WishlistTradeMatchItem {
+  card_id: string;
+  finish_id: string | null;
+  count?: number;
+  has_duplicate?: boolean;
+  my_count?: number;
+}
+
+export interface WishlistTradeMatch {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  name_color: string | null;
+  last_seen_at: string | null;
+  is_friend: boolean;
+  they_have_for_me: WishlistTradeMatchItem[];
+  i_have_dupes_for_them: WishlistTradeMatchItem[];
+  they_have_count: number;
+  i_have_count: number;
+  is_mutual: boolean;
+}
+
+export type RecapPeriodType = "weekly" | "monthly" | "yearly";
+export type RecapScope = "user" | "global";
+
+export interface RecapLuckiestPull {
+  card_id: string;
+  card_name: string;
+  rank: number;
+  image_path: string;
+  rarity_id: string;
+  rarity_slug: string;
+  rarity_name_de: string;
+  rarity_name_en: string;
+  finish_id: string;
+  finish_slug: string;
+  finish_name_de: string;
+  finish_name_en: string;
+  mint_number: number;
+  points: number;
+  puller_user_id?: string;
+  puller_username?: string;
+}
+
+export interface RecapMostTradedPerson {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  name_color: string | null;
+  trade_count: number;
+}
+
+export interface RecapTopCollector {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  name_color: string | null;
+  packs_opened: number;
+}
+
+export interface RecapStatsPayload {
+  packs_opened: number;
+  cards_pulled: number;
+  holo_pulls: number;
+  bommel_pulls: number;
+  rare_plus_pulls: number;
+  trades_completed: number;
+  coins_earned: number;
+  current_rank?: number | null;
+  previous_rank?: number | null;
+  rank_change?: number | null;
+  active_players?: number;
+  luckiest_pull: RecapLuckiestPull | null;
+  most_traded_friend: RecapMostTradedPerson | null;
+  top_collector?: RecapTopCollector | null;
+}
+
+export interface RecapWrappedResult {
+  period_type: RecapPeriodType;
+  period_key: string;
+  scope: RecapScope;
+  period_start: string;
+  period_end: string;
+  expires_at: string | null;
+  is_completed: boolean;
+  cached: boolean;
+  stats: RecapStatsPayload;
+}
+
+export interface AvailableRecapsResult {
+  latest_completed_key: string;
+  latest_completed_start: string;
+  latest_completed_end: string;
+  saved_periods: Array<{
+    period_key: string;
+    period_start: string;
+    period_end: string;
+    expires_at: string | null;
+  }>;
+}
+
+export interface QuestItem {
+  key: string;
+  period_type: "daily" | "weekly";
+  title_de: string;
+  title_en: string;
+  progress: number;
+  target: number;
+  reward_coins: number;
+  reward_packs: number;
+  claimed: boolean;
+}
+
+export interface MyQuestsResult {
+  daily_key: string;
+  weekly_key: string;
+  daily_resets_at: string;
+  weekly_resets_at: string;
+  claimable_count: number;
+  daily: QuestItem[];
+  weekly: QuestItem[];
+}
+
+export interface ClaimQuestResult {
+  quest_key: string;
+  reward_coins: number;
+  reward_packs: number;
+  new_balance: number;
+  packs_stored: number;
+}
+
+export type LiveEventAccent = "amber" | "fuchsia" | "cyan" | "emerald" | "rose";
+
+export interface LiveEventRecord {
+  id: string;
+  title_de: string;
+  title_en: string;
+  description_de: string;
+  description_en: string;
+  accent_color: LiveEventAccent;
+  holo_multiplier: number;
+  bommel_multiplier: number;
+  dismantle_multiplier: number;
+  pack_regen_multiplier: number;
+  starts_at: string;
+  ends_at: string;
+  is_active?: boolean;
+}
+
+export interface DiscordWebhookConfig {
+  id: number;
+  webhook_url: string;
+  enabled: boolean;
+  min_rarity_sort: number;
+  include_first_discovery: boolean;
+  include_bommel_finish: boolean;
+  updated_at: string;
+}
+
+export interface BountyOfferedCardSnapshot {
+  user_card_id: string;
+  card_id: string;
+  finish_id: string;
+  mint_number: number;
+}
+
+export interface BountyRecord {
+  id: string;
+  poster_id: string;
+  poster_username: string;
+  poster_avatar_url: string | null;
+  poster_name_color: string | null;
+  wanted_card_id: string;
+  wanted_finish_id: string | null;
+  reward_coins: number;
+  offered_user_card_ids: string[];
+  offered_cards_snapshot: BountyOfferedCardSnapshot[];
+  note: string | null;
+  status: "open" | "fulfilled" | "cancelled" | "expired";
+  fulfilled_by: string | null;
+  fulfiller_username: string | null;
+  fulfilled_at: string | null;
+  expires_at: string;
+  created_at: string;
+}
+

@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { ArrowLeftRight, Check, Clock, Flag, RefreshCw, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeftRight, Check, Clock, Flag, Lock, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { getMintBadgeClass } from "@/components/card/mintUtils";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, TradeDetail, UserCardRecord } from "@/types/domain";
 import { computeCardScoreDelta, formatScoreCompact, shortTradeId } from "./tradeUtils";
@@ -38,8 +40,8 @@ export function TradeDetailView({
   const openProfile = useUiStore((s) => s.openProfile);
   const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
 
-  const [showDeclineBox, setShowDeclineBox] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
+  const [confirmLockedAccept, setConfirmLockedAccept] = useState(false);
 
   const isSender = trade.sender_id === currentUserId;
   const partnerId = isSender ? trade.receiver_id : trade.sender_id;
@@ -57,7 +59,15 @@ export function TradeDetailView({
   const finishMap = new Map(catalog.finishes.map((f) => [f.id, f]));
 
   const myCountByCard = new Map<string, number>();
-  myCards.forEach((c) => myCountByCard.set(c.card_id, (myCountByCard.get(c.card_id) ?? 0) + 1));
+  const myCardById = new Map<string, UserCardRecord>();
+  myCards.forEach((c) => {
+    myCountByCard.set(c.card_id, (myCountByCard.get(c.card_id) ?? 0) + 1);
+    myCardById.set(c.id, c);
+  });
+
+  const lockedGiveCopies = giveItems
+    .map((item) => (item.user_card_id ? myCardById.get(item.user_card_id) : undefined))
+    .filter((uc): uc is UserCardRecord => Boolean(uc && uc.is_locked));
 
   const loseDelta = giveItems.reduce(
     (sum, item) => sum + computeCardScoreDelta(item.card_id, item.finish_id, myCards, catalog, "lose"),
@@ -92,18 +102,29 @@ export function TradeDetailView({
                 ? t("trading.dupeHave", { count: owned })
                 : t("trading.newCard");
 
+          const ownedCopy = side === "give" && item.user_card_id ? myCardById.get(item.user_card_id) : undefined;
+          const isLockedGive = Boolean(ownedCopy?.is_locked);
+          const displayMint = ownedCopy?.mint_number ?? item.mint_number ?? null;
+
           return (
             <div key={item.id} className="w-[195px] space-y-1.5">
               <CardFace
                 card={card}
                 rarity={rarity}
                 finish={finish}
+                mintNumber={displayMint}
                 compact
                 deltaBadge={{
                   text: delta >= 0 ? `+${formatScoreCompact(delta)}` : formatScoreCompact(delta),
                   tone: side === "get" ? "positive" : "negative",
                 }}
               />
+              {isLockedGive && (
+                <div className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10px] font-extrabold text-sky-200">
+                  <Lock className="h-3 w-3" />
+                  {language === "de" ? "Gesperrte Karte" : "Locked Card"}
+                </div>
+              )}
               <div
                 className={`rounded-md border px-2 py-1 text-center text-[11px] font-semibold ${
                   side === "give"
@@ -127,10 +148,12 @@ export function TradeDetailView({
           const finish = finishMap.get(item.finish_id);
           const rName = rarity ? (language === "de" ? rarity.name_de : rarity.name_en) : "";
           const fName = finish && finish.tier_order >= 1 ? ` · ${language === "de" ? finish.name_de : finish.name_en}` : "";
+          const liMint = (side === "give" && item.user_card_id ? myCardById.get(item.user_card_id)?.mint_number : undefined) ?? item.mint_number;
           return (
             <li key={`li-${item.id}`}>
               #{card?.rank ?? "?"} {card?.name ?? item.card_id} · {rName}
               {fName}
+              {liMint ? ` · Mint #${liMint}` : ""}
             </li>
           );
         })}
@@ -241,7 +264,13 @@ export function TradeDetailView({
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={() => onAccept(trade.id)}
+                onClick={() => {
+                  if (lockedGiveCopies.length > 0) {
+                    setConfirmLockedAccept(true);
+                  } else {
+                    onAccept(trade.id);
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-45"
               >
                 <Check className="h-3.5 w-3.5" /> {t("trading.accept")}
@@ -257,8 +286,8 @@ export function TradeDetailView({
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={() => setShowDeclineBox((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-950/35 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/45"
+                onClick={() => onDecline(trade.id, declineReason.trim() || null)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-950/35 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/45 disabled:opacity-45"
               >
                 <X className="h-3.5 w-3.5" /> {t("trading.decline")}
               </button>
@@ -275,27 +304,90 @@ export function TradeDetailView({
         </button>
       </div>
 
-      {showDeclineBox && isIncomingPending && (
-        <div className="flex max-w-xl items-center gap-2">
+      {isIncomingPending && (
+        <div className="max-w-xl">
           <input
             type="text"
             value={declineReason}
             onChange={(e) => setDeclineReason(e.target.value)}
             placeholder={t("trading.declinePlaceholder")}
-            className="flex-1 rounded-xl border border-white/10 bg-surface-900 px-3.5 py-2 text-xs text-white"
+            className="w-full rounded-xl border border-white/10 bg-surface-900 px-3.5 py-2 text-xs text-white placeholder:text-slate-500"
           />
-          <button
-            type="button"
-            onClick={() => {
-              onDecline(trade.id, declineReason || null);
-              setShowDeclineBox(false);
-            }}
-            className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500"
-          >
-            {t("trading.confirmDecline")}
-          </button>
         </div>
       )}
+
+      {confirmLockedAccept &&
+        createPortal(
+          <div
+            onClick={() => setConfirmLockedAccept(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md space-y-4 rounded-2xl border border-sky-400/40 bg-[#15161d] p-5 shadow-2xl"
+            >
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/35 bg-sky-500/15 text-sky-300">
+                  <Lock className="h-5 w-5" />
+                </span>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-black text-white">
+                    {language === "de"
+                      ? "Gesperrte Karten wegtauschen?"
+                      : "Trade away locked cards?"}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {language === "de"
+                      ? "Du bist dabei, folgende gesperrte Karte(n) abzugeben. Bist du sicher, dass du diesen Handel akzeptieren möchtest?"
+                      : "You are about to give away the following locked card(s). Are you sure you want to accept this trade?"}
+                  </p>
+                </div>
+              </div>
+
+              <ul className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-white/[0.06] bg-surface-950/75 p-2.5 text-xs">
+                {lockedGiveCopies.map((uc) => {
+                  const card = cardMap.get(uc.card_id);
+                  const fin = finishMap.get(uc.finish_id);
+                  return (
+                    <li key={uc.id} className="flex items-center justify-between gap-2">
+                      <span className="truncate font-bold text-white">
+                        #{card?.rank ?? "?"} {card?.name ?? uc.card_id}
+                        {fin && fin.tier_order > 0 ? ` (${language === "de" ? fin.name_de : fin.name_en})` : ""}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-black ${getMintBadgeClass(uc.mint_number)}`}
+                      >
+                        Mint #{uc.mint_number}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmLockedAccept(false)}
+                  className="rounded-xl border border-white/10 bg-surface-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-surface-700"
+                >
+                  {language === "de" ? "Abbrechen" : "Cancel"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => {
+                    setConfirmLockedAccept(false);
+                    onAccept(trade.id);
+                  }}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-45"
+                >
+                  {language === "de" ? "Trotzdem akzeptieren" : "Accept anyway"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

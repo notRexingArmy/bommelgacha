@@ -113,6 +113,7 @@ export function PackOpenerModal({
       byId.set(uc.id, { id: uc.id, card_id: uc.card_id, finish_id: uc.finish_id });
     }
     for (const p of pulls) {
+      if (p.auto_dismantled) continue;
       byId.set(p.user_card_id, { id: p.user_card_id, card_id: p.card_id, finish_id: p.finish_id });
     }
     const grouped = new Map<string, Pick<UserCardRecord, "finish_id">[]>();
@@ -157,6 +158,21 @@ export function PackOpenerModal({
       .map((r) => ({ rarity: r, count: counts.get(r.id) ?? 0 }))
       .filter((x) => x.count > 0);
   }, [pulls, catalog.rarities]);
+
+  const totalAutoDismantled = useMemo(
+    () =>
+      pulls.reduce(
+        (acc, p) => {
+          if (p.auto_dismantled) {
+            acc.count += 1;
+            acc.coins += p.auto_dismantle_coins ?? 0;
+          }
+          return acc;
+        },
+        { count: 0, coins: 0 },
+      ),
+    [pulls],
+  );
 
   const bestPull = sortedByBest[0] ?? null;
   const bestCard = bestPull ? cardMap.get(bestPull.card_id) : undefined;
@@ -506,6 +522,7 @@ export function PackOpenerModal({
                 card={spotCard}
                 rarity={spotRarity}
                 finish={spotFinish}
+                mintNumber={activeSpotlight?.mint_number ?? null}
                 isFavorite={activeSpotlight ? isCopyFavorited(activeSpotlight.user_card_id) : false}
                 alwaysShowFavorite
                 onToggleFavorite={
@@ -602,7 +619,7 @@ export function PackOpenerModal({
             </div>
 
             {mode === "single" ? (
-              <div className="grid w-full max-w-[820px] grid-cols-1 gap-6 sm:grid-cols-3">
+              <div className="grid w-full max-w-[356px] grid-cols-2 gap-3 sm:max-w-[820px] sm:grid-cols-3 sm:gap-6">
                 {(() => {
                   const seenInPack = new Set<string>();
                   return orderedPulls.map((pull, idx) => {
@@ -638,15 +655,31 @@ export function PackOpenerModal({
                           ? "animate-card-fly-1"
                           : "animate-card-fly-2"
                       : "";
+                    const isThirdCenteredMobile = orderedPulls.length === 3 && idx === 2;
 
                     return (
-                      <div key={pull.user_card_id} className={`${flyClass} flex w-full flex-col select-none`}>
-                        <div className="mb-1.5 flex h-7 items-center justify-center">
-                          {isFlipped && newLabel && (
-                            <div className="w-full rounded-lg border border-emerald-300/70 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 px-2 py-1 text-center text-[11px] font-black uppercase tracking-wider text-surface-950 shadow-[0_0_14px_rgba(16,185,129,0.5)]">
+                      <div
+                        key={`${pull.user_card_id ?? "auto"}-${idx}`}
+                        className={`${flyClass} flex w-full flex-col select-none ${
+                          isThirdCenteredMobile
+                            ? "col-span-2 mx-auto max-w-[172px] sm:col-span-1 sm:max-w-none"
+                            : ""
+                        }`}
+                      >
+                        <div className="mb-1 flex h-6 items-center justify-center sm:mb-1.5 sm:h-7">
+                          {isFlipped && pull.is_first_discovery ? (
+                            <div className="w-full rounded-lg border border-fuchsia-300/80 bg-gradient-to-r from-fuchsia-600 via-purple-500 to-amber-500 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-white shadow-[0_0_16px_rgba(232,121,249,0.65)] sm:px-2 sm:py-1 sm:text-[11px]">
+                              ✨ {language === "de" ? "ERSTENTDECKUNG!" : "FIRST DISCOVERY!"}
+                            </div>
+                          ) : isFlipped && pull.auto_dismantled ? (
+                            <div className="w-full rounded-lg border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-center text-[10px] font-black text-amber-200 sm:px-2 sm:py-1 sm:text-[11px]">
+                              +{pull.auto_dismantle_coins ?? 0} Coins · Auto
+                            </div>
+                          ) : isFlipped && newLabel ? (
+                            <div className="w-full rounded-lg border border-emerald-300/70 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-surface-950 shadow-[0_0_14px_rgba(16,185,129,0.5)] sm:px-2 sm:py-1 sm:text-[11px]">
                               {newLabel}
                             </div>
-                          )}
+                          ) : null}
                         </div>
                         <div className="w-full" style={{ perspective: "1100px" }}>
                           <div
@@ -672,11 +705,12 @@ export function PackOpenerModal({
                                 card={card}
                                 rarity={rarity}
                                 finish={finish}
+                                mintNumber={pull.mint_number > 0 ? pull.mint_number : undefined}
                                 copyBadgeText={dupeBadge}
-                                isFavorite={isCopyFavorited(pull.user_card_id)}
-                                alwaysShowFavorite
+                                isFavorite={!pull.auto_dismantled && isCopyFavorited(pull.user_card_id)}
+                                alwaysShowFavorite={!pull.auto_dismantled}
                                 onToggleFavorite={
-                                  isFlipped && onToggleFavorite
+                                  isFlipped && onToggleFavorite && !pull.auto_dismantled
                                     ? () => handleToggleFavorite(pull.user_card_id)
                                     : undefined
                                 }
@@ -758,7 +792,12 @@ export function PackOpenerModal({
                         : null;
                     return { pull, count, card, rarity, finish, newLabel };
                   });
-                  const hasAnyNew = stackedList.some((item) => Boolean(item.newLabel));
+                  const hasAnyNew = stackedList.some(
+                    (item) =>
+                      Boolean(item.newLabel) ||
+                      Boolean(item.pull.is_first_discovery) ||
+                      Boolean(item.pull.auto_dismantled),
+                  );
                   return stackedList.map(({ pull, count, card, rarity, finish, newLabel }) => {
                     if (!card || !rarity || !finish) return null;
                     const badge =
@@ -772,29 +811,48 @@ export function PackOpenerModal({
                       >
                         {hasAnyNew && (
                           <div className="mb-1.5 flex h-6 items-center justify-center">
-                            {newLabel && (
+                            {pull.is_first_discovery ? (
+                              <div className="w-full rounded-lg border border-fuchsia-300/80 bg-gradient-to-r from-fuchsia-600 via-purple-500 to-amber-500 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-white">
+                                ✨ {language === "de" ? "ERSTENTDECKUNG!" : "FIRST DISCOVERY!"}
+                              </div>
+                            ) : pull.auto_dismantled ? (
+                              <div className="w-full rounded-lg border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-center text-[10px] font-black text-amber-200">
+                                +{pull.auto_dismantle_coins ?? 0} Coins · Auto
+                              </div>
+                            ) : newLabel ? (
                               <div className="w-full rounded-lg border border-emerald-300/70 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-surface-950 shadow-[0_0_12px_rgba(16,185,129,0.5)]">
                                 {newLabel}
                               </div>
-                            )}
+                            ) : null}
                           </div>
                         )}
                         <CardFace
                           card={card}
                           rarity={rarity}
                           finish={finish}
+                          mintNumber={pull.mint_number > 0 ? pull.mint_number : undefined}
                           copyBadgeText={badge}
                           compact
-                          isFavorite={isCopyFavorited(pull.user_card_id)}
-                          alwaysShowFavorite
+                          isFavorite={!pull.auto_dismantled && isCopyFavorited(pull.user_card_id)}
+                          alwaysShowFavorite={!pull.auto_dismantled}
                           onToggleFavorite={
-                            onToggleFavorite ? () => handleToggleFavorite(pull.user_card_id) : undefined
+                            onToggleFavorite && !pull.auto_dismantled
+                              ? () => handleToggleFavorite(pull.user_card_id)
+                              : undefined
                           }
                         />
                       </div>
                     );
                   });
                 })()}
+              </div>
+            )}
+
+            {phase === "done" && totalAutoDismantled.count > 0 && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-2 text-center text-xs font-bold text-amber-200">
+                {language === "de"
+                  ? `Auto-Zerlegen: ${totalAutoDismantled.count} normale Duplikate für +${totalAutoDismantled.coins.toLocaleString()} Coins zerlegt.`
+                  : `Auto-Dismantle: ${totalAutoDismantled.count} Normal duplicates dismantled for +${totalAutoDismantled.coins.toLocaleString()} Coins.`}
               </div>
             )}
 

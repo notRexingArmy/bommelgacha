@@ -11,7 +11,7 @@ import { settingsService } from "@/services/settingsService";
 import { soundService } from "@/services/soundService";
 import { storageService } from "@/services/storageService";
 import { useToastStore } from "@/stores/toastStore";
-import { useUiStore } from "@/stores/uiStore";
+import { useUiStore, type HomeSectionKey } from "@/stores/uiStore";
 import type { CollectionLayout, ProfileRecord } from "@/types/domain";
 
 export function SettingsPage({
@@ -37,6 +37,10 @@ export function SettingsPage({
     setShowStreakPopup,
     confirmShopPurchase,
     setConfirmShopPurchase,
+    confirmTop3MintFusion,
+    setConfirmTop3MintFusion,
+    homeSections,
+    setHomeSectionVisible,
     setAcceptingTrades,
   } = useUiStore();
 
@@ -48,6 +52,17 @@ export function SettingsPage({
   );
   const [deleteInput, setDeleteInput] = useState("");
   const [cacheCleared, setCacheCleared] = useState(false);
+
+  const [autoDismantleEnabled, setAutoDismantleEnabled] = useState(
+    Boolean(profile.auto_dismantle_enabled),
+  );
+  const [autoDismantleKeep, setAutoDismantleKeep] = useState(
+    profile.auto_dismantle_keep_count ?? 3,
+  );
+  const [autoDismantleMaxSort, setAutoDismantleMaxSort] = useState(
+    profile.auto_dismantle_max_rarity_sort ?? 7,
+  );
+  const [confirmRunAutoDismantle, setConfirmRunAutoDismantle] = useState(false);
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const catalogQuery = useCatalog();
@@ -127,6 +142,66 @@ export function SettingsPage({
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.deleteFailed"), "error"),
   });
+
+  const saveAutoDismantleMutation = useMutation({
+    mutationFn: () =>
+      settingsService.saveAutoDismantleSettings({
+        enabled: autoDismantleEnabled,
+        keepCount: autoDismantleKeep,
+        maxRaritySort: autoDismantleMaxSort,
+      }),
+    onSuccess: () => {
+      pushToast(
+        language === "de"
+          ? "Auto-Zerlegen-Regeln gespeichert!"
+          : "Auto-dismantle rules saved!",
+        "success",
+      );
+      void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.saveFailed"), "error"),
+  });
+
+  const runAutoDismantleMutation = useMutation({
+    mutationFn: async () => {
+      await settingsService.saveAutoDismantleSettings({
+        enabled: autoDismantleEnabled,
+        keepCount: autoDismantleKeep,
+        maxRaritySort: autoDismantleMaxSort,
+      });
+      return settingsService.runAutoDismantleNow(crypto.randomUUID());
+    },
+    onSuccess: (res) => {
+      setConfirmRunAutoDismantle(false);
+      if (res.dismantled_count === 0) {
+        pushToast(
+          language === "de"
+            ? "Keine passenden Duplikate zum Zerlegen gefunden."
+            : "No eligible duplicates found to dismantle.",
+          "info",
+        );
+      } else {
+        pushToast(
+          language === "de"
+            ? `${res.dismantled_count} Duplikate für +${res.coins_earned.toLocaleString()} Coins zerlegt!`
+            : `Dismantled ${res.dismantled_count} duplicates for +${res.coins_earned.toLocaleString()} Coins!`,
+          "success",
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["user-stats", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.saveFailed"), "error"),
+  });
+
+  const autoDismantleRarityOptions = useMemo(() => {
+    const rarities = (catalogQuery.data?.rarities ?? [])
+      .filter((r) => !r.is_secret && r.sort_order >= 4)
+      .sort((a, b) => b.sort_order - a.sort_order);
+    return rarities;
+  }, [catalogQuery.data?.rarities]);
 
   const handleClearCache = async () => {
     await storageService.clearDiskCache();
@@ -292,6 +367,20 @@ export function SettingsPage({
             <span>{t("settings.confirmShopPurchase")}</span>
           </label>
 
+          <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+            <input
+              type="checkbox"
+              checked={confirmTop3MintFusion}
+              onChange={(e) => setConfirmTop3MintFusion(e.target.checked)}
+              className="h-4 w-4 accent-amber-500"
+            />
+            <span>
+              {language === "de"
+                ? "Vor dem Fusionieren von Top-3-Mint-Karten (#1–#3) nach Bestätigung fragen"
+                : "Ask for confirmation before fusing Top 3 mint cards (#1–#3)"}
+            </span>
+          </label>
+
           <div className="flex items-center justify-between pt-1">
             <span className="text-slate-400">{t("settings.language")}</span>
             <div className="flex rounded-lg border border-white/10 bg-surface-950 p-0.5">
@@ -337,6 +426,164 @@ export function SettingsPage({
           </div>
         </section>
       </div>
+
+      <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
+        <div>
+          <h2 className="text-base font-extrabold text-white">{t("settings.homepageLayoutTitle")}</h2>
+          <p className="mt-0.5 text-slate-400">{t("settings.homepageLayoutDesc")}</p>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {(
+            [
+              { key: "recentlyCollected", label: t("home.recentlyCollected") },
+              { key: "yourRarest", label: t("home.yourRarest") },
+              { key: "featuredTop", label: t("home.featuredTop") },
+              { key: "recentTrades", label: t("home.recentTrades") },
+              { key: "rarePulls", label: t("home.communityRarePulls") },
+            ] as Array<{ key: HomeSectionKey; label: string }>
+          ).map((item) => {
+            const visible = homeSections[item.key];
+            return (
+              <label
+                key={item.key}
+                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition ${
+                  visible
+                    ? "border-amber-400/25 bg-surface-950/75 text-slate-100"
+                    : "border-white/[0.05] bg-surface-950/40 text-slate-500"
+                }`}
+              >
+                <span className="font-semibold">{item.label}</span>
+                <input
+                  type="checkbox"
+                  checked={visible}
+                  onChange={(e) => setHomeSectionVisible(item.key, e.target.checked)}
+                  className="h-4 w-4 shrink-0 accent-amber-500"
+                />
+              </label>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
+        <div>
+          <h2 className="text-base font-extrabold text-white">
+            {language === "de" ? "Duplikate automatisch zerlegen" : "Duplicate Auto-Dismantle Rules"}
+          </h2>
+          <p className="mt-0.5 text-slate-400">
+            {language === "de"
+              ? "Zerlege überschüssige normale Duplikate automatisch beim Pack-Öffnen. Favoriten, gesperrte Karten, getauschte Karten sowie Holo/Bommel-Finishes bleiben immer sicher."
+              : "Automatically dismantle extra Normal duplicates above your limit when opening packs. Favorites, locked cards, traded cards, and Holo/Bommel finishes are always kept safe."}
+          </p>
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+          <input
+            type="checkbox"
+            checked={autoDismantleEnabled}
+            onChange={(e) => setAutoDismantleEnabled(e.target.checked)}
+            className="h-4 w-4 accent-amber-500"
+          />
+          <span className="font-semibold">
+            {language === "de"
+              ? "Automatisches Zerlegen beim Pack-Öffnen aktivieren"
+              : "Enable automatic dismantling when opening packs"}
+          </span>
+        </label>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1.5">
+            <span className="text-slate-400">
+              {language === "de"
+                ? "Normale Kopien pro Karte behalten"
+                : "Normal copies to keep per card"}
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={autoDismantleKeep}
+              onChange={(e) =>
+                setAutoDismantleKeep(Math.max(1, Math.min(20, Number(e.target.value) || 1)))
+              }
+              className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 font-mono text-sm text-white focus:border-amber-400/60 focus:outline-none"
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="text-slate-400">
+              {language === "de" ? "Maximale Seltenheit" : "Maximum rarity to auto-dismantle"}
+            </span>
+            <select
+              value={autoDismantleMaxSort}
+              onChange={(e) => setAutoDismantleMaxSort(Number(e.target.value))}
+              className="w-full rounded-xl border border-white/10 bg-surface-950 px-3.5 py-2.5 text-sm text-white"
+            >
+              {autoDismantleRarityOptions.length > 0 ? (
+                autoDismantleRarityOptions.map((r) => (
+                  <option key={r.id} value={r.sort_order}>
+                    {language === "de" ? `Bis ${r.name_de}` : `Up to ${r.name_en}`}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value={9}>{language === "de" ? "Nur Gewöhnlich" : "Common only"}</option>
+                  <option value={8}>{language === "de" ? "Bis Ungewöhnlich" : "Up to Uncommon"}</option>
+                  <option value={7}>{language === "de" ? "Bis Selten" : "Up to Rare"}</option>
+                  <option value={6}>{language === "de" ? "Bis Episch" : "Up to Epic"}</option>
+                </>
+              )}
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            type="button"
+            disabled={saveAutoDismantleMutation.isPending}
+            onClick={() => saveAutoDismantleMutation.mutate()}
+            className="rounded-xl bg-gradient-to-r from-[#f06449] via-[#f58a3c] to-[#f7b733] px-4 py-2 font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:opacity-45"
+          >
+            {language === "de" ? "Regel speichern" : "Save Rule"}
+          </button>
+
+          {!confirmRunAutoDismantle ? (
+            <button
+              type="button"
+              disabled={runAutoDismantleMutation.isPending}
+              onClick={() => setConfirmRunAutoDismantle(true)}
+              className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-200 hover:bg-surface-700 disabled:opacity-45"
+            >
+              {language === "de"
+                ? "Jetzt auf Sammlung anwenden"
+                : "Clean Up Existing Duplicates Now"}
+            </button>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5">
+              <span className="font-semibold text-amber-200">
+                {language === "de"
+                  ? `Alle normalen Duplikate über ${autoDismantleKeep} Kopien jetzt zerlegen?`
+                  : `Dismantle all eligible Normal copies above ${autoDismantleKeep} now?`}
+              </span>
+              <button
+                type="button"
+                disabled={runAutoDismantleMutation.isPending}
+                onClick={() => runAutoDismantleMutation.mutate()}
+                className="rounded-lg bg-amber-400 px-2.5 py-1 font-extrabold text-surface-950 hover:bg-amber-300"
+              >
+                {language === "de" ? "Bestätigen" : "Confirm"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmRunAutoDismantle(false)}
+                className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-semibold text-slate-300 hover:bg-surface-800"
+              >
+                {t("common.cancel")}
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
 
       <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
         <h2 className="text-base font-extrabold text-white">{t("settings.blockedPlayers")}</h2>

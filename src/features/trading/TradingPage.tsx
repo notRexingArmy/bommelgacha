@@ -100,6 +100,7 @@ export function TradingPage({ profile }: { profile: ProfileRecord }) {
   return (
     <TradeHub
       currentUserId={profile.id}
+      catalog={catalog}
       players={allPlayers}
       trades={allTrades}
       onProposeTrade={(id) => setPartner(id)}
