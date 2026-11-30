@@ -151,7 +151,7 @@ jobs:
           VITE_DEV_MODE: "false"
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npx tauri android build --apk true --target aarch64
+        run: npx tauri android build --apk --target aarch64 --ci
 
       - name: Sign and upload Android APK to release
         shell: bash
@@ -162,13 +162,18 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           UNSIGNED_APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          if [[ -z "$UNSIGNED_APK" ]]; then
+            echo "No APK found in build outputs"
+            exit 1
+          fi
           VERSION="${GITHUB_REF_NAME#v}"
           OUT_APK="Bommel-Gacha-v${VERSION}-android-arm64.apk"
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           "$BUILD_TOOLS/zipalign" -f 4 "$UNSIGNED_APK" aligned.apk
           if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
             "$BUILD_TOOLS/apksigner" sign \
               --ks release.keystore \
               --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
