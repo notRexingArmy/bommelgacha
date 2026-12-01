@@ -3,13 +3,21 @@ import type {
   CardCopyHistory,
   CardCopyTradeEvent,
   CardOwnerEntry,
-  CardRankHistoryRecord,
   DismantleResult,
   LeaderboardEntry,
   ProfileRecord,
   UserCardRecord,
   UserStatsRecord,
 } from "@/types/domain";
+
+const USER_CARD_COLS =
+  "id, card_id, finish_id, mint_number, rank_when_obtained, original_owner_id, origin, is_traded, is_favorite, is_locked, obtained_at";
+
+const LEADERBOARD_PROFILE_COLS =
+  "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, game_banned_until, leaderboard_banned_until, updated_at";
+
+const OWNER_PROFILE_COLS =
+  "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, is_invisible, accepting_trades, trade_banned_until, is_permanently_banned, last_seen_at";
 
 export const collectionService = {
   async fetchUserCards(userId: string): Promise<UserCardRecord[]> {
@@ -18,14 +26,20 @@ export const collectionService = {
     for (let from = 0; ; from += PAGE_SIZE) {
       const { data, error } = await getSupabaseClient()
         .from("user_cards")
-        .select("*")
+        .select(USER_CARD_COLS)
         .eq("user_id", userId)
         .order("obtained_at", { ascending: false })
         .order("id", { ascending: false })
         .range(from, from + PAGE_SIZE - 1);
       if (error) throw error;
       if (!data || data.length === 0) break;
-      all.push(...data);
+      for (const row of data) {
+        all.push({
+          ...(row as unknown as Omit<UserCardRecord, "user_id" | "is_mint_hidden">),
+          user_id: userId,
+          is_mint_hidden: false,
+        });
+      }
       if (data.length < PAGE_SIZE) break;
     }
     return all;
@@ -115,17 +129,23 @@ export const collectionService = {
 
   async fetchLeaderboard(): Promise<LeaderboardEntry[]> {
     const supabase = getSupabaseClient();
-    const [{ data: profiles, error: pErr }, { data: stats, error: sErr }] = await Promise.all([
-      supabase.from("profiles").select("*").eq("status", "approved"),
+    const [{ data: profilesRaw, error: pErr }, { data: stats, error: sErr }] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select(LEADERBOARD_PROFILE_COLS)
+        .eq("status", "approved")
+        .eq("is_invisible", false)
+        .eq("is_leaderboard_invisible", false)
+        .eq("is_permanently_banned", false)
+        .eq("is_leaderboard_permanently_banned", false),
       supabase.from("user_stats").select("*"),
     ]);
     if (pErr) throw pErr;
     if (sErr) throw sErr;
 
+    const profiles = profilesRaw as unknown as ProfileRecord[];
     const now = Date.now();
     const visibleProfiles = profiles.filter((p) => {
-      if (p.is_invisible || p.is_leaderboard_invisible) return false;
-      if (p.is_permanently_banned || p.is_leaderboard_permanently_banned) return false;
       if (p.game_banned_until && new Date(p.game_banned_until).getTime() > now) return false;
       if (p.leaderboard_banned_until && new Date(p.leaderboard_banned_until).getTime() > now) return false;
       return true;
@@ -159,8 +179,14 @@ export const collectionService = {
     if (!copies.length) return [];
 
     const userIds = Array.from(new Set(copies.map((c) => c.user_id)));
-    const { data: profiles, error: pErr } = await supabase.from("profiles").select("*").in("id", userIds);
+    const { data: profilesRaw, error: pErr } = await supabase
+      .from("profiles")
+      .select(OWNER_PROFILE_COLS)
+      .in("id", userIds)
+      .eq("is_invisible", false);
     if (pErr) throw pErr;
+
+    const profiles = profilesRaw as unknown as ProfileRecord[];
 
     const profileMap = new Map(profiles.map((p) => [p.id, p]));
     const byUser = new Map<string, CardOwnerEntry>();
@@ -176,29 +202,21 @@ export const collectionService = {
     return Array.from(byUser.values()).sort((a, b) => b.totalCopies - a.totalCopies);
   },
 
-  async fetchGloballyCollectedCardIds(): Promise<string[]> {
+  async fetchGloballyCollectedCardIds(finishId?: string | null): Promise<string[]> {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase.rpc("get_globally_collected_card_ids");
+    const { data, error } = await supabase.rpc("get_globally_collected_card_ids", {
+      p_finish_id: finishId ?? null,
+    });
     if (!error && Array.isArray(data)) {
       return data;
     }
-    const { data: rows, error: rErr } = await supabase
-      .from("user_cards")
-      .select("card_id")
-      .limit(5000);
+    let query = supabase.from("user_cards").select("card_id");
+    if (finishId) {
+      query = query.eq("finish_id", finishId);
+    }
+    const { data: rows, error: rErr } = await query.limit(5000);
     if (rErr) throw rErr;
     return Array.from(new Set((rows ?? []).map((r) => r.card_id)));
-  },
-
-  async fetchCardRankHistory(cardId: string): Promise<CardRankHistoryRecord[]> {
-    const { data, error } = await getSupabaseClient()
-      .from("card_rank_history")
-      .select("*")
-      .eq("card_id", cardId)
-      .order("changed_at", { ascending: false })
-      .limit(30);
-    if (error) throw error;
-    return data;
   },
 
   async fetchCardCopiesHistory(copies: UserCardRecord[]): Promise<Record<string, CardCopyHistory>> {

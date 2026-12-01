@@ -1,4 +1,4 @@
-import type { BugReportRecord, FriendEntry } from "@/types/domain";
+import type { BugReportRecord, FriendEntry, ProfileRecord } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const socialService = {
@@ -14,8 +14,14 @@ export const socialService = {
     if (!rows.length) return [];
 
     const otherIds = Array.from(new Set(rows.map((r) => (r.requester_id === userId ? r.addressee_id : r.requester_id))));
-    const { data: profiles, error: pErr } = await supabase.from("profiles").select("*").in("id", otherIds);
+    const { data: profilesRaw, error: pErr } = await supabase
+      .from("profiles")
+      .select(
+        "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, accepting_trades, trade_banned_until, is_permanently_banned, game_banned_until, is_invisible, last_seen_at",
+      )
+      .in("id", otherIds);
     if (pErr) throw pErr;
+    const profiles = profilesRaw as unknown as ProfileRecord[];
     const pMap = new Map(profiles.map((p) => [p.id, p]));
 
     return rows

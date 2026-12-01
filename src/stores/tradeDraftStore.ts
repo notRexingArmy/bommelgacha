@@ -15,6 +15,7 @@ interface TradeDraftState {
   toggleReceiverCard: (userCardId: string) => void;
   setSenderCoins: (coins: number) => void;
   setReceiverCoins: (coins: number) => void;
+  pruneInvalidIds: (validSenderIds: Set<string>, validReceiverIds: Set<string> | null) => void;
   loadCounterOffer: (
     partnerId: string,
     parentTradeId: string,
@@ -39,6 +40,7 @@ export const useTradeDraftStore = create<TradeDraftState>((set) => ({
       partnerId,
       parentTradeId: null,
       activeTradeId: partnerId ? null : state.activeTradeId,
+      senderCardIds: state.partnerId === partnerId ? state.senderCardIds : [],
       receiverCardIds: state.partnerId === partnerId ? state.receiverCardIds : [],
       senderCoins: state.partnerId === partnerId ? state.senderCoins : 0,
       receiverCoins: state.partnerId === partnerId ? state.receiverCoins : 0,
@@ -66,13 +68,27 @@ export const useTradeDraftStore = create<TradeDraftState>((set) => ({
     set({ senderCoins: Math.max(0, Math.min(10000000, Math.floor(coins || 0))) }),
   setReceiverCoins: (coins) =>
     set({ receiverCoins: Math.max(0, Math.min(10000000, Math.floor(coins || 0))) }),
+  pruneInvalidIds: (validSenderIds, validReceiverIds) =>
+    set((state) => {
+      const nextSender = Array.from(new Set(state.senderCardIds)).filter((id) => validSenderIds.has(id));
+      const nextReceiver = validReceiverIds
+        ? Array.from(new Set(state.receiverCardIds)).filter((id) => validReceiverIds.has(id))
+        : Array.from(new Set(state.receiverCardIds));
+      if (
+        nextSender.length === state.senderCardIds.length &&
+        nextReceiver.length === state.receiverCardIds.length
+      ) {
+        return state;
+      }
+      return { senderCardIds: nextSender, receiverCardIds: nextReceiver };
+    }),
   loadCounterOffer: (partnerId, parentTradeId, senderCardIds, receiverCardIds, senderCoins = 0, receiverCoins = 0) =>
     set({
       partnerId,
       parentTradeId,
       activeTradeId: null,
-      senderCardIds,
-      receiverCardIds,
+      senderCardIds: Array.from(new Set(senderCardIds)),
+      receiverCardIds: Array.from(new Set(receiverCardIds)),
       senderCoins: Math.max(0, Math.floor(senderCoins || 0)),
       receiverCoins: Math.max(0, Math.floor(receiverCoins || 0)),
     }),

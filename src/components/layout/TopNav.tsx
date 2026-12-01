@@ -28,6 +28,7 @@ import { cardRequestService } from "@/services/cardRequestService";
 import { gachaService } from "@/services/gachaService";
 import { liveEventService } from "@/services/liveEventService";
 import { mobileNotificationService } from "@/services/mobileNotificationService";
+import { questService } from "@/services/questService";
 import { tradeService } from "@/services/tradeService";
 import { useToastStore } from "@/stores/toastStore";
 import { LAYOUT_WIDTH_CLASS, useUiStore, type NavTab } from "@/stores/uiStore";
@@ -99,6 +100,16 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
 
   const incomingTradeCount = incomingTradesQuery.data ?? 0;
 
+  const questsQuery = useQuery({
+    queryKey: ["my-quests", profile.id],
+    queryFn: () => questService.fetchMyQuests(),
+    staleTime: 1000 * 60 * 3,
+  });
+
+  const claimableQuestCount =
+    (questsQuery.data?.daily ?? []).filter((q) => !q.claimed && q.progress >= q.target).length +
+    (questsQuery.data?.weekly ?? []).filter((q) => !q.claimed && q.progress >= q.target).length;
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const seenEventIdsRef = useRef<Set<string> | null>(null);
   const lastTriggerCheckRef = useRef<string | null>(null);
@@ -152,6 +163,19 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!currentLiveEvent) return;
+    const endMs = new Date(currentLiveEvent.ends_at).getTime();
+    const delayMs = Math.max(100, endMs - Date.now() + 150);
+    if (delayMs > 86_400_000) return;
+    const id = window.setTimeout(() => {
+      setNowMs(Date.now());
+      void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status", profile.id] });
+    }, delayMs);
+    return () => window.clearTimeout(id);
+  }, [currentLiveEvent, profile.id, queryClient]);
 
   useEffect(() => {
     const cfg = autoEventQuery.data;
@@ -454,10 +478,17 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
                       setOpenGroup(null);
                       setQuestsModalOpen(true);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
                   >
-                    <ScrollText className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{language === "de" ? "Quests" : "Quests"}</span>
+                    <span className="inline-flex items-center gap-2.5">
+                      <ScrollText className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>{language === "de" ? "Quests" : "Quests"}</span>
+                    </span>
+                    {claimableQuestCount > 0 && (
+                      <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
+                        {claimableQuestCount}
+                      </span>
+                    )}
                   </button>
                   {canAccessWrapped(profile) && (
                     <button
@@ -529,6 +560,23 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
               </span>
             </button>
           ) : null}
+
+          {claimableQuestCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setQuestsModalOpen(true)}
+              title={
+                language === "de"
+                  ? `${claimableQuestCount} Quest-Belohnung(en) abholbereit`
+                  : `${claimableQuestCount} quest reward(s) ready to claim`
+              }
+              className="relative inline-flex h-8 items-center gap-1 rounded-full border border-emerald-400/55 bg-emerald-500/20 px-2.5 text-[11px] font-extrabold text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.25)] transition hover:bg-emerald-500/30"
+            >
+              <ScrollText className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span className="font-mono">{claimableQuestCount}</span>
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+            </button>
+          )}
 
           <button
             type="button"

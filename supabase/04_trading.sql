@@ -698,7 +698,14 @@ SET search_path = public
 AS $$
 DECLARE
   v_deleted INTEGER := 0;
+  v_expired_declined INTEGER := 0;
 BEGIN
+  DELETE FROM public.trades
+  WHERE status IN ('declined', 'cancelled')
+    AND updated_at < now() - INTERVAL '3 days';
+
+  GET DIAGNOSTICS v_expired_declined = ROW_COUNT;
+
   WITH global_keep AS (
     SELECT id
     FROM public.trades
@@ -726,7 +733,7 @@ BEGIN
     AND t.id NOT IN (SELECT id FROM per_user_keep);
 
   GET DIAGNOSTICS v_deleted = ROW_COUNT;
-  RETURN v_deleted;
+  RETURN v_deleted + v_expired_declined;
 END;
 $$;
 

@@ -26,7 +26,7 @@ function BannerCardTile({
   selected: boolean;
   onSelect: () => void;
 }) {
-  const { src } = useCardImage(card);
+  const { src } = useCardImage(card, "thumb");
   return (
     <button
       type="button"

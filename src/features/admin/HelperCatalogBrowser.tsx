@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
 import { resolveRarityBorder } from "@/config/effectRegistries";
 import { useCardImage } from "@/hooks/useCardImage";
+import { useInView } from "@/hooks/useInView";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot, RarityRecord } from "@/types/domain";
 
@@ -17,12 +18,14 @@ function CatalogLookupTile({
   language: "en" | "de";
   onSelect: () => void;
 }) {
-  const { src } = useCardImage(card, "thumb");
+  const { ref, hasEnteredView } = useInView<HTMLButtonElement>("240px");
+  const { src } = useCardImage(card, "thumb", hasEnteredView);
   const border = rarity ? resolveRarityBorder(rarity, card) : null;
   const rarityLabel = rarity ? (language === "de" ? rarity.name_de : rarity.name_en) : "?";
 
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onSelect}
       className="group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface-950/90 text-left transition hover:-translate-y-0.5 hover:border-cyan-400/50"

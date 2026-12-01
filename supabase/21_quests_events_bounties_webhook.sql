@@ -103,15 +103,9 @@ ALTER TABLE public.live_events ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS live_events_read ON public.live_events;
 CREATE POLICY live_events_read ON public.live_events
   FOR SELECT TO authenticated
-  USING (
-    (SELECT public.is_admin_user())
-    OR (
-      (SELECT public.is_approved_user())
-      AND is_active = true
-      AND starts_at <= now()
-      AND ends_at > now()
-    )
-  );
+  USING ((SELECT public.is_approved_user()));
+
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.live_events; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 CREATE TABLE IF NOT EXISTS public.discord_webhook_config (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -154,6 +148,8 @@ DROP POLICY IF EXISTS auto_event_config_read ON public.auto_event_config;
 CREATE POLICY auto_event_config_read ON public.auto_event_config
   FOR SELECT TO authenticated
   USING ((SELECT public.is_approved_user()));
+
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.auto_event_config; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ALTER TABLE public.discord_webhook_config ENABLE ROW LEVEL SECURITY;
 
@@ -513,7 +509,6 @@ BEGIN
   WHERE id = 1
   RETURNING * INTO v_cfg;
 
-  PERFORM public.bump_catalog_version();
   PERFORM public.send_live_event_discord_webhook(v_event_id);
 
   RETURN jsonb_build_object(
@@ -723,8 +718,6 @@ BEGIN
     RETURNING id INTO v_id;
   END IF;
 
-  PERFORM public.bump_catalog_version();
-
   IF p_id IS NULL AND COALESCE(p_is_active, true) AND p_starts_at <= now() AND p_ends_at > now() THEN
     PERFORM public.send_live_event_discord_webhook(v_id);
   END IF;
@@ -748,7 +741,6 @@ DECLARE
   v_admin UUID := public.assert_admin();
 BEGIN
   DELETE FROM public.live_events WHERE id = p_id;
-  PERFORM public.bump_catalog_version();
   INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
   VALUES (v_admin, 'live_event_deleted', 'live_event', p_id, '{}'::jsonb);
 END;
@@ -779,6 +771,14 @@ DECLARE
   v_elapsed INTEGER;
   v_gained INTEGER;
   v_total INTEGER;
+  v_ended_ev RECORD;
+  v_ev_regen INTEGER;
+  v_ev_elapsed INTEGER;
+  v_ev_gained INTEGER;
+  v_rem_at_end INTEGER;
+  v_post_elapsed INTEGER;
+  v_after_finish_at TIMESTAMPTZ;
+  v_post_extra_gained INTEGER;
 BEGIN
   IF p_packs_stored >= p_pack_cap THEN
     RETURN QUERY SELECT p_packs_stored, p_now, 0;
@@ -791,6 +791,52 @@ BEGIN
   WHERE le.is_active = true
     AND le.starts_at <= p_now
     AND le.ends_at > p_now;
+
+  IF COALESCE(v_speed_mult, 1.0) <= 1.0 THEN
+    SELECT le.ends_at, le.pack_regen_multiplier
+    INTO v_ended_ev
+    FROM public.live_events le
+    WHERE le.is_active = true
+      AND le.pack_regen_multiplier > 1.00
+      AND le.ends_at > p_last_regen_at
+      AND le.ends_at <= p_now
+    ORDER BY le.ends_at DESC
+    LIMIT 1;
+
+    IF FOUND THEN
+      v_ev_regen := GREATEST(10, ROUND(p_regen_seconds / v_ended_ev.pack_regen_multiplier)::INTEGER);
+      v_ev_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (v_ended_ev.ends_at - p_last_regen_at)))::INTEGER);
+      v_ev_gained := v_ev_elapsed / v_ev_regen;
+      v_rem_at_end := GREATEST(1, v_ev_regen - (v_ev_elapsed % v_ev_regen));
+      v_post_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (p_now - v_ended_ev.ends_at)))::INTEGER);
+
+      IF v_post_elapsed < v_rem_at_end THEN
+        v_total := p_packs_stored + v_ev_gained;
+        IF v_total >= p_pack_cap THEN
+          RETURN QUERY SELECT p_pack_cap, p_now, 0;
+          RETURN;
+        END IF;
+        RETURN QUERY SELECT
+          v_total,
+          v_ended_ev.ends_at - make_interval(secs => GREATEST(0, p_regen_seconds - v_rem_at_end)),
+          GREATEST(1, v_rem_at_end - v_post_elapsed);
+        RETURN;
+      END IF;
+
+      v_after_finish_at := v_ended_ev.ends_at + make_interval(secs => v_rem_at_end);
+      v_post_extra_gained := (v_post_elapsed - v_rem_at_end) / p_regen_seconds;
+      v_total := p_packs_stored + v_ev_gained + 1 + v_post_extra_gained;
+      IF v_total >= p_pack_cap THEN
+        RETURN QUERY SELECT p_pack_cap, p_now, 0;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT
+        v_total,
+        v_after_finish_at + make_interval(secs => v_post_extra_gained * p_regen_seconds),
+        p_regen_seconds - ((v_post_elapsed - v_rem_at_end) % p_regen_seconds);
+      RETURN;
+    END IF;
+  END IF;
 
   v_eff_regen := GREATEST(10, ROUND(p_regen_seconds / GREATEST(1.0, COALESCE(v_speed_mult, 1.0)))::INTEGER);
   v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (p_now - p_last_regen_at)))::INTEGER);

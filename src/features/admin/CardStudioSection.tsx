@@ -10,6 +10,7 @@ import {
 } from "@/config/effectRegistries";
 import { computeCardDropProbability } from "@/features/collection/collectionUtils";
 import { useCardImage } from "@/hooks/useCardImage";
+import { useInView } from "@/hooks/useInView";
 import { adminService } from "@/services/adminService";
 import { cardRequestService } from "@/services/cardRequestService";
 import { catalogService } from "@/services/catalogService";
@@ -34,11 +35,12 @@ function ExistingMatchThumb({ card }: { card: CardRecord }) {
 }
 
 function StudioRowThumb({ card }: { card: CardRecord }) {
-  const { src } = useCardImage(card, "thumb");
-  return src ? (
-    <img src={src} alt={card.name} className="h-8 w-14 shrink-0 rounded object-cover ring-1 ring-white/10" />
-  ) : (
-    <div className="h-8 w-14 shrink-0 rounded bg-surface-800" />
+  const { ref, hasEnteredView } = useInView<HTMLDivElement>("240px");
+  const { src } = useCardImage(card, "thumb", hasEnteredView);
+  return (
+    <div ref={ref} className="h-8 w-14 shrink-0 overflow-hidden rounded bg-surface-800 ring-1 ring-white/10">
+      {src && <img src={src} alt={card.name} decoding="async" className="h-full w-full object-cover" />}
+    </div>
   );
 }
 

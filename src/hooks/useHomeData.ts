@@ -6,7 +6,7 @@ import { gachaService } from "@/services/gachaService";
 import { usePackSessionStore } from "@/stores/packSessionStore";
 import type { ProfileRecord, UserCardRecord, UserStatsRecord } from "@/types/domain";
 
-export function useHomeData(userId: string) {
+export function useHomeData(userId: string, loadUserCards = false) {
   const queryClient = useQueryClient();
   const startSession = usePackSessionStore((s) => s.startSession);
 
@@ -37,7 +37,8 @@ export function useHomeData(userId: string) {
   const userCards = useQuery({
     queryKey: ["user-cards", userId],
     queryFn: () => collectionService.fetchUserCards(userId),
-    staleTime: 1000 * 60,
+    enabled: Boolean(userId && loadUserCards),
+    staleTime: 1000 * 60 * 5,
   });
 
   const rarePulls = useQuery({
@@ -54,7 +55,14 @@ export function useHomeData(userId: string) {
 
   const openPacksMutation = useMutation({
     mutationFn: async (vars: { packTypeId: string; packCount: number }) => {
-      const existingCopies = queryClient.getQueryData<UserCardRecord[]>(["user-cards", userId]) ?? [];
+      const cachedExisting = queryClient.getQueryData<UserCardRecord[]>(["user-cards", userId]);
+      const existingCopies =
+        cachedExisting ??
+        (await queryClient.ensureQueryData<UserCardRecord[]>({
+          queryKey: ["user-cards", userId],
+          queryFn: () => collectionService.fetchUserCards(userId),
+          staleTime: 1000 * 60 * 5,
+        }));
       const ownedBefore = new Set(existingCopies.map((c) => c.card_id));
       const ownedVariantsBefore = new Set(existingCopies.map((c) => `${c.card_id}:${c.finish_id}`));
       const idempotencyKey = crypto.randomUUID();
@@ -165,6 +173,7 @@ export function useHomeData(userId: string) {
 
       void queryClient.invalidateQueries({ queryKey: ["user-badges", userId], refetchType: "none" });
       void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", userId], refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", userId] });
     },
   });
 

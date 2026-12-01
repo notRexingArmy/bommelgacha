@@ -32,10 +32,13 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
   const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
 
   const globalCollectedQuery = useQuery({
-    queryKey: ["global-collected-card-ids"],
-    queryFn: () => collectionService.fetchGloballyCollectedCardIds(),
+    queryKey: ["global-collected-card-ids", filters.variantFilter],
+    queryFn: () =>
+      collectionService.fetchGloballyCollectedCardIds(
+        filters.variantFilter === "all" ? null : filters.variantFilter,
+      ),
     enabled: filters.sortBy === "rarest_collected",
-    staleTime: 1000 * 60,
+    staleTime: 1000 * 60 * 3,
   });
 
   const globalCollectedSet = useMemo(
@@ -99,7 +102,14 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
         if (filters.ownership === "owned" && !ownsMatching) return false;
         if (filters.ownership === "missing" && ownsMatching) return false;
         if (filters.sortBy === "rarest_collected" && !globalCollectedSet.has(row.card.id)) return false;
-        if (filters.variantFilter !== "all" && filters.ownership === "all" && !ownsMatching) return false;
+        if (
+          filters.variantFilter !== "all" &&
+          filters.ownership === "all" &&
+          filters.sortBy !== "rarest_collected" &&
+          !ownsMatching
+        ) {
+          return false;
+        }
         return true;
       })
       .sort((a, b) => {

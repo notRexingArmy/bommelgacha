@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Flame, Sparkles, Zap } from "lucide-react";
 import { useCatalog } from "@/hooks/useCatalog";
 import { liveEventService } from "@/services/liveEventService";
@@ -46,6 +47,7 @@ function formatRemaining(endsIso: string, lang: "de" | "en"): string {
 
 export function ActiveEventBanner() {
   const language = useUiStore((s) => s.language);
+  const queryClient = useQueryClient();
   const catalogQuery = useCatalog();
   const eventsQuery = useQuery({
     queryKey: ["live-events"],
@@ -53,7 +55,29 @@ export function ActiveEventBanner() {
     staleTime: 1000 * 30,
   });
 
-  const events = eventsQuery.data ?? [];
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const rawEvents = eventsQuery.data ?? [];
+  const events = rawEvents.filter((ev) => new Date(ev.ends_at).getTime() > nowMs);
+
+  useEffect(() => {
+    if (events.length === 0) return;
+    const earliestEnd = Math.min(...events.map((ev) => new Date(ev.ends_at).getTime()));
+    const delayMs = Math.max(100, earliestEnd - Date.now() + 150);
+    if (delayMs > 86_400_000) return;
+    const id = window.setTimeout(() => {
+      setNowMs(Date.now());
+      void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
+    }, delayMs);
+    return () => window.clearTimeout(id);
+  }, [events, queryClient]);
+
   if (events.length === 0) return null;
   const rarityById = new Map((catalogQuery.data?.rarities ?? []).map((r) => [r.id, r]));
 

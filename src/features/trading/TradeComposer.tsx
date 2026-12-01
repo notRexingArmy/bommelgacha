@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Coins, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -138,6 +138,7 @@ export function TradeComposer({
     toggleReceiverCard,
     setSenderCoins,
     setReceiverCoins,
+    pruneInvalidIds,
   } = useTradeDraftStore();
 
   const partnerCardsQuery = useQuery({
@@ -156,6 +157,14 @@ export function TradeComposer({
   });
 
   const partnerCards = partnerCardsQuery.data ?? [];
+
+  useEffect(() => {
+    const validSenderIds = new Set(myCards.filter((c) => !pendingSet.has(c.id)).map((c) => c.id));
+    const validReceiverIds = partnerCardsQuery.isLoading
+      ? null
+      : new Set(partnerCards.map((c) => c.id));
+    pruneInvalidIds(validSenderIds, validReceiverIds);
+  }, [myCards, pendingSet, partnerCards, partnerCardsQuery.isLoading, pruneInvalidIds]);
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
   const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
@@ -188,19 +197,6 @@ export function TradeComposer({
       ) / 100,
     [receiverCardIds, partnerCards, myCards, catalog, clampedReceiverCoins],
   );
-
-  const fair = evaluateFairValue(
-    senderValue,
-    receiverValue,
-    senderCardIds.length + (clampedSenderCoins > 0 ? 1 : 0),
-    receiverCardIds.length + (clampedReceiverCoins > 0 ? 1 : 0),
-  );
-  const canSend =
-    partner.accepting_trades &&
-    fair.valid &&
-    !isSubmitting &&
-    clampedSenderCoins <= myCoins &&
-    clampedReceiverCoins <= (partner.bommel_coins ?? 0);
 
   const selectedSenderItems = useMemo(
     () =>
@@ -238,6 +234,22 @@ export function TradeComposer({
     [receiverCardIds, partnerCards, cardMap, rarityMap, finishMap],
   );
 
+  const validSenderIdsList = selectedSenderItems.map((i) => i.uc.id);
+  const validReceiverIdsList = selectedReceiverItems.map((i) => i.uc.id);
+
+  const fair = evaluateFairValue(
+    senderValue,
+    receiverValue,
+    validSenderIdsList.length + (clampedSenderCoins > 0 ? 1 : 0),
+    validReceiverIdsList.length + (clampedReceiverCoins > 0 ? 1 : 0),
+  );
+  const canSend =
+    partner.accepting_trades &&
+    fair.valid &&
+    !isSubmitting &&
+    clampedSenderCoins <= myCoins &&
+    clampedReceiverCoins <= (partner.bommel_coins ?? 0);
+
   const isHoverExpanded =
     tradeDockHoverExpand && dockHovered && (selectedSenderItems.length > 0 || selectedReceiverItems.length > 0);
 
@@ -273,7 +285,7 @@ export function TradeComposer({
               : "text-slate-400"
           }`}
         >
-          {t("trading.youGive")} ({senderCardIds.length})
+          {t("trading.youGive")} ({validSenderIdsList.length})
         </button>
         <button
           type="button"
@@ -284,7 +296,7 @@ export function TradeComposer({
               : "text-slate-400"
           }`}
         >
-          {t("trading.youGet")} ({receiverCardIds.length})
+          {t("trading.youGet")} ({validReceiverIdsList.length})
         </button>
       </div>
 
@@ -338,9 +350,9 @@ export function TradeComposer({
             className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-surface-900/90 px-3 py-1.5 text-xs font-bold text-slate-200 lg:hidden"
           >
             <span>
-              {t("trading.youGive")} ({senderCardIds.length}
+              {t("trading.youGive")} ({validSenderIdsList.length}
               {clampedSenderCoins > 0 ? ` + ${clampedSenderCoins}c` : ""}) ⇄ {t("trading.youGet")} (
-              {receiverCardIds.length}
+              {validReceiverIdsList.length}
               {clampedReceiverCoins > 0 ? ` + ${clampedReceiverCoins}c` : ""})
             </span>
             <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
@@ -364,7 +376,7 @@ export function TradeComposer({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-white">
                   {t("trading.youGive")}{" "}
-                  <span className="font-mono text-slate-400">({senderCardIds.length})</span>
+                  <span className="font-mono text-slate-400">({validSenderIdsList.length})</span>
                 </span>
                 <div className="flex items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-surface-900 px-2 py-0.5 text-[11px]">
@@ -429,7 +441,7 @@ export function TradeComposer({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-white">
                   {t("trading.youGet")}{" "}
-                  <span className="font-mono text-slate-400">({receiverCardIds.length})</span>
+                  <span className="font-mono text-slate-400">({validReceiverIdsList.length})</span>
                 </span>
                 <div className="flex items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-surface-900 px-2 py-0.5 text-[11px]">
@@ -512,8 +524,8 @@ export function TradeComposer({
               onClick={() =>
                 onSubmit({
                   receiverId: partner.id,
-                  senderCardIds,
-                  receiverCardIds,
+                  senderCardIds: validSenderIdsList,
+                  receiverCardIds: validReceiverIdsList,
                   parentTradeId,
                   senderCoins: clampedSenderCoins,
                   receiverCoins: clampedReceiverCoins,

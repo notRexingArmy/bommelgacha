@@ -452,7 +452,7 @@ type DatabaseFunctions = {
     Returns: Json;
   };
   get_globally_collected_card_ids: {
-    Args: Record<string, never>;
+    Args: { p_finish_id?: string | null };
     Returns: string[];
   };
   save_scanned_card_dhashes: {

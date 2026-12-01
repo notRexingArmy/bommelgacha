@@ -13,7 +13,7 @@ import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, ProfileRecord } from "@/types/domain";
 import { isMobilePlatform } from "@/utils/platform";
 
-const HEARTBEAT_INTERVAL_MS = 240_000;
+const HEARTBEAT_INTERVAL_MS = 300_000;
 const VISIBILITY_REFETCH_MIN_HIDDEN_MS = 120_000;
 
 export function useRealtimeSync(
@@ -98,16 +98,33 @@ export function useRealtimeSync(
 
     liveChannel = liveChannel
       .on("postgres_changes", { event: "*", schema: "public", table: "system_config" }, (payload) => {
-        scheduleCatalogRefresh();
-        scheduleInvalidate("pack-status", ["pack-status"]);
-        scheduleInvalidate("live-events", ["live-events"]);
-        const nextRow = payload.new as { latest_app_version?: string | null } | null;
+        const nextRow = payload.new as {
+          catalog_version?: number | null;
+          latest_app_version?: string | null;
+        } | null;
         const prevRow = payload.old as { latest_app_version?: string | null } | null;
+        const cachedCatalog = queryClient.getQueryData<CatalogSnapshot>(["catalog"]);
+        if (
+          typeof nextRow?.catalog_version !== "number" ||
+          !cachedCatalog ||
+          nextRow.catalog_version !== cachedCatalog.catalogVersion
+        ) {
+          scheduleCatalogRefresh();
+        }
+        scheduleInvalidate("pack-status", ["pack-status"]);
         if (nextRow?.latest_app_version && nextRow.latest_app_version !== prevRow?.latest_app_version) {
           window.dispatchEvent(
             new CustomEvent("bommel-check-update", { detail: { version: nextRow.latest_app_version } }),
           );
         }
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "live_events" }, () => {
+        scheduleInvalidate("live-events", ["live-events"], 300);
+        scheduleInvalidate("auto-event-status", ["auto-event-status"], 350);
+        scheduleInvalidate("pack-status", ["pack-status"], 400);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "auto_event_config" }, () => {
+        scheduleInvalidate("auto-event-status", ["auto-event-status"], 300);
       })
       .on(
         "postgres_changes",
@@ -243,6 +260,7 @@ export function useRealtimeSync(
             } else if (row?.type === "trade_accepted") {
               scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 250);
               scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 250);
+              scheduleInvalidate(`my-quests-${userId}`, ["my-quests", userId], 400);
             }
           }
         },
@@ -260,19 +278,6 @@ export function useRealtimeSync(
       .on("postgres_changes", { event: "*", schema: "public", table: "shop_items" }, () => {
         scheduleInvalidate("shop-items", ["shop-items"], 500);
       })
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "profile_revert_notices", filter: `user_id=eq.${userId}` },
-        () => {
-          scheduleInvalidate("profile-revert-notices", ["profile-revert-notices", userId], 150);
-          scheduleInvalidate("auth-profile", ["auth-profile"], 200);
-          scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 200);
-          scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 200);
-          scheduleInvalidate("user-badges", ["user-badges"], 200);
-          scheduleInvalidate("pack-status", ["pack-status"], 200);
-          scheduleInvalidate("leaderboard", ["leaderboard"], 400);
-        },
-      )
       .subscribe();
 
     let disposed = false;
@@ -348,6 +353,15 @@ export function useRealtimeSync(
       void sessionService.heartbeatSession().catch(() => {});
     };
 
+    const refreshLightweightActive = () => {
+      void queryClient.invalidateQueries({ queryKey: ["pack-status"], refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: ["live-events"], refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: ["auto-event-status"], refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: ["notifications", userId], refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"], refetchType: "active" });
+      void queryClient.invalidateQueries({ queryKey: ["incoming-trades-count", userId], refetchType: "active" });
+    };
+
     const heartbeatId = window.setInterval(touchPresence, HEARTBEAT_INTERVAL_MS);
 
     const onVisibilityChange = () => {
@@ -360,25 +374,21 @@ export function useRealtimeSync(
       hiddenSinceMs = null;
       if (hiddenDuration >= VISIBILITY_REFETCH_MIN_HIDDEN_MS) {
         touchPresence();
-        void queryClient.invalidateQueries({ refetchType: "active" });
+        refreshLightweightActive();
       }
     };
     const onOnline = () => {
       trackCurrentPlatform(true);
       touchPresence();
-      void queryClient.invalidateQueries({ refetchType: "active" });
+      refreshLightweightActive();
     };
     const onResize = () => {
       trackCurrentPlatform(false);
-    };
-    const onBeforeUnload = () => {
-      void sessionService.endSession().catch(() => {});
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("online", onOnline);
     window.addEventListener("resize", onResize);
-    window.addEventListener("beforeunload", onBeforeUnload);
 
     return () => {
       disposed = true;
@@ -387,7 +397,6 @@ export function useRealtimeSync(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("beforeunload", onBeforeUnload);
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
       void supabase.removeChannel(liveChannel);

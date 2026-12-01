@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
 import { OwnersModal } from "@/features/index/OwnersModal";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useCollectionData } from "@/hooks/useCollectionData";
 import { useHomeData } from "@/hooks/useHomeData";
+import { useInView } from "@/hooks/useInView";
 import { liveEventService } from "@/services/liveEventService";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
 import { ActiveEventBanner } from "./ActiveEventBanner";
@@ -15,7 +16,21 @@ import { PackOpenerModal } from "./PackOpenerModal";
 import { ProgressStrip } from "./ProgressStrip";
 
 export function HomePage({ profile }: { profile: ProfileRecord }) {
+  const queryClient = useQueryClient();
   const catalogQuery = useCatalog();
+  const [detailCardId, setDetailCardId] = useState<string | null>(null);
+  const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
+  const [cardsNeeded, setCardsNeeded] = useState(() =>
+    Boolean(queryClient.getQueryData(["user-cards", profile.id])),
+  );
+  const { ref: carouselsRef, hasEnteredView: carouselsInView } = useInView<HTMLDivElement>("120px");
+
+  useEffect(() => {
+    if ((carouselsInView || Boolean(detailCardId)) && !cardsNeeded) {
+      setCardsNeeded(true);
+    }
+  }, [carouselsInView, detailCardId, cardsNeeded]);
+
   const {
     packStatus,
     userStats,
@@ -23,8 +38,10 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
     rarePulls,
     recentTrades,
     openPacks,
-  } = useHomeData(profile.id);
-  const { pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profile.id);
+  } = useHomeData(profile.id, cardsNeeded);
+  const { pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profile.id, {
+    loadCards: cardsNeeded,
+  });
 
   const liveEventsQuery = useQuery({
     queryKey: ["live-events"],
@@ -32,7 +49,24 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
     staleTime: 1000 * 30,
   });
 
-  const packRegenMultiplier = (liveEventsQuery.data ?? []).reduce(
+  const [eventNowMs, setEventNowMs] = useState(() => Date.now());
+  const activeLiveEvents = (liveEventsQuery.data ?? []).filter(
+    (ev) => new Date(ev.ends_at).getTime() > eventNowMs,
+  );
+
+  useEffect(() => {
+    if (activeLiveEvents.length === 0) return;
+    const earliestEnd = Math.min(...activeLiveEvents.map((ev) => new Date(ev.ends_at).getTime()));
+    const delayMs = Math.max(100, earliestEnd - Date.now() + 150);
+    if (delayMs > 86_400_000) return;
+    const id = window.setTimeout(() => {
+      setEventNowMs(Date.now());
+      void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+    }, delayMs);
+    return () => window.clearTimeout(id);
+  }, [activeLiveEvents, queryClient]);
+
+  const packRegenMultiplier = activeLiveEvents.reduce(
     (max, ev) => Math.max(max, Number(ev.pack_regen_multiplier) || 1),
     1,
   );
@@ -44,9 +78,6 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
       void packStatus.refetch();
     }
   }, [packRegenMultiplier, packStatus]);
-
-  const [detailCardId, setDetailCardId] = useState<string | null>(null);
-  const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
 
   if (catalogQuery.isLoading || !catalogQuery.data) {
     return <p className="p-6 text-sm text-slate-400">Loading catalog...</p>;
@@ -87,11 +118,13 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
           <ProgressStrip stats={userStats.data} catalog={catalog} userCards={userCards.data} />
         )}
 
-        <HomeCarousels
-          catalog={catalog}
-          userCards={userCards.data ?? []}
-          onInspect={(item) => setDetailCardId(item.card.id)}
-        />
+        <div ref={carouselsRef}>
+          <HomeCarousels
+            catalog={catalog}
+            userCards={userCards.data ?? []}
+            onInspect={(item) => setDetailCardId(item.card.id)}
+          />
+        </div>
 
         <CommunitySplitPanel
           catalog={catalog}

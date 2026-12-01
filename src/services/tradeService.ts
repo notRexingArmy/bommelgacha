@@ -5,12 +5,15 @@ export const tradeService = {
   async listApprovedPlayers(excludeUserId: string): Promise<ProfileRecord[]> {
     const { data, error } = await getSupabaseClient()
       .from("profiles")
-      .select("*")
+      .select(
+        "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, accepting_trades, trade_banned_until, is_permanently_banned, is_invisible, game_banned_until",
+      )
       .eq("status", "approved")
+      .eq("is_invisible", false)
       .neq("id", excludeUserId)
       .order("username", { ascending: true });
     if (error) throw error;
-    return data;
+    return data as unknown as ProfileRecord[];
   },
 
   async getIncomingPendingCount(userId: string): Promise<number> {

@@ -3,7 +3,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ProfileRecord } from "@/types/domain";
 import { isTauriMobile, isTauriRuntime } from "@/utils/platform";
-import { sessionService } from "./sessionService";
 import { getSupabaseClient, hasSupabaseEnv } from "./supabaseClient";
 
 export function formatAuthError(code: string, err: unknown): Error {
@@ -112,7 +111,6 @@ export const authService = {
   },
 
   async signOut(): Promise<void> {
-    await sessionService.endSession().catch(() => {});
     const { error } = await getSupabaseClient().auth.signOut();
     if (error) throw error;
   },

@@ -65,49 +65,11 @@ CREATE TRIGGER on_auth_user_created
   FOR EACH ROW
   EXECUTE FUNCTION public.handle_new_auth_user();
 
-CREATE TABLE IF NOT EXISTS public.user_sessions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_active_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  ended_at TIMESTAMPTZ,
-  snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
-  snapshot_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_user_sessions_user_started ON public.user_sessions(user_id, started_at DESC);
-
-CREATE TABLE IF NOT EXISTS public.profile_revert_notices (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  admin_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-  session_id UUID REFERENCES public.user_sessions(id) ON DELETE SET NULL,
-  reverted_to_at TIMESTAMPTZ NOT NULL,
-  reason TEXT,
-  restored_stats JSONB NOT NULL DEFAULT '{}'::jsonb,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  acknowledged_at TIMESTAMPTZ
-);
-
-CREATE INDEX IF NOT EXISTS idx_profile_revert_notices_user ON public.profile_revert_notices(user_id, acknowledged_at, created_at DESC);
-
-ALTER TABLE public.user_sessions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.profile_revert_notices ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS user_sessions_admin_read ON public.user_sessions;
-CREATE POLICY user_sessions_admin_read ON public.user_sessions
-  FOR SELECT TO authenticated
-  USING (public.is_admin_user());
-
-DROP POLICY IF EXISTS profile_revert_notices_read ON public.profile_revert_notices;
-CREATE POLICY profile_revert_notices_read ON public.profile_revert_notices
-  FOR SELECT TO authenticated
-  USING (user_id = (SELECT auth.uid()) OR public.is_admin_user());
-
-DROP POLICY IF EXISTS profile_revert_notices_update_own ON public.profile_revert_notices;
-
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_sessions; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.profile_revert_notices; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.user_sessions; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.profile_revert_notices; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DROP FUNCTION IF EXISTS public.acknowledge_profile_revert_notice(UUID);
+DROP TABLE IF EXISTS public.profile_revert_notices CASCADE;
+DROP TABLE IF EXISTS public.user_sessions CASCADE;
 
 CREATE OR REPLACE FUNCTION public.build_user_session_snapshot(p_user_id UUID)
 RETURNS JSONB
@@ -206,26 +168,33 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := (SELECT auth.uid());
-  v_session_id UUID;
-  v_snap JSONB;
 BEGIN
   IF v_uid IS NULL OR NOT public.is_approved_user() THEN
     RETURN NULL;
   END IF;
 
-  UPDATE public.user_sessions
-  SET ended_at = COALESCE(last_active_at, now())
-  WHERE user_id = v_uid AND ended_at IS NULL;
+  UPDATE public.profiles
+  SET last_seen_at = now()
+  WHERE id = v_uid
+    AND (last_seen_at IS NULL OR last_seen_at < now() - INTERVAL '90 seconds');
 
-  v_snap := public.build_user_session_snapshot(v_uid);
+  DELETE FROM public.idempotency_keys
+  WHERE user_id = v_uid
+    AND created_at < now() - INTERVAL '2 hours';
 
-  INSERT INTO public.user_sessions (user_id, started_at, last_active_at, snapshot, snapshot_at)
-  VALUES (v_uid, now(), now(), v_snap, now())
-  RETURNING id INTO v_session_id;
+  DELETE FROM public.notifications
+  WHERE user_id = v_uid
+    AND (
+      (is_read = true AND created_at < now() - INTERVAL '7 days')
+      OR created_at < now() - INTERVAL '30 days'
+    );
 
-  UPDATE public.profiles SET last_seen_at = now() WHERE id = v_uid;
+  DELETE FROM public.trades
+  WHERE status IN ('declined', 'cancelled')
+    AND updated_at < now() - INTERVAL '3 days'
+    AND (sender_id = v_uid OR receiver_id = v_uid);
 
-  RETURN v_session_id;
+  RETURN NULL;
 END;
 $$;
 
@@ -237,37 +206,15 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := (SELECT auth.uid());
-  v_target_id UUID;
-  v_snap JSONB;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN;
   END IF;
 
-  UPDATE public.profiles SET last_seen_at = now() WHERE id = v_uid;
-
-  IF p_session_id IS NOT NULL THEN
-    SELECT id INTO v_target_id
-    FROM public.user_sessions
-    WHERE id = p_session_id AND user_id = v_uid AND ended_at IS NULL;
-  END IF;
-
-  IF v_target_id IS NULL THEN
-    SELECT id INTO v_target_id
-    FROM public.user_sessions
-    WHERE user_id = v_uid AND ended_at IS NULL
-    ORDER BY started_at DESC
-    LIMIT 1;
-  END IF;
-
-  IF v_target_id IS NOT NULL THEN
-    v_snap := public.build_user_session_snapshot(v_uid);
-    UPDATE public.user_sessions
-    SET last_active_at = now(),
-        snapshot = v_snap,
-        snapshot_at = now()
-    WHERE id = v_target_id;
-  END IF;
+  UPDATE public.profiles
+  SET last_seen_at = now()
+  WHERE id = v_uid
+    AND (last_seen_at IS NULL OR last_seen_at < now() - INTERVAL '90 seconds');
 END;
 $$;
 
@@ -279,57 +226,15 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := (SELECT auth.uid());
-  v_target_id UUID;
-  v_snap JSONB;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN;
   END IF;
 
-  IF p_session_id IS NOT NULL THEN
-    SELECT id INTO v_target_id
-    FROM public.user_sessions
-    WHERE id = p_session_id AND user_id = v_uid AND ended_at IS NULL;
-  END IF;
-
-  IF v_target_id IS NULL THEN
-    SELECT id INTO v_target_id
-    FROM public.user_sessions
-    WHERE user_id = v_uid AND ended_at IS NULL
-    ORDER BY started_at DESC
-    LIMIT 1;
-  END IF;
-
-  IF v_target_id IS NOT NULL THEN
-    v_snap := public.build_user_session_snapshot(v_uid);
-    UPDATE public.user_sessions
-    SET last_active_at = now(),
-        ended_at = now(),
-        snapshot = v_snap,
-        snapshot_at = now()
-    WHERE id = v_target_id;
-  END IF;
-
-  UPDATE public.profiles SET last_seen_at = now() WHERE id = v_uid;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.acknowledge_profile_revert_notice(p_notice_id UUID)
-RETURNS VOID
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_uid UUID := (SELECT auth.uid());
-BEGIN
-  IF v_uid IS NULL THEN
-    RAISE EXCEPTION 'Unauthorized';
-  END IF;
-
-  UPDATE public.profile_revert_notices
-  SET acknowledged_at = now()
-  WHERE id = p_notice_id AND user_id = v_uid AND acknowledged_at IS NULL;
+  UPDATE public.profiles
+  SET last_seen_at = now()
+  WHERE id = v_uid
+    AND (last_seen_at IS NULL OR last_seen_at < now() - INTERVAL '90 seconds');
 END;
 $$;
 
@@ -339,8 +244,17 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  v_uid UUID := (SELECT auth.uid());
 BEGIN
-  PERFORM public.heartbeat_user_session(NULL);
+  IF v_uid IS NULL THEN
+    RETURN;
+  END IF;
+
+  UPDATE public.profiles
+  SET last_seen_at = now()
+  WHERE id = v_uid
+    AND (last_seen_at IS NULL OR last_seen_at < now() - INTERVAL '90 seconds');
 END;
 $$;
 

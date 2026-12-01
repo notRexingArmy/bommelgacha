@@ -6,7 +6,11 @@ function isDirectPreviewUrl(path: string): boolean {
   return path.startsWith("blob:") || path.startsWith("data:") || path.startsWith("https://");
 }
 
-export function useCardImage(card: CardRecord, variant: CardImageVariant = "full") {
+export function useCardImage(
+  card: CardRecord,
+  variant: CardImageVariant = "full",
+  enabled = true,
+) {
   const [src, setSrc] = useState<string | null>(() =>
     isDirectPreviewUrl(card.image_path)
       ? card.image_path
@@ -29,6 +33,10 @@ export function useCardImage(card: CardRecord, variant: CardImageVariant = "full
       return;
     }
 
+    if (!enabled) {
+      return;
+    }
+
     setSrc(null);
     storageService
       .getCardImageUrl(card, variant)
@@ -42,7 +50,7 @@ export function useCardImage(card: CardRecord, variant: CardImageVariant = "full
     return () => {
       cancelled = true;
     };
-  }, [card.id, card.image_hash, card.image_path, variant]);
+  }, [card.id, card.image_hash, card.image_path, variant, enabled]);
 
   return { src, error };
 }

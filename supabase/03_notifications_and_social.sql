@@ -235,6 +235,17 @@ BEGIN
     RAISE EXCEPTION 'You already own this card variant';
   END IF;
 
+  DELETE FROM public.user_wishlists
+  WHERE id IN (
+    SELECT id
+    FROM (
+      SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC, id DESC) AS rn
+      FROM public.user_wishlists
+      WHERE user_id = v_uid
+    ) ranked
+    WHERE ranked.rn > 10
+  );
+
   SELECT COUNT(*)::INTEGER INTO v_count FROM public.user_wishlists WHERE user_id = v_uid;
   IF v_count >= 10 THEN
     RAISE EXCEPTION 'Wishlist limit reached (max 10)';
@@ -508,8 +519,54 @@ CREATE POLICY rare_pull_reactions_read ON public.rare_pull_reactions
 
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.friendships; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_blocks; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.bug_reports; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_wishlists; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.user_blocks; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.bug_reports; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.user_wishlists; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.rare_pulls_feed; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.rare_pull_reactions; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE OR REPLACE FUNCTION public.prune_rare_pulls_feed()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  DELETE FROM public.rare_pulls_feed
+  WHERE id NOT IN (
+    SELECT id
+    FROM public.rare_pulls_feed
+    ORDER BY created_at DESC, id DESC
+    LIMIT 40
+  );
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prune_rare_pulls_feed ON public.rare_pulls_feed;
+CREATE TRIGGER trg_prune_rare_pulls_feed
+  AFTER INSERT ON public.rare_pulls_feed
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION public.prune_rare_pulls_feed();
+
+DELETE FROM public.rare_pulls_feed
+WHERE id NOT IN (
+  SELECT id
+  FROM public.rare_pulls_feed
+  ORDER BY created_at DESC, id DESC
+  LIMIT 40
+);
+
+DELETE FROM public.notifications
+WHERE (is_read = true AND created_at < now() - INTERVAL '7 days')
+   OR created_at < now() - INTERVAL '30 days';
+
+DELETE FROM public.user_wishlists
+WHERE id IN (
+  SELECT id
+  FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC, id DESC) AS rn
+    FROM public.user_wishlists
+  ) ranked
+  WHERE ranked.rn > 10
+);

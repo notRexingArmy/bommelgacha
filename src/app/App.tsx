@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bug } from "lucide-react";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
@@ -17,7 +17,6 @@ import { DebugExitModal } from "@/features/admin/DebugExitModal";
 import { HomePage } from "@/features/home/HomePage";
 import { isGameBanned, isTradeBanned } from "@/features/profile/banUtils";
 import { LoginStreakClaimPopup } from "@/features/profile/LoginStreakClaimPopup";
-import { ProfileRevertNoticeModal } from "@/features/profile/ProfileRevertNoticeModal";
 import { TradeBannedNotice } from "@/features/trading/TradeBannedNotice";
 import { useAppUpdater } from "@/hooks/useAppUpdater";
 import { useAuth } from "@/hooks/useAuth";
@@ -26,7 +25,6 @@ import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { accountSwitcherService } from "@/services/accountSwitcherService";
 import { gachaService } from "@/services/gachaService";
 import { mobileNotificationService } from "@/services/mobileNotificationService";
-import { sessionService } from "@/services/sessionService";
 import { soundService } from "@/services/soundService";
 import { getBerlinDateKey, getMsUntilNextBerlinMidnight, streakService } from "@/services/streakService";
 import { useToastStore } from "@/stores/toastStore";
@@ -176,28 +174,6 @@ export function App() {
     store.setSoundVolume(profile.sound_volume ?? 50);
     store.setAcceptingTrades(profile.accepting_trades ?? true);
   }, [profile]);
-
-  const revertNoticesQuery = useQuery({
-    queryKey: ["profile-revert-notices", profile?.id],
-    queryFn: () => sessionService.listUnacknowledgedRevertNotices(profile!.id),
-    enabled: Boolean(profile?.id && isApprovedActive),
-    staleTime: 1000 * 15,
-  });
-
-  const acknowledgeRevertMutation = useMutation({
-    mutationFn: (noticeId: string) => sessionService.acknowledgeRevertNotice(noticeId),
-    onSuccess: () => {
-      if (!profile?.id) return;
-      void queryClient.invalidateQueries({ queryKey: ["profile-revert-notices", profile.id] });
-      void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
-      void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
-      void queryClient.invalidateQueries({ queryKey: ["user-stats", profile.id] });
-      void queryClient.invalidateQueries({ queryKey: ["user-badges", profile.id] });
-      void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
-    },
-  });
-
-  const activeRevertNotice = (revertNoticesQuery.data ?? [])[0] ?? null;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -468,13 +444,6 @@ export function App() {
         <RecapModal profile={profile} />
         <QuestsModal profile={profile} />
       </Suspense>
-      {activeRevertNotice && (
-        <ProfileRevertNoticeModal
-          notice={activeRevertNotice}
-          isAcknowledging={acknowledgeRevertMutation.isPending}
-          onAcknowledge={() => acknowledgeRevertMutation.mutate(activeRevertNotice.id)}
-        />
-      )}
       {streakClaimPopup && (
         <LoginStreakClaimPopup
           claim={streakClaimPopup}

@@ -4,8 +4,8 @@ import type { PropsWithChildren } from "react";
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 30_000,
-      gcTime: 60_000,
+      staleTime: 1000 * 60 * 2,
+      gcTime: 1000 * 60 * 30,
       retry: 2,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,

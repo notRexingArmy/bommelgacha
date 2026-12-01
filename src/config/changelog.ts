@@ -26,6 +26,83 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.2.2",
+    date: "2026-12-01",
+    title: {
+      en: "Performance, Caching & Announcement Fixes",
+      de: "Performance-, Caching- & Ankündigungsfixes",
+    },
+    summary: {
+      en: "Major data and loading optimizations across mobile and desktop along with fixes for rare pull feeds and mobile online status.",
+      de: "Große Daten- und Ladeoptimierungen auf Handy und Desktop sowie Fixes für den Seltene-Pull-Feed und den mobilen Online-Status.",
+    },
+    changes: [
+      {
+        tag: "improvement",
+        text: {
+          en: "Added a top-bar Quest notification icon whenever you have quest rewards ready to claim.",
+          de: "Quest-Symbol in der oberen Leiste hinzugefügt, sobald Quest-Belohnungen abgeholt werden können.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Added persistent mobile image caching for much faster repeat loads and lower data usage.",
+          de: "Dauerhaftes Bild-Caching auf dem Handy für deutlich schnelleres Laden und weniger Datenverbrauch hinzugefügt.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Faster tab switching and reduced network loading across Home, Index, and Leaderboard.",
+          de: "Schnellerer Tab-Wechsel und weniger Ladevolumen auf Startseite, Index und Rangliste.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Database and Storage optimizations.",
+          de: "Datenbank- und Speicher-Optimierungen.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Wishlists exceeding the 10-card limit are now automatically trimmed from the oldest entries.",
+          de: "Wunschlisten über dem 10-Karten-Limit entfernen nun automatisch die ältesten Einträge.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Pack regeneration speed events now preserve your remaining timer progress smoothly when ending and clear active event banners promptly for everyone.",
+          de: "Pack-Regenerations-Events behalten beim Auslaufen die verbleibende Restzeit bei und beenden Event-Anzeigen pünktlich für alle.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed selected card counts in trades occasionally showing stale extra cards when switching partners.",
+          de: "Fehler behoben, bei dem beim Partnerwechsel in Tauschen manchmal falsche veraltete Karten mitgezählt wurden.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed the update banner on mobile overlapping the top bar instead of sitting cleanly above it.",
+          de: "Update-Hinweis auf dem Handy überlappt nicht mehr die obere Navigationsleiste.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed 'Rarest Collected (Global)' in the Index to work properly with Holo and Bommel variant filters.",
+          de: "'Seltenste Gesammelte (Global)' im Index funktioniert nun auch mit Holo- und Bommel-Variantenfiltern.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.2.1",
     date: "2026-12-01",
     title: {

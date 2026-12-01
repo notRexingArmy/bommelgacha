@@ -203,15 +203,9 @@ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
-CREATE TABLE IF NOT EXISTS public.card_rank_history (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  card_id UUID NOT NULL REFERENCES public.cards(id) ON DELETE CASCADE,
-  old_rank INTEGER NOT NULL,
-  new_rank INTEGER NOT NULL,
-  changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_card_rank_history_card_time ON public.card_rank_history(card_id, changed_at DESC);
+DROP TRIGGER IF EXISTS trg_card_rank_change ON public.cards;
+DROP FUNCTION IF EXISTS public.log_card_rank_change();
+DROP TABLE IF EXISTS public.card_rank_history CASCADE;
 
 CREATE TABLE IF NOT EXISTS public.user_cards (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -405,30 +399,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.bump_catalog_version() FROM PUBLIC, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.log_card_rank_change()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-BEGIN
-  IF OLD.rank IS DISTINCT FROM NEW.rank
-     AND OLD.rank < 900000
-     AND NEW.rank < 900000
-     AND NEW.status = 'active' THEN
-    INSERT INTO public.card_rank_history (card_id, old_rank, new_rank)
-    VALUES (NEW.id, OLD.rank, NEW.rank);
-  END IF;
-  RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS trg_card_rank_change ON public.cards;
-CREATE TRIGGER trg_card_rank_change
-  AFTER UPDATE OF rank ON public.cards
-  FOR EACH ROW
-  EXECUTE FUNCTION public.log_card_rank_change();
-
 CREATE OR REPLACE FUNCTION public.set_user_card_rank_on_insert()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -456,7 +426,6 @@ ALTER TABLE public.finish_variants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pack_types ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.card_batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cards ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.card_rank_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_cards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_stats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.idempotency_keys ENABLE ROW LEVEL SECURITY;
@@ -509,11 +478,6 @@ CREATE POLICY cards_read_active ON public.cards
     OR public.is_admin_user()
   );
 
-DROP POLICY IF EXISTS card_rank_history_read ON public.card_rank_history;
-CREATE POLICY card_rank_history_read ON public.card_rank_history
-  FOR SELECT TO authenticated
-  USING (public.is_approved_user());
-
 DROP POLICY IF EXISTS user_cards_read ON public.user_cards;
 CREATE POLICY user_cards_read ON public.user_cards
   FOR SELECT TO authenticated
@@ -532,13 +496,18 @@ CREATE POLICY idempotency_keys_read_own ON public.idempotency_keys
   USING (user_id = (SELECT auth.uid()));
 
 INSERT INTO storage.buckets (id, name, public)
-VALUES ('card-images', 'card-images', false)
-ON CONFLICT (id) DO NOTHING;
+VALUES ('card-images', 'card-images', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+UPDATE storage.objects
+SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{cacheControl}', '"max-age=31536000"')
+WHERE bucket_id = 'card-images';
 
 DROP POLICY IF EXISTS card_images_approved_read ON storage.objects;
-CREATE POLICY card_images_approved_read ON storage.objects
-  FOR SELECT TO authenticated
-  USING (bucket_id = 'card-images' AND (SELECT public.is_approved_user()));
+DROP POLICY IF EXISTS card_images_public_read ON storage.objects;
+CREATE POLICY card_images_public_read ON storage.objects
+  FOR SELECT TO public
+  USING (bucket_id = 'card-images');
 
 DROP POLICY IF EXISTS card_images_admin_insert ON storage.objects;
 CREATE POLICY card_images_admin_insert ON storage.objects
@@ -568,13 +537,13 @@ CREATE POLICY card_images_admin_delete ON storage.objects
 
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.system_config; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.rarities; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.finish_variants; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.pack_types; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.cards; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.card_batches; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_cards; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_stats; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.rarities; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.finish_variants; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.pack_types; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.cards; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.card_batches; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.user_cards; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
+DO $$ BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.user_stats; EXCEPTION WHEN undefined_object OR undefined_table THEN NULL; END $$;
 
 CREATE OR REPLACE FUNCTION public.has_undiscovered_secret_rarity()
 RETURNS BOOLEAN
@@ -623,3 +592,25 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.has_undiscovered_secret_rarity() TO authenticated;
+
+DROP FUNCTION IF EXISTS public.get_globally_collected_card_ids();
+
+CREATE OR REPLACE FUNCTION public.get_globally_collected_card_ids(
+  p_finish_id UUID DEFAULT NULL
+)
+RETURNS UUID[]
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(array_agg(DISTINCT uc.card_id), ARRAY[]::UUID[])
+  FROM public.user_cards uc
+  JOIN public.profiles p
+    ON p.id = uc.user_id
+   AND p.status = 'approved'
+   AND NOT COALESCE(p.is_invisible, false)
+  WHERE p_finish_id IS NULL OR uc.finish_id = p_finish_id;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_globally_collected_card_ids(UUID) TO authenticated;

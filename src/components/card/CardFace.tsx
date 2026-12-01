@@ -49,8 +49,8 @@ export const CardFace = memo(function CardFace({
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
   const reducedMotion = useUiStore((s) => s.reducedMotion);
-  const { ref, isInView } = useInView<HTMLDivElement>();
-  const { src } = useCardImage(card, "thumb");
+  const { ref, isInView, hasEnteredView } = useInView<HTMLDivElement>();
+  const { src } = useCardImage(card, "thumb", hasEnteredView);
 
   const paused = reducedMotion || !isInView || isUndiscovered;
   const border = resolveRarityBorder(rarity, card);

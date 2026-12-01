@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sparkles, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { GAME_CONFIG } from "@/config/gameConfig";
@@ -38,10 +38,19 @@ export function PackHero({
   const [secondsLeft, setSecondsLeft] = useState(
     Math.min(status.next_pack_in_seconds, effectiveRegenSeconds),
   );
+  const prevSpeedMultRef = useRef(speedMult);
 
   useEffect(() => {
     setSecondsLeft(Math.min(status.next_pack_in_seconds, effectiveRegenSeconds));
-  }, [status.next_pack_in_seconds, status.packs_stored, status.last_pack_regen_at, effectiveRegenSeconds]);
+  }, [status.next_pack_in_seconds, status.packs_stored, status.last_pack_regen_at]);
+
+  useEffect(() => {
+    const prevSpeed = prevSpeedMultRef.current;
+    prevSpeedMultRef.current = speedMult;
+    if (speedMult > prevSpeed) {
+      setSecondsLeft((prev) => Math.min(prev, effectiveRegenSeconds));
+    }
+  }, [speedMult, effectiveRegenSeconds]);
 
   useEffect(() => {
     if (status.packs_stored >= status.pack_cap) return;

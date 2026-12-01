@@ -1,25 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { collectionService } from "@/services/collectionService";
 
-export function useCollectionData(userId: string) {
+export function useCollectionData(userId: string, options?: { loadCards?: boolean }) {
   const queryClient = useQueryClient();
+  const loadCards = options?.loadCards ?? true;
 
   const userCards = useQuery({
     queryKey: ["user-cards", userId],
     queryFn: () => collectionService.fetchUserCards(userId),
-    staleTime: 1000 * 20,
+    enabled: Boolean(userId && loadCards),
+    staleTime: 1000 * 60 * 5,
   });
 
   const userStats = useQuery({
     queryKey: ["user-stats", userId],
     queryFn: () => collectionService.fetchUserStats(userId),
-    staleTime: 1000 * 20,
+    enabled: Boolean(userId && loadCards),
+    staleTime: 1000 * 60 * 5,
   });
 
   const pendingTradeIds = useQuery({
     queryKey: ["pending-trade-card-ids", userId],
     queryFn: () => collectionService.fetchPendingTradeCardIds(userId),
-    staleTime: 1000 * 15,
+    enabled: Boolean(userId && loadCards),
+    staleTime: 1000 * 60,
   });
 
   const invalidateAll = () => {
@@ -28,6 +32,7 @@ export function useCollectionData(userId: string) {
     void queryClient.invalidateQueries({ queryKey: ["pending-trade-card-ids", userId] });
     void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
     void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+    void queryClient.invalidateQueries({ queryKey: ["my-quests", userId] });
   };
 
   const toggleFavorite = useMutation({

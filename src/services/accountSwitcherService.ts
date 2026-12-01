@@ -1,5 +1,4 @@
 import type { ProfileRecord } from "@/types/domain";
-import { sessionService } from "./sessionService";
 import { getSupabaseClient } from "./supabaseClient";
 
 const STORAGE_KEY = "bommel_saved_accounts_v1";
@@ -79,8 +78,6 @@ export const accountSwitcherService = {
     if (!target) {
       throw new Error("Saved account not found");
     }
-
-    await sessionService.endSession().catch(() => {});
 
     const supabase = getSupabaseClient();
     const { data, error } = await supabase.auth.setSession({

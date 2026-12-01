@@ -40,9 +40,14 @@ function loadWidths(): ColWidths {
 }
 
 function CardThumb({ card }: { card: CardRecord }) {
-  const { src } = useCardImage(card);
+  const { src } = useCardImage(card, "thumb");
   return src ? (
-    <img src={src} alt={card.name} className="h-11 w-20 shrink-0 rounded object-cover ring-1 ring-white/10" />
+    <img
+      src={src}
+      alt={card.name}
+      decoding="async"
+      className="h-11 w-20 shrink-0 rounded object-cover ring-1 ring-white/10"
+    />
   ) : (
     <div className="h-11 w-20 shrink-0 rounded bg-surface-800" />
   );
@@ -86,6 +91,18 @@ export function VirtualizedIndexTable({
   const parentRef = useRef<HTMLDivElement | null>(null);
   const mobileParentRef = useRef<HTMLDivElement | null>(null);
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
+  const [isMobileView, setIsMobileView] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const sync = () => setIsMobileView(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     try {
@@ -123,14 +140,14 @@ export function VirtualizedIndexTable({
   const gridTemplate = `${widths.rank}px minmax(260px, 1fr) ${widths.rarity}px ${widths.owned}px ${widths.owners}px`;
 
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: isMobileView ? 0 : rows.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 68,
     overscan: 6,
   });
 
   const mobileVirtualizer = useVirtualizer({
-    count: rows.length,
+    count: isMobileView ? rows.length : 0,
     getScrollElement: () => mobileParentRef.current,
     estimateSize: () => 98,
     overscan: 6,
