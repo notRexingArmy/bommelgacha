@@ -21,6 +21,10 @@ type DatabaseFunctions = {
     Args: { p_pack_type_id: string; p_pack_count: number; p_idempotency_key: string };
     Returns: Json;
   };
+  flush_pack_announcements: {
+    Args: { p_announcement_id?: string | null };
+    Returns: number;
+  };
   admin_delete_redeem_code: {
     Args: { p_code_id: string };
     Returns: undefined;
@@ -66,6 +70,8 @@ type DatabaseFunctions = {
       p_receiver_card_ids: string[];
       p_parent_trade_id: string | null;
       p_idempotency_key: string;
+      p_sender_coins?: number;
+      p_receiver_coins?: number;
     };
     Returns: Json;
   };
@@ -478,6 +484,9 @@ type DatabaseFunctions = {
       p_starts_at: string;
       p_ends_at: string;
       p_is_active: boolean;
+      p_boost_rarity_id?: string | null;
+      p_boost_rarity_multiplier?: number;
+      p_is_auto?: boolean;
     };
     Returns: string;
   };
@@ -496,16 +505,50 @@ type DatabaseFunctions = {
       p_min_rarity_sort: number;
       p_include_first_discovery: boolean;
       p_include_bommel_finish: boolean;
+      p_include_live_events?: boolean;
+      p_events_webhook_url?: string;
     };
+    Returns: Json;
+  };
+  get_auto_event_status: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  admin_save_auto_event_config: {
+    Args: {
+      p_enabled: boolean;
+      p_interval_hours: number;
+      p_duration_minutes: number;
+    };
+    Returns: Json;
+  };
+  admin_trigger_auto_event_now: {
+    Args: Record<string, never>;
     Returns: Json;
   };
   admin_test_discord_webhook: {
     Args: Record<string, never>;
     Returns: undefined;
   };
+  admin_set_leaderboard_invisible: {
+    Args: { p_target_user_id: string; p_hidden: boolean };
+    Returns: undefined;
+  };
   get_my_quests: {
     Args: Record<string, never>;
     Returns: Json;
+  };
+  admin_get_quest_rewards: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  admin_save_quest_rewards: {
+    Args: { p_overrides: Json };
+    Returns: Json;
+  };
+  has_undiscovered_secret_rarity: {
+    Args: Record<string, never>;
+    Returns: boolean;
   };
   claim_quest_reward: {
     Args: {

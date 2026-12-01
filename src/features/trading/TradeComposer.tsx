@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftRight, ChevronDown, ChevronUp, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronUp, Coins, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getMintBadgeClass } from "@/components/card/mintUtils";
 import { useCardImage } from "@/hooks/useCardImage";
 import { collectionService } from "@/services/collectionService";
 import { wishlistService } from "@/services/wishlistService";
 import { useTradeDraftStore } from "@/stores/tradeDraftStore";
-import { useUiStore } from "@/stores/uiStore";
+import { LAYOUT_WIDTH_CLASS, useUiStore } from "@/stores/uiStore";
 import type {
   CardRecord,
   CatalogSnapshot,
@@ -18,6 +18,7 @@ import type {
 } from "@/types/domain";
 import { evaluateFairValue } from "./FairValueBar";
 import { TradePanelGrid } from "./TradePanelGrid";
+import { TradeRaritySummary } from "./TradeRaritySummary";
 import { computeTradeCardValue } from "./tradeUtils";
 
 function SelectedTradeCardChip({
@@ -93,6 +94,7 @@ function SelectedTradeCardChip({
 interface TradeComposerProps {
   catalog: CatalogSnapshot;
   myCards: UserCardRecord[];
+  myCoins: number;
   pendingSet: Set<string>;
   partner: ProfileRecord;
   isSubmitting: boolean;
@@ -103,12 +105,15 @@ interface TradeComposerProps {
     senderCardIds: string[];
     receiverCardIds: string[];
     parentTradeId: string | null;
+    senderCoins: number;
+    receiverCoins: number;
   }) => void;
 }
 
 export function TradeComposer({
   catalog,
   myCards,
+  myCoins,
   pendingSet,
   partner,
   isSubmitting,
@@ -118,10 +123,22 @@ export function TradeComposer({
 }: TradeComposerProps) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
+  const layoutWidth = useUiStore((s) => s.layoutWidth);
+  const tradeDockHoverExpand = useUiStore((s) => s.tradeDockHoverExpand);
   const [mobileSide, setMobileSide] = useState<"give" | "get">("give");
   const [mobileDockExpanded, setMobileDockExpanded] = useState(false);
-  const { parentTradeId, senderCardIds, receiverCardIds, toggleSenderCard, toggleReceiverCard } =
-    useTradeDraftStore();
+  const [dockHovered, setDockHovered] = useState(false);
+  const {
+    parentTradeId,
+    senderCardIds,
+    receiverCardIds,
+    senderCoins,
+    receiverCoins,
+    toggleSenderCard,
+    toggleReceiverCard,
+    setSenderCoins,
+    setReceiverCoins,
+  } = useTradeDraftStore();
 
   const partnerCardsQuery = useQuery({
     queryKey: ["user-cards", partner.id],
@@ -143,30 +160,47 @@ export function TradeComposer({
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
   const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
 
+  const clampedSenderCoins = Math.max(0, Math.min(myCoins, Math.floor(senderCoins || 0)));
+  const clampedReceiverCoins = Math.max(0, Math.min(partner.bommel_coins ?? 0, Math.floor(receiverCoins || 0)));
+
   const senderValue = useMemo(
     () =>
       Math.round(
-        senderCardIds.reduce((sum, id) => {
+        (senderCardIds.reduce((sum, id) => {
           const uc = myCards.find((c) => c.id === id);
           return sum + (uc ? computeTradeCardValue(uc.card_id, uc.finish_id, partnerCards, catalog).value : 0);
-        }, 0) * 100,
+        }, 0) +
+          clampedSenderCoins) *
+          100,
       ) / 100,
-    [senderCardIds, myCards, partnerCards, catalog],
+    [senderCardIds, myCards, partnerCards, catalog, clampedSenderCoins],
   );
 
   const receiverValue = useMemo(
     () =>
       Math.round(
-        receiverCardIds.reduce((sum, id) => {
+        (receiverCardIds.reduce((sum, id) => {
           const uc = partnerCards.find((c) => c.id === id);
           return sum + (uc ? computeTradeCardValue(uc.card_id, uc.finish_id, myCards, catalog).value : 0);
-        }, 0) * 100,
+        }, 0) +
+          clampedReceiverCoins) *
+          100,
       ) / 100,
-    [receiverCardIds, partnerCards, myCards, catalog],
+    [receiverCardIds, partnerCards, myCards, catalog, clampedReceiverCoins],
   );
 
-  const fair = evaluateFairValue(senderValue, receiverValue, senderCardIds.length, receiverCardIds.length);
-  const canSend = partner.accepting_trades && fair.valid && !isSubmitting;
+  const fair = evaluateFairValue(
+    senderValue,
+    receiverValue,
+    senderCardIds.length + (clampedSenderCoins > 0 ? 1 : 0),
+    receiverCardIds.length + (clampedReceiverCoins > 0 ? 1 : 0),
+  );
+  const canSend =
+    partner.accepting_trades &&
+    fair.valid &&
+    !isSubmitting &&
+    clampedSenderCoins <= myCoins &&
+    clampedReceiverCoins <= (partner.bommel_coins ?? 0);
 
   const selectedSenderItems = useMemo(
     () =>
@@ -203,6 +237,9 @@ export function TradeComposer({
         .filter((item): item is NonNullable<typeof item> => Boolean(item)),
     [receiverCardIds, partnerCards, cardMap, rarityMap, finishMap],
   );
+
+  const isHoverExpanded =
+    tradeDockHoverExpand && dockHovered && (selectedSenderItems.length > 0 || selectedReceiverItems.length > 0);
 
   return (
     <div className="flex min-h-[calc(100vh-116px)] w-full flex-col gap-3 px-3 pb-44 pt-3 sm:px-6 lg:h-[calc(100vh-58px)] lg:gap-4 lg:pb-52 lg:pt-4">
@@ -285,15 +322,26 @@ export function TradeComposer({
         </div>
       </div>
 
-      <div className="fixed bottom-[calc(60px+env(safe-area-inset-bottom))] left-0 right-0 z-30 border-t border-white/10 bg-[#101116]/95 px-3 py-2.5 shadow-[0_-10px_30px_rgba(0,0,0,0.5)] backdrop-blur-md md:bottom-0 sm:px-6 sm:py-3.5">
-        <div className="mx-auto max-w-[1440px] space-y-2.5">
+      <div
+        onMouseEnter={() => setDockHovered(true)}
+        onMouseLeave={() => setDockHovered(false)}
+        className={`fixed bottom-[calc(60px+env(safe-area-inset-bottom))] left-0 right-0 z-30 border-t bg-[#101116]/95 px-3 py-2.5 backdrop-blur-md transition-all duration-200 md:bottom-0 sm:px-6 sm:py-3.5 ${
+          isHoverExpanded
+            ? "border-amber-400/35 shadow-[0_-18px_48px_rgba(0,0,0,0.75)]"
+            : "border-white/10 shadow-[0_-10px_30px_rgba(0,0,0,0.5)]"
+        }`}
+      >
+        <div className={`mx-auto ${LAYOUT_WIDTH_CLASS[layoutWidth]} space-y-2.5`}>
           <button
             type="button"
             onClick={() => setMobileDockExpanded((v) => !v)}
             className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-surface-900/90 px-3 py-1.5 text-xs font-bold text-slate-200 lg:hidden"
           >
             <span>
-              {t("trading.youGive")} ({senderCardIds.length}) ⇄ {t("trading.youGet")} ({receiverCardIds.length})
+              {t("trading.youGive")} ({senderCardIds.length}
+              {clampedSenderCoins > 0 ? ` + ${clampedSenderCoins}c` : ""}) ⇄ {t("trading.youGet")} (
+              {receiverCardIds.length}
+              {clampedReceiverCoins > 0 ? ` + ${clampedReceiverCoins}c` : ""})
             </span>
             <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
               {mobileDockExpanded
@@ -312,22 +360,49 @@ export function TradeComposer({
               mobileDockExpanded ? "grid" : "hidden"
             } grid-cols-1 items-stretch gap-3 text-xs lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]`}
           >
-            <div className="flex min-w-0 flex-col justify-between rounded-xl border border-amber-400/20 bg-surface-950/85 px-3 py-2">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-amber-400/20 bg-surface-950/85 px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-white">
                   {t("trading.youGive")}{" "}
                   <span className="font-mono text-slate-400">({senderCardIds.length})</span>
                 </span>
-                <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-amber-300">
-                  {senderValue.toLocaleString()} pts
-                </span>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-surface-900 px-2 py-0.5 text-[11px]">
+                    <Coins className="h-3.5 w-3.5 text-amber-300" />
+                    <input
+                      type="number"
+                      min={0}
+                      max={myCoins}
+                      value={clampedSenderCoins}
+                      onChange={(e) => setSenderCoins(Math.min(myCoins, Number(e.target.value) || 0))}
+                      className="w-16 bg-transparent font-mono font-bold text-amber-200 focus:outline-none"
+                    />
+                    <span className="text-[10px] text-slate-500">/ {myCoins.toLocaleString()}</span>
+                  </label>
+                  <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-amber-300">
+                    {Math.round(senderValue).toLocaleString()} pts
+                  </span>
+                </div>
               </div>
+              <TradeRaritySummary
+                items={selectedSenderItems.map((i) => ({ card_id: i.card.id, finish_id: i.uc.finish_id }))}
+                coins={clampedSenderCoins}
+                catalog={catalog}
+                language={language}
+                compact
+              />
               {selectedSenderItems.length === 0 ? (
-                <div className="flex h-[60px] items-center justify-center rounded-lg border border-dashed border-white/[0.07] text-[11px] text-slate-500">
+                <div className="flex h-[52px] items-center justify-center rounded-lg border border-dashed border-white/[0.07] text-[11px] text-slate-500">
                   {t("trading.nothingYet")}
                 </div>
               ) : (
-                <div className="bommel-scroll flex items-center gap-2 overflow-x-auto pb-1">
+                <div
+                  className={
+                    isHoverExpanded
+                      ? "bommel-scroll flex max-h-[38vh] flex-wrap content-start gap-2 overflow-y-auto pb-1"
+                      : "bommel-scroll flex items-center gap-2 overflow-x-auto pb-1"
+                  }
+                >
                   {selectedSenderItems.map((item) => (
                     <SelectedTradeCardChip
                       key={item.uc.id}
@@ -350,22 +425,53 @@ export function TradeComposer({
               </span>
             </div>
 
-            <div className="flex min-w-0 flex-col justify-between rounded-xl border border-sky-400/20 bg-surface-950/85 px-3 py-2">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-sky-400/20 bg-surface-950/85 px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-white">
                   {t("trading.youGet")}{" "}
                   <span className="font-mono text-slate-400">({receiverCardIds.length})</span>
                 </span>
-                <span className="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-sky-300">
-                  {receiverValue.toLocaleString()} pts
-                </span>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-surface-900 px-2 py-0.5 text-[11px]">
+                    <Coins className="h-3.5 w-3.5 text-amber-300" />
+                    <input
+                      type="number"
+                      min={0}
+                      max={partner.bommel_coins ?? 0}
+                      value={clampedReceiverCoins}
+                      onChange={(e) =>
+                        setReceiverCoins(Math.min(partner.bommel_coins ?? 0, Number(e.target.value) || 0))
+                      }
+                      className="w-16 bg-transparent font-mono font-bold text-amber-200 focus:outline-none"
+                    />
+                    <span className="text-[10px] text-slate-500">
+                      / {(partner.bommel_coins ?? 0).toLocaleString()}
+                    </span>
+                  </label>
+                  <span className="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-sky-300">
+                    {Math.round(receiverValue).toLocaleString()} pts
+                  </span>
+                </div>
               </div>
+              <TradeRaritySummary
+                items={selectedReceiverItems.map((i) => ({ card_id: i.card.id, finish_id: i.uc.finish_id }))}
+                coins={clampedReceiverCoins}
+                catalog={catalog}
+                language={language}
+                compact
+              />
               {selectedReceiverItems.length === 0 ? (
-                <div className="flex h-[60px] items-center justify-center rounded-lg border border-dashed border-white/[0.07] text-[11px] text-slate-500">
+                <div className="flex h-[52px] items-center justify-center rounded-lg border border-dashed border-white/[0.07] text-[11px] text-slate-500">
                   {t("trading.nothingYet")}
                 </div>
               ) : (
-                <div className="bommel-scroll flex items-center gap-2 overflow-x-auto pb-1">
+                <div
+                  className={
+                    isHoverExpanded
+                      ? "bommel-scroll flex max-h-[38vh] flex-wrap content-start gap-2 overflow-y-auto pb-1"
+                      : "bommel-scroll flex items-center gap-2 overflow-x-auto pb-1"
+                  }
+                >
                   {selectedReceiverItems.map((item) => (
                     <SelectedTradeCardChip
                       key={item.uc.id}
@@ -409,6 +515,8 @@ export function TradeComposer({
                   senderCardIds,
                   receiverCardIds,
                   parentTradeId,
+                  senderCoins: clampedSenderCoins,
+                  receiverCoins: clampedReceiverCoins,
                 })
               }
               className="rounded-xl bg-gradient-to-r from-[#d9534f] via-[#df7a3a] to-[#d99b38] px-7 py-2 text-sm font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"

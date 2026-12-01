@@ -11,7 +11,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot, FinishVariantRecord, UserCardRecord } from "@/types/domain";
 import {
-  computeCardDropProbability,
+  computeCardDropBreakdown,
   computeDiminishingPoints,
   computeDismantleCoins,
   computeFinishProbabilities,
@@ -163,9 +163,11 @@ export function CardDetailModal({
 
   const basePts = card.custom_point_value ?? rarity.base_point_value;
   const diminishingTotal = computeDiminishingPoints(card, rarity, sortedCopies, finishMap);
-  const cardProb = computeCardDropProbability(card, catalog);
+  const dropBreakdown = computeCardDropBreakdown(card, catalog);
+  const cardProb = dropBreakdown.cardProb;
   const cardsPerPack = catalog.packTypes.find((p) => p.slug === "classic")?.cards_per_pack ?? 3;
   const packProb = 1 - Math.pow(1 - cardProb, cardsPerPack);
+  const tierChance = formatChance(dropBreakdown.rarityTierProb);
   const cardChance = formatChance(cardProb);
   const packChance = formatChance(packProb);
   const finishProbs = computeFinishProbabilities(catalog.finishes);
@@ -256,6 +258,12 @@ export function CardDetailModal({
                       ) : (
                         <span className="font-black text-amber-300">Player</span>
                       )}
+                      <span className="text-fuchsia-200/75">
+                        ·{" "}
+                        {new Date(card.first_discovered_at).toLocaleDateString(
+                          language === "de" ? "de-DE" : "en-US",
+                        )}
+                      </span>
                     </>
                   ) : (
                     <span>
@@ -275,6 +283,45 @@ export function CardDetailModal({
             </div>
 
             <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[175px_1fr] sm:gap-y-2.5">
+              {rarity.is_secret && (
+                <>
+                  <dt className="text-slate-400">
+                    {language === "de" ? "Erstentdeckung" : "First Discovered"}
+                  </dt>
+                  <dd className="font-semibold text-fuchsia-200">
+                    {card.first_discovered_at ? (
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        {card.first_discovered_by ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              openProfile(card.first_discovered_by!);
+                            }}
+                            className="font-black text-amber-300 underline-offset-2 hover:underline"
+                          >
+                            {catalog.sourceUsers?.[card.first_discovered_by] ?? "Player"}
+                          </button>
+                        ) : (
+                          <span className="font-black text-amber-300">Player</span>
+                        )}
+                        <span className="text-slate-400">·</span>
+                        <span className="font-mono text-[11px] text-slate-300">
+                          {new Date(card.first_discovered_at).toLocaleString(
+                            language === "de" ? "de-DE" : "en-US",
+                            { dateStyle: "medium", timeStyle: "short" },
+                          )}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">
+                        {language === "de" ? "Noch unentdeckt" : "Undiscovered"}
+                      </span>
+                    )}
+                  </dd>
+                </>
+              )}
+
               <dt className="text-slate-400">{t("collection.scoreValue")}</dt>
               <dd className="font-mono font-bold">
                 {sortedFinishes.map((f, idx) => (
@@ -295,10 +342,36 @@ export function CardDetailModal({
                 </span>
               </dd>
 
-              <dt className="text-slate-400">{t("collection.dropChance")}</dt>
+              <dt className="text-slate-400">
+                {language === "de" ? "Seltenheits-Chance" : "Rarity Tier Rate"}
+              </dt>
+              <dd className="font-mono text-slate-200">
+                {dropBreakdown.isFixedOverride ? (
+                  <span className="text-amber-300">
+                    {language === "de" ? "Eigene Fix-Rate" : "Custom fixed rate"}
+                  </span>
+                ) : (
+                  <>
+                    {tierChance.pct} {t("collection.perCard")} ({t("collection.oneIn", { n: tierChance.oneIn })})
+                  </>
+                )}
+              </dd>
+
+              <dt className="text-slate-400">
+                {language === "de" ? "Diese Karte" : "This Card"}
+              </dt>
               <dd className="font-mono text-slate-200">
                 {cardChance.pct} {t("collection.perCard")} ({t("collection.oneIn", { n: cardChance.oneIn })}) ·{" "}
                 {packChance.pct} {t("collection.perPack")}
+                {!dropBreakdown.isFixedOverride && dropBreakdown.poolSize > 0 && (
+                  <span className="text-slate-400">
+                    {" "}
+                    · {(dropBreakdown.withinRarityProb * 100).toFixed(1)}%{" "}
+                    {language === "de"
+                      ? `im Pool (${dropBreakdown.poolSize} Karten)`
+                      : `in tier (${dropBreakdown.poolSize} cards)`}
+                  </span>
+                )}
               </dd>
 
               {sortedFinishes

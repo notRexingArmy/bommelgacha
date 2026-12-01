@@ -36,15 +36,21 @@ export const catalogService = {
 
     const remoteVersion = cfg.catalog_version;
     const cached = readLocalCache();
-    if (cached && cached.source === "supabase" && cached.catalogVersion === remoteVersion) {
+    if (
+      cached &&
+      cached.source === "supabase" &&
+      cached.catalogVersion === remoteVersion &&
+      typeof cached.hasUndiscoveredSecret === "boolean"
+    ) {
       return cached;
     }
 
-    const [raritiesRes, finishesRes, packTypesRes, cardsRes] = await Promise.all([
+    const [raritiesRes, finishesRes, packTypesRes, cardsRes, undiscoveredRes] = await Promise.all([
       supabase.from("rarities").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
       supabase.from("finish_variants").select("*").eq("is_active", true).order("tier_order", { ascending: true }),
       supabase.from("pack_types").select("*").eq("is_active", true),
       supabase.from("cards").select("*").eq("status", "active").order("rank", { ascending: true }),
+      supabase.rpc("has_undiscovered_secret_rarity"),
     ]);
 
     if (raritiesRes.error) throw raritiesRes.error;
@@ -84,6 +90,7 @@ export const catalogService = {
       packTypes: packTypesRes.data,
       cards: hydratedCards,
       sourceUsers,
+      hasUndiscoveredSecret: Boolean(undiscoveredRes.data),
       source: "supabase",
     };
 

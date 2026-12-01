@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { tradeService } from "@/services/tradeService";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, ProfileRecord, TradeDetail } from "@/types/domain";
+import { TradeRaritySummary } from "./TradeRaritySummary";
 import { formatRelativeAge, shortTradeId, tradeStatusMeta } from "./tradeUtils";
 
 interface TradeHubProps {
@@ -70,15 +71,19 @@ export function TradeHub({
 
   const incoming = trades.filter((tr) => tr.status === "pending" && tr.receiver_id === currentUserId);
   const outgoing = trades.filter((tr) => tr.status === "pending" && tr.sender_id === currentUserId);
-  const history = trades.filter((tr) => tr.status !== "pending");
+  const history = trades.filter((tr) => tr.status !== "pending").slice(0, 10);
 
   const renderTradeRow = (tr: TradeDetail) => {
     const isSender = tr.sender_id === currentUserId;
     const otherName = isSender ? tr.receiver_username : tr.sender_username;
-    const senderCount = tr.items.filter((i) => i.owner_side === "sender").length;
-    const receiverCount = tr.items.filter((i) => i.owner_side === "receiver").length;
-    const give = isSender ? senderCount : receiverCount;
-    const get = isSender ? receiverCount : senderCount;
+    const senderItems = tr.items.filter((i) => i.owner_side === "sender");
+    const receiverItems = tr.items.filter((i) => i.owner_side === "receiver");
+    const giveItems = isSender ? senderItems : receiverItems;
+    const getItems = isSender ? receiverItems : senderItems;
+    const giveCoins = isSender ? (tr.sender_coins ?? 0) : (tr.receiver_coins ?? 0);
+    const getCoins = isSender ? (tr.receiver_coins ?? 0) : (tr.sender_coins ?? 0);
+    const give = giveItems.length;
+    const get = getItems.length;
     const meta = tradeStatusMeta(tr.status);
 
     return (
@@ -86,19 +91,32 @@ export function TradeHub({
         key={tr.id}
         type="button"
         onClick={() => onOpenTrade(tr.id)}
-        className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-surface-950/60 px-4 py-3 text-left text-xs transition hover:border-white/15 hover:bg-surface-800/70"
+        className="flex w-full flex-col gap-2 rounded-xl border border-white/[0.06] bg-surface-950/60 px-4 py-3 text-left text-xs transition hover:border-white/15 hover:bg-surface-800/70"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <span className={`rounded border px-2 py-0.5 font-mono text-[10px] font-extrabold ${meta.badgeClass}`}>
-            {meta.label}
-          </span>
-          <span className="font-mono font-bold text-white">#{shortTradeId(tr.id)}</span>
-          <span className="text-slate-300">
-            {isSender ? t("trading.toUser", { name: otherName }) : t("trading.fromUser", { name: otherName })}
-          </span>
-          <span className="text-slate-400">{t("trading.giveGetSummary", { give, get })}</span>
+        <div className="flex w-full items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <span className={`rounded border px-2 py-0.5 font-mono text-[10px] font-extrabold ${meta.badgeClass}`}>
+              {meta.label}
+            </span>
+            <span className="font-mono font-bold text-white">#{shortTradeId(tr.id)}</span>
+            <span className="text-slate-300">
+              {isSender ? t("trading.toUser", { name: otherName }) : t("trading.fromUser", { name: otherName })}
+            </span>
+            <span className="text-slate-400">{t("trading.giveGetSummary", { give, get })}</span>
+          </div>
+          <span className="shrink-0 text-[11px] text-slate-500">{formatRelativeAge(tr.updated_at)}</span>
         </div>
-        <span className="shrink-0 text-[11px] text-slate-500">{formatRelativeAge(tr.updated_at)}</span>
+        <div className="flex flex-wrap items-center gap-3 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-rose-300/90">{t("trading.youGive")}:</span>
+            <TradeRaritySummary items={giveItems} coins={giveCoins} catalog={catalog} language={language} compact />
+          </div>
+          <span className="text-slate-600">⇄</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-emerald-300/90">{t("trading.youGet")}:</span>
+            <TradeRaritySummary items={getItems} coins={getCoins} catalog={catalog} language={language} compact />
+          </div>
+        </div>
       </button>
     );
   };
@@ -379,7 +397,10 @@ export function TradeHub({
       </section>
 
       <section className="rounded-2xl border border-white/[0.07] bg-surface-900 p-4 sm:p-5">
-        <h2 className="mb-3 text-sm font-bold text-white">{t("trading.history")}</h2>
+        <h2 className="mb-3 text-sm font-bold text-white">
+          {t("trading.history")}{" "}
+          <span className="font-mono text-xs font-normal text-slate-400">({history.length}/10)</span>
+        </h2>
         {history.length === 0 ? (
           <p className="text-xs text-slate-500">{t("trading.noHistory")}</p>
         ) : (

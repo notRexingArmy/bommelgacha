@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { catalogService } from "@/services/catalogService";
 import { collectionService } from "@/services/collectionService";
@@ -8,6 +9,18 @@ import type { ProfileRecord, UserCardRecord, UserStatsRecord } from "@/types/dom
 export function useHomeData(userId: string) {
   const queryClient = useQueryClient();
   const startSession = usePackSessionStore((s) => s.startSession);
+
+  useEffect(() => {
+    if (!userId || usePackSessionStore.getState().isOpen) return;
+    void gachaService
+      .flushPackAnnouncements(null)
+      .then((count) => {
+        if (count > 0) {
+          void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
+        }
+      })
+      .catch(() => {});
+  }, [userId, queryClient]);
 
   const packStatus = useQuery({
     queryKey: ["pack-status", userId],
@@ -142,15 +155,12 @@ export function useHomeData(userId: string) {
         result.pulls,
         newCardIds,
         newVariantKeys,
+        result.pending_announcement_id ?? null,
       );
 
       if (result.pulls.some((p) => p.is_first_discovery)) {
         catalogService.clearCache();
         void queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      }
-
-      if (result.announced) {
-        void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
       }
 
       void queryClient.invalidateQueries({ queryKey: ["user-badges", userId], refetchType: "none" });

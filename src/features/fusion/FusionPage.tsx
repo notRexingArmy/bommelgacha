@@ -292,6 +292,20 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
     [matchingCopies],
   );
 
+  const hiddenStatsForSelection = useMemo(() => {
+    if (!activeRecipe || !activeFinish) return { favoritedCount: 0, inTradeCount: 0 };
+    let favoritedCount = 0;
+    let inTradeCount = 0;
+    for (const uc of userCards) {
+      const card = cardMap.get(uc.card_id);
+      if (!card || card.status !== "active") continue;
+      if (card.rarity_id !== activeRecipe.sourceRarity.id || uc.finish_id !== activeFinish.id) continue;
+      if (uc.is_favorite) favoritedCount += 1;
+      else if (pendingTradeSet.has(uc.id)) inTradeCount += 1;
+    }
+    return { favoritedCount, inTradeCount };
+  }, [userCards, cardMap, activeRecipe, activeFinish, pendingTradeSet]);
+
   useEffect(() => {
     setSelectedCopyIds((prev) => {
       const filtered = prev.filter((id) => matchingCopyMap.has(id));
@@ -793,6 +807,24 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
                 ? "Favoriten & laufende Trades sind geschützt. Höchste Mint-Nummern werden zuerst ausgewählt."
                 : "Favorites & cards in pending trades are protected. Highest mint numbers are picked first."}
             </p>
+            {(hiddenStatsForSelection.favoritedCount > 0 || hiddenStatsForSelection.inTradeCount > 0) && (
+              <p className="mt-1 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
+                {hiddenStatsForSelection.favoritedCount > 0 && (
+                  <span>
+                    {isDe
+                      ? `${hiddenStatsForSelection.favoritedCount} als Favorit markiert (ausgeblendet)`
+                      : `${hiddenStatsForSelection.favoritedCount} favorited (hidden)`}
+                  </span>
+                )}
+                {hiddenStatsForSelection.inTradeCount > 0 && (
+                  <span>
+                    {isDe
+                      ? `${hiddenStatsForSelection.inTradeCount} in laufendem Tausch (ausgeblendet)`
+                      : `${hiddenStatsForSelection.inTradeCount} in pending trade (hidden)`}
+                  </span>
+                )}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -823,9 +855,18 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
 
         {groupedEntries.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-10 text-center text-xs text-slate-400">
-            {isDe
-              ? `Keine verfügbaren ${srcRarityLabel} (${activeFinishLabel}) Karten gefunden.`
-              : `No eligible ${srcRarityLabel} (${activeFinishLabel}) cards found.`}
+            <p>
+              {isDe
+                ? `Keine verfügbaren ${srcRarityLabel} (${activeFinishLabel}) Karten gefunden.`
+                : `No eligible ${srcRarityLabel} (${activeFinishLabel}) cards found.`}
+            </p>
+            {(hiddenStatsForSelection.favoritedCount > 0 || hiddenStatsForSelection.inTradeCount > 0) && (
+              <p className="mt-2 text-[11px] text-amber-300">
+                {isDe
+                  ? "Hinweis: Favoriten und Karten in laufenden Tauschen werden hier ausgeblendet."
+                  : "Note: Favorited cards and copies in pending trades are hidden from fusion."}
+              </p>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">

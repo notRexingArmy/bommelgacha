@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, FastForward, Scissors, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
@@ -7,6 +8,7 @@ import { extractCardCustomStyle } from "@/config/effectRegistries";
 import { getPackAnimationCssVars, PACK_ANIMATION_CONFIG, scaledPackMs } from "@/config/packAnimationConfig";
 import { formatCopyBadge } from "@/features/collection/copyBadgeUtils";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
+import { gachaService } from "@/services/gachaService";
 import { soundService } from "@/services/soundService";
 import { usePackSessionStore } from "@/stores/packSessionStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -61,12 +63,22 @@ export function PackOpenerModal({
   onToggleFavorite?: (userCardId: string, nextValue: boolean) => Promise<void> | void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const { equipped } = useEquippedCosmetics(userId);
   const packSkin = equipped.packWrapper;
   const cardBackSkin = equipped.cardBack;
-  const { sessionId, isOpen, mode, packCount, pulls, newCardIds, newVariantKeys, closeSession } =
-    usePackSessionStore();
+  const {
+    sessionId,
+    isOpen,
+    mode,
+    packCount,
+    pulls,
+    newCardIds,
+    newVariantKeys,
+    pendingAnnouncementId,
+    closeSession,
+  } = usePackSessionStore();
   const newCardIdSet = useMemo(() => new Set(newCardIds), [newCardIds]);
   const newVariantKeySet = useMemo(() => new Set(newVariantKeys), [newVariantKeys]);
   const language = useUiStore((s) => s.language);
@@ -79,6 +91,9 @@ export function PackOpenerModal({
   const [flippedIndices, setFlippedIndices] = useState<number[]>([]);
   const [specialBanner, setSpecialBanner] = useState(false);
   const [localFavMap, setLocalFavMap] = useState<Record<string, boolean>>({});
+  const [secretStages, setSecretStages] = useState<Record<number, "disguised" | "cracking" | "revealed">>({});
+  const [spotlightFakeoutStage, setSpotlightFakeoutStage] = useState<"idle" | "disguised" | "cracking" | "revealed">("idle");
+  const [screenShaking, setScreenShaking] = useState(false);
 
   const sliceDragRef = useRef<{ active: boolean; startX: number; width: number }>({
     active: false,
@@ -125,6 +140,16 @@ export function PackOpenerModal({
     return grouped;
   }, [userCards, pulls]);
 
+  const disguiseRarity = useMemo(() => {
+    const nonSecrets = catalog.rarities.filter((r) => !r.is_secret);
+    return (
+      nonSecrets.find((r) => r.slug === "common") ??
+      nonSecrets.find((r) => r.slug === "uncommon") ??
+      [...nonSecrets].sort((a, b) => b.sort_order - a.sort_order)[0] ??
+      catalog.rarities[0]
+    );
+  }, [catalog.rarities]);
+
   const sortedByBest = useMemo(() => {
     return [...pulls].sort((a, b) => {
       const ra = rarityMap.get(a.rarity_id)?.sort_order ?? 99;
@@ -143,7 +168,7 @@ export function PackOpenerModal({
     () =>
       sortedByBest.filter((p) => {
         const r = rarityMap.get(p.rarity_id);
-        return Boolean(r && (r.triggers_custom_reveal || r.sort_order <= 3));
+        return Boolean(r && (r.is_secret || r.triggers_custom_reveal || r.sort_order <= 3));
       }),
     [sortedByBest, rarityMap],
   );
@@ -183,12 +208,18 @@ export function PackOpenerModal({
     reducedMotion,
     pullCount: orderedPulls.length,
     spotlightCount: mythicalSpotlights.length,
+    firstSpotlightIsSecret: Boolean(
+      mythicalSpotlights[0] && rarityMap.get(mythicalSpotlights[0].rarity_id)?.is_secret,
+    ),
   });
   sessionSnapshotRef.current = {
     mode,
     reducedMotion,
     pullCount: orderedPulls.length,
     spotlightCount: mythicalSpotlights.length,
+    firstSpotlightIsSecret: Boolean(
+      mythicalSpotlights[0] && rarityMap.get(mythicalSpotlights[0].rarity_id)?.is_secret,
+    ),
   };
 
   useEffect(() => {
@@ -199,12 +230,23 @@ export function PackOpenerModal({
     setCutProgress(0);
     setFlippedIndices([]);
     setLocalFavMap({});
+    setScreenShaking(false);
+    setSpotlightFakeoutStage(snap.reducedMotion ? "revealed" : "idle");
 
     if (snap.reducedMotion) {
+      const revealedSecrets: Record<number, "disguised" | "cracking" | "revealed"> = {};
+      orderedPulls.forEach((p, idx) => {
+        if (rarityMap.get(p.rarity_id)?.is_secret) {
+          revealedSecrets[idx] = "revealed";
+        }
+      });
+      setSecretStages(revealedSecrets);
       setFlippedIndices(Array.from({ length: snap.pullCount }, (_, i) => i));
       setPhase("done");
       return;
     }
+
+    setSecretStages({});
 
     if (snap.mode === "all") {
       setPhase("slicing");
@@ -212,9 +254,13 @@ export function PackOpenerModal({
       const timer = window.setTimeout(() => {
         const latest = sessionSnapshotRef.current;
         if (latest.spotlightCount > 0) {
-          setSpecialBanner(true);
+          setSpecialBanner(!latest.firstSpotlightIsSecret);
           setPhase("spotlight");
-          soundService.playMythicalReveal();
+          if (latest.firstSpotlightIsSecret) {
+            soundService.playCardFlip();
+          } else {
+            soundService.playMythicalReveal();
+          }
         } else {
           soundService.playCardFlip();
           setFlippedIndices(Array.from({ length: latest.pullCount }, (_, i) => i));
@@ -251,10 +297,27 @@ export function PackOpenerModal({
     return () => window.clearTimeout(t2);
   }, [isOpen, mode, phase]);
 
+  const hasPendingSingleSecret = useMemo(
+    () =>
+      orderedPulls.some((pull, idx) => {
+        const r = rarityMap.get(pull.rarity_id);
+        return Boolean(r?.is_secret) && secretStages[idx] !== "revealed";
+      }),
+    [orderedPulls, rarityMap, secretStages],
+  );
+
+  const isAnimatingSingleSecret = useMemo(
+    () => Object.values(secretStages).some((s) => s === "disguised" || s === "cracking"),
+    [secretStages],
+  );
+
   useEffect(() => {
     if (!isOpen || mode !== "single" || phase !== "revealing") return;
+    if (isAnimatingSingleSecret) return;
+
     const nextIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
     if (nextIdx === -1) {
+      if (hasPendingSingleSecret) return;
       const doneTimer = window.setTimeout(
         () => setPhase("done"),
         scaledPackMs(PACK_ANIMATION_CONFIG.DONE_SETTLE_MS),
@@ -264,16 +327,20 @@ export function PackOpenerModal({
 
     const nextPull = orderedPulls[nextIdx];
     const nextRarity = nextPull ? rarityMap.get(nextPull.rarity_id) : undefined;
+    const isSecret = Boolean(nextRarity?.is_secret);
     const isRare = Boolean(nextRarity && (nextRarity.triggers_custom_reveal || nextRarity.sort_order <= 3));
     const delay =
       flippedIndices.length === 0
         ? scaledPackMs(PACK_ANIMATION_CONFIG.FIRST_CARD_FLIP_DELAY_MS)
-        : isRare
+        : isRare && !isSecret
           ? scaledPackMs(PACK_ANIMATION_CONFIG.RARE_CARD_FLIP_DELAY_MS)
           : scaledPackMs(PACK_ANIMATION_CONFIG.NORMAL_CARD_FLIP_DELAY_MS);
 
     const timer = window.setTimeout(() => {
-      if (isRare) {
+      if (isSecret) {
+        soundService.playCardFlip();
+        setSecretStages((prev) => ({ ...prev, [nextIdx]: "disguised" }));
+      } else if (isRare) {
         setSpecialBanner(true);
         soundService.playMythicalReveal();
       } else {
@@ -283,27 +350,137 @@ export function PackOpenerModal({
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [isOpen, mode, phase, flippedIndices, orderedPulls, rarityMap]);
+  }, [isOpen, mode, phase, flippedIndices, orderedPulls, rarityMap, isAnimatingSingleSecret, hasPendingSingleSecret]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== "single" || reducedMotion) return;
+    const activeEntry = Object.entries(secretStages).find(([, stage]) => stage === "disguised" || stage === "cracking");
+    if (!activeEntry) return;
+    const targetIdx = Number(activeEntry[0]);
+    const stage = activeEntry[1];
+
+    if (stage === "disguised") {
+      const crackTimer = window.setTimeout(() => {
+        setScreenShaking(true);
+        soundService.playSecretFakeoutSting();
+        setSecretStages((prev) => ({ ...prev, [targetIdx]: "cracking" }));
+      }, 950);
+      return () => window.clearTimeout(crackTimer);
+    }
+
+    if (stage === "cracking") {
+      const revealTimer = window.setTimeout(() => {
+        setSpecialBanner(true);
+        setScreenShaking(false);
+        setSecretStages((prev) => ({ ...prev, [targetIdx]: "revealed" }));
+      }, 580);
+      return () => window.clearTimeout(revealTimer);
+    }
+  }, [isOpen, mode, reducedMotion, secretStages]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== "all" || phase !== "spotlight") return;
+    const spot = mythicalSpotlights[spotlightIndex];
+    const spotRar = spot ? rarityMap.get(spot.rarity_id) : undefined;
+    if (!spotRar?.is_secret || reducedMotion) {
+      setSpotlightFakeoutStage("revealed");
+      setScreenShaking(false);
+      return;
+    }
+
+    setSpotlightFakeoutStage("disguised");
+    setScreenShaking(false);
+
+    const crackTimer = window.setTimeout(() => {
+      setScreenShaking(true);
+      soundService.playSecretFakeoutSting();
+      setSpotlightFakeoutStage("cracking");
+    }, 950);
+
+    const revealTimer = window.setTimeout(() => {
+      setSpecialBanner(true);
+      setScreenShaking(false);
+      setSpotlightFakeoutStage("revealed");
+    }, 950 + 580);
+
+    return () => {
+      window.clearTimeout(crackTimer);
+      window.clearTimeout(revealTimer);
+    };
+  }, [isOpen, mode, phase, spotlightIndex, mythicalSpotlights, rarityMap, reducedMotion]);
 
   if (!isOpen) return null;
 
+  const hasAnyUnrevealedSecretInSession = orderedPulls.some((pull, idx) => {
+    const r = rarityMap.get(pull.rarity_id);
+    if (!r?.is_secret) return false;
+    if (mode === "single") {
+      return secretStages[idx] !== "revealed";
+    }
+    if (phase === "done") return false;
+    if (phase === "spotlight") {
+      const currentSpot = mythicalSpotlights[spotlightIndex];
+      if (currentSpot?.user_card_id === pull.user_card_id) {
+        return spotlightFakeoutStage !== "revealed";
+      }
+      return mythicalSpotlights.slice(spotlightIndex).some((s) => s.user_card_id === pull.user_card_id);
+    }
+    return true;
+  });
+
+  const isSpotlightLocked =
+    phase === "spotlight" &&
+    Boolean(mythicalSpotlights[spotlightIndex] && rarityMap.get(mythicalSpotlights[spotlightIndex].rarity_id)?.is_secret) &&
+    spotlightFakeoutStage !== "revealed";
+
+  const canSkip =
+    !hasAnyUnrevealedSecretInSession && !isAnimatingSingleSecret && !isSpotlightLocked;
+
+  const canCloseOrFinish =
+    phase === "done" && !hasAnyUnrevealedSecretInSession && !isAnimatingSingleSecret;
+
   const handleSkip = () => {
+    if (!canSkip) return;
     setFlippedIndices(orderedPulls.map((_, i) => i));
     setPhase("done");
   };
 
   const handleNextSpotlight = () => {
+    if (isSpotlightLocked) return;
     if (spotlightIndex + 1 < mythicalSpotlights.length) {
+      const nextSpot = mythicalSpotlights[spotlightIndex + 1];
+      const nextIsSecret = Boolean(nextSpot && rarityMap.get(nextSpot.rarity_id)?.is_secret);
       setSpotlightIndex((i) => i + 1);
-      soundService.playMythicalReveal();
+      if (nextIsSecret) {
+        soundService.playCardFlip();
+      } else {
+        soundService.playMythicalReveal();
+      }
     } else {
       setFlippedIndices(orderedPulls.map((_, i) => i));
       setPhase("done");
     }
   };
 
-  const handleViewCollection = () => {
+  const handleClosePack = () => {
+    if (!canCloseOrFinish) return;
+    const annId = pendingAnnouncementId;
     closeSession();
+    if (annId) {
+      void gachaService
+        .flushPackAnnouncements(annId)
+        .then((count) => {
+          if (count > 0) {
+            void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleViewCollection = () => {
+    if (!canCloseOrFinish) return;
+    handleClosePack();
     setActiveTab("collection");
   };
 
@@ -336,7 +513,12 @@ export function PackOpenerModal({
   const spotCard = activeSpotlight ? cardMap.get(activeSpotlight.card_id) : undefined;
   const spotRarity = activeSpotlight ? rarityMap.get(activeSpotlight.rarity_id) : undefined;
   const spotFinish = activeSpotlight ? finishMap.get(activeSpotlight.finish_id) : undefined;
-  const spotAccent = spotRarity ? rarityAccentColor(spotRarity, spotCard) : "#f59e0b";
+  const isSecretSpotlightActive = Boolean(spotRarity?.is_secret);
+  const spotEffectiveRarity =
+    spotRarity && isSecretSpotlightActive && spotlightFakeoutStage !== "revealed" && disguiseRarity
+      ? disguiseRarity
+      : spotRarity;
+  const spotAccent = spotEffectiveRarity ? rarityAccentColor(spotEffectiveRarity, spotCard) : "#f59e0b";
 
   const nextUnflippedIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
 
@@ -358,7 +540,11 @@ export function PackOpenerModal({
         <div className="pointer-events-none fixed inset-0 bg-gradient-to-b from-amber-500/15 via-fuchsia-500/10 to-transparent animate-rare-flash" />
       )}
 
-      <div className="relative z-10 flex w-full max-w-[1260px] flex-col items-center gap-6">
+      <div
+        className={`relative z-10 flex w-full max-w-[1260px] flex-col items-center gap-6 ${
+          screenShaking && !reducedMotion ? "animate-secret-shake" : ""
+        }`}
+      >
         {mode === "all" && phase === "slicing" && (
           <>
             <h2 className="text-lg font-extrabold text-white">
@@ -480,7 +666,7 @@ export function PackOpenerModal({
           </div>
         )}
 
-        {phase === "spotlight" && spotCard && spotRarity && spotFinish && (
+        {phase === "spotlight" && spotCard && spotEffectiveRarity && spotRarity && spotFinish && (
           <div className="relative flex flex-col items-center gap-5 py-4">
             <div
               className="pointer-events-none absolute h-[420px] w-[420px] rounded-full opacity-30 blur-3xl animate-spin-slow"
@@ -494,7 +680,7 @@ export function PackOpenerModal({
                 style={{ borderColor: `${spotAccent}99`, color: spotAccent, backgroundColor: `${spotAccent}1f` }}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {(language === "de" ? spotRarity.name_de : spotRarity.name_en).toUpperCase()} PULL!
+                {(language === "de" ? spotEffectiveRarity.name_de : spotEffectiveRarity.name_en).toUpperCase()} PULL!
               </span>
               {mythicalSpotlights.length > 1 && (
                 <p className="mt-1.5 font-mono text-[11px] text-slate-400">
@@ -503,8 +689,23 @@ export function PackOpenerModal({
               )}
             </div>
 
-            <div key={activeSpotlight?.user_card_id} className="animate-spotlight-pop relative z-10 w-[260px]">
+            <div
+              key={activeSpotlight?.user_card_id}
+              className={`animate-spotlight-pop relative z-10 w-[260px] ${
+                isSecretSpotlightActive && spotlightFakeoutStage === "cracking" ? "animate-secret-crack" : ""
+              }`}
+            >
               {(() => {
+                const showSecretFirstDiscovery =
+                  Boolean(activeSpotlight?.is_first_discovery) &&
+                  (!isSecretSpotlightActive || spotlightFakeoutStage === "revealed");
+                if (showSecretFirstDiscovery) {
+                  return (
+                    <div className="mb-2 w-full rounded-lg border border-fuchsia-300/80 bg-gradient-to-r from-fuchsia-600 via-purple-500 to-amber-500 px-2.5 py-1 text-center text-xs font-black uppercase tracking-wider text-white shadow-[0_0_16px_rgba(232,121,249,0.65)]">
+                      ✨ {language === "de" ? "ERSTENTDECKUNG!" : "FIRST DISCOVERY!"}
+                    </div>
+                  );
+                }
                 const newLabel = resolveNewBadgeText(
                   spotCard.id,
                   spotFinish,
@@ -518,43 +719,58 @@ export function PackOpenerModal({
                   </div>
                 ) : null;
               })()}
-              <CardFace
-                card={spotCard}
-                rarity={spotRarity}
-                finish={spotFinish}
-                mintNumber={activeSpotlight?.mint_number ?? null}
-                isFavorite={activeSpotlight ? isCopyFavorited(activeSpotlight.user_card_id) : false}
-                alwaysShowFavorite
-                onToggleFavorite={
-                  activeSpotlight && onToggleFavorite
-                    ? () => handleToggleFavorite(activeSpotlight.user_card_id)
-                    : undefined
-                }
-                copyBadgeText={formatCopyBadge(
-                  combinedCopiesByCardId.get(spotCard.id) ?? [],
-                  catalog.finishes,
-                  language,
+              <div className="relative">
+                <CardFace
+                  card={spotCard}
+                  rarity={spotEffectiveRarity}
+                  finish={spotFinish}
+                  mintNumber={activeSpotlight?.mint_number ?? null}
+                  isFavorite={activeSpotlight ? isCopyFavorited(activeSpotlight.user_card_id) : false}
+                  alwaysShowFavorite
+                  onToggleFavorite={
+                    activeSpotlight && onToggleFavorite
+                      ? () => handleToggleFavorite(activeSpotlight.user_card_id)
+                      : undefined
+                  }
+                  copyBadgeText={formatCopyBadge(
+                    combinedCopiesByCardId.get(spotCard.id) ?? [],
+                    catalog.finishes,
+                    language,
+                  )}
+                />
+                {isSecretSpotlightActive && spotlightFakeoutStage === "cracking" && (
+                  <div
+                    className="pointer-events-none absolute inset-0 z-30 rounded-[14px] border-2 border-purple-300/90"
+                    style={{
+                      background:
+                        "radial-gradient(circle at 50% 50%, rgba(232,121,249,0.45), rgba(15,8,28,0.8) 70%)",
+                      boxShadow: "0 0 40px rgba(168,85,247,0.85)",
+                    }}
+                  />
                 )}
-              />
+              </div>
             </div>
 
             <div className="relative z-10 flex items-center gap-3 pt-2">
               <button
                 type="button"
+                disabled={isSpotlightLocked}
                 onClick={handleNextSpotlight}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg hover:bg-slate-200"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {spotlightIndex + 1 < mythicalSpotlights.length ? "Next Rare Pull" : t("packReveal.continue")}
                 <ChevronRight className="h-4 w-4" />
               </button>
-              <button
-                type="button"
-                onClick={handleSkip}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-surface-700"
-              >
-                <FastForward className="h-3.5 w-3.5" />
-                {t("packReveal.skip")}
-              </button>
+              {canSkip && (
+                <button
+                  type="button"
+                  onClick={handleSkip}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-surface-700"
+                >
+                  <FastForward className="h-3.5 w-3.5" />
+                  {t("packReveal.skip")}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -629,6 +845,10 @@ export function PackOpenerModal({
                     if (!card || !rarity || !finish) return null;
                     const isFlipped = flippedIndices.includes(idx);
                     const isNextToFlip = phase === "revealing" && idx === nextUnflippedIdx;
+                    const secretStage = secretStages[idx];
+                    const isSecretDisguised = Boolean(rarity.is_secret && secretStage !== "revealed");
+                    const isSecretCracking = Boolean(rarity.is_secret && secretStage === "cracking");
+                    const displayedRarity = isSecretDisguised && disguiseRarity ? disguiseRarity : rarity;
                     const variantKey = `${pull.card_id}:${pull.finish_id}`;
                     const rawNewLabel = resolveNewBadgeText(
                       card.id,
@@ -667,7 +887,7 @@ export function PackOpenerModal({
                         }`}
                       >
                         <div className="mb-1 flex h-6 items-center justify-center sm:mb-1.5 sm:h-7">
-                          {isFlipped && pull.is_first_discovery ? (
+                          {isFlipped && !isSecretDisguised && pull.is_first_discovery ? (
                             <div className="w-full rounded-lg border border-fuchsia-300/80 bg-gradient-to-r from-fuchsia-600 via-purple-500 to-amber-500 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-white shadow-[0_0_16px_rgba(232,121,249,0.65)] sm:px-2 sm:py-1 sm:text-[11px]">
                               ✨ {language === "de" ? "ERSTENTDECKUNG!" : "FIRST DISCOVERY!"}
                             </div>
@@ -681,7 +901,7 @@ export function PackOpenerModal({
                             </div>
                           ) : null}
                         </div>
-                        <div className="w-full" style={{ perspective: "1100px" }}>
+                        <div className={`w-full ${isSecretCracking ? "animate-secret-crack" : ""}`} style={{ perspective: "1100px" }}>
                           <div
                             className="relative aspect-[5/7] w-full transition-transform ease-out"
                             style={{
@@ -703,7 +923,7 @@ export function PackOpenerModal({
                             >
                               <CardFace
                                 card={card}
-                                rarity={rarity}
+                                rarity={displayedRarity}
                                 finish={finish}
                                 mintNumber={pull.mint_number > 0 ? pull.mint_number : undefined}
                                 copyBadgeText={dupeBadge}
@@ -715,6 +935,16 @@ export function PackOpenerModal({
                                     : undefined
                                 }
                               />
+                              {isSecretCracking && (
+                                <div
+                                  className="pointer-events-none absolute inset-0 z-30 rounded-[14px] border-2 border-purple-300/90"
+                                  style={{
+                                    background:
+                                      "radial-gradient(circle at 50% 50%, rgba(232,121,249,0.45), rgba(15,8,28,0.8) 70%)",
+                                    boxShadow: "0 0 36px rgba(168,85,247,0.85)",
+                                  }}
+                                />
+                              )}
                             </div>
 
                             <div
@@ -858,27 +1088,31 @@ export function PackOpenerModal({
 
             <div className="flex items-center justify-center gap-3 pt-2">
               {phase !== "done" ? (
-                <button
-                  type="button"
-                  onClick={handleSkip}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-5 py-2.5 text-xs font-bold text-slate-100 hover:bg-surface-700"
-                >
-                  <FastForward className="h-3.5 w-3.5" />
-                  {t("packReveal.skip")}
-                </button>
+                canSkip ? (
+                  <button
+                    type="button"
+                    onClick={handleSkip}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-surface-800 px-5 py-2.5 text-xs font-bold text-slate-100 hover:bg-surface-700"
+                  >
+                    <FastForward className="h-3.5 w-3.5" />
+                    {t("packReveal.skip")}
+                  </button>
+                ) : null
               ) : (
                 <>
                   <button
                     type="button"
+                    disabled={!canCloseOrFinish}
                     onClick={handleViewCollection}
-                    className="rounded-xl bg-white px-5 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200"
+                    className="rounded-xl bg-white px-5 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {t("packReveal.viewCollection")}
                   </button>
                   <button
                     type="button"
-                    onClick={closeSession}
-                    className="rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200"
+                    disabled={!canCloseOrFinish}
+                    onClick={handleClosePack}
+                    className="rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {t("packReveal.continue")}
                   </button>
@@ -888,7 +1122,7 @@ export function PackOpenerModal({
           </>
         )}
 
-        {mode === "single" && (phase === "sealed" || phase === "slicing") && (
+        {mode === "single" && (phase === "sealed" || phase === "slicing") && canSkip && (
           <button
             type="button"
             onClick={handleSkip}

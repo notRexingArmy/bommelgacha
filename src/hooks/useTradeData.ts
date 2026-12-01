@@ -17,6 +17,7 @@ export function useTradeData(userId: string) {
   });
 
   const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
     void queryClient.invalidateQueries({ queryKey: ["my-trades", userId] });
     void queryClient.invalidateQueries({ queryKey: ["pending-trade-card-ids", userId] });
     void queryClient.invalidateQueries({ queryKey: ["user-cards"] });
@@ -32,6 +33,8 @@ export function useTradeData(userId: string) {
       senderCardIds: string[];
       receiverCardIds: string[];
       parentTradeId: string | null;
+      senderCoins?: number;
+      receiverCoins?: number;
     }) =>
       tradeService.createTrade(
         vars.receiverId,
@@ -39,6 +42,8 @@ export function useTradeData(userId: string) {
         vars.receiverCardIds,
         vars.parentTradeId,
         crypto.randomUUID(),
+        vars.senderCoins ?? 0,
+        vars.receiverCoins ?? 0,
       ),
     onSuccess: invalidate,
   });

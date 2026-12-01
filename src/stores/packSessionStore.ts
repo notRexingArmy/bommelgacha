@@ -9,12 +9,14 @@ interface PackSessionState {
   pulls: PulledCardResult[];
   newCardIds: string[];
   newVariantKeys: string[];
+  pendingAnnouncementId: string | null;
   startSession: (
     mode: "single" | "all",
     packCount: number,
     pulls: PulledCardResult[],
     newCardIds: string[],
     newVariantKeys: string[],
+    pendingAnnouncementId?: string | null,
   ) => void;
   closeSession: () => void;
 }
@@ -27,7 +29,8 @@ export const usePackSessionStore = create<PackSessionState>((set) => ({
   pulls: [],
   newCardIds: [],
   newVariantKeys: [],
-  startSession: (mode, packCount, pulls, newCardIds, newVariantKeys) =>
+  pendingAnnouncementId: null,
+  startSession: (mode, packCount, pulls, newCardIds, newVariantKeys, pendingAnnouncementId = null) =>
     set((s) => ({
       sessionId: s.sessionId + 1,
       isOpen: true,
@@ -36,6 +39,14 @@ export const usePackSessionStore = create<PackSessionState>((set) => ({
       pulls,
       newCardIds,
       newVariantKeys,
+      pendingAnnouncementId,
     })),
-  closeSession: () => set({ isOpen: false, pulls: [], newCardIds: [], newVariantKeys: [] }),
+  closeSession: () =>
+    set({
+      isOpen: false,
+      pulls: [],
+      newCardIds: [],
+      newVariantKeys: [],
+      pendingAnnouncementId: null,
+    }),
 }));

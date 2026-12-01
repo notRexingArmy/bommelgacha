@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Ban, CheckCircle2, Clock, Send, Sparkles, Trash2, Upload, X, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Clock, Crop, RotateCcw, Send, Sparkles, Trash2, Upload, X, XCircle } from "lucide-react";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
+import { ImageCropModal } from "@/components/common/ImageCropModal";
 import { findUploadDuplicates } from "@/features/admin/duplicateCheckUtils";
 import {
   filenameToCardName,
@@ -74,7 +75,11 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
   const [suggestedRarityId, setSuggestedRarityId] = useState("");
   const [sourceLabel, setSourceLabel] = useState("");
 
+  const [baseFile, setBaseFile] = useState<File | null>(null);
+  const [baseFileUrl, setBaseFileUrl] = useState<string | null>(null);
   const [rawFile, setRawFile] = useState<File | null>(null);
+  const [isCropped, setIsCropped] = useState(false);
+  const [cropOpen, setCropOpen] = useState(false);
   const [normalized, setNormalized] = useState<{
     blob: Blob;
     previewUrl: string;
@@ -96,6 +101,18 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
       setSuggestedRarityId(common.id);
     }
   }, [activeRarities, suggestedRarityId]);
+
+  useEffect(() => {
+    if (!baseFile) {
+      setBaseFileUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(baseFile);
+    setBaseFileUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [baseFile]);
 
   useEffect(() => {
     if (!rawFile) return;
@@ -189,7 +206,9 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
       );
       setName("");
       setSourceLabel("");
+      setBaseFile(null);
       setRawFile(null);
+      setIsCropped(false);
       setNormalized(null);
       void queryClient.invalidateQueries({ queryKey: ["my-card-requests", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["admin-card-requests"] });
@@ -218,8 +237,16 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
 
   const handleFilePick = (file: File | undefined) => {
     if (!file) return;
+    setBaseFile(file);
     setRawFile(file);
+    setIsCropped(false);
     if (!name.trim()) setName(filenameToCardName(file.name));
+  };
+
+  const handleRevertToBase = () => {
+    if (!baseFile) return;
+    setRawFile(baseFile);
+    setIsCropped(false);
   };
 
   const previewCard: CardRecord = {
@@ -408,24 +435,48 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
 
                 <div className="space-y-3 rounded-xl border border-white/10 bg-surface-950 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-surface-800 px-3 py-2 font-semibold text-white hover:bg-surface-700">
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>
-                        {rawFile
-                          ? language === "de"
-                            ? "Bild ersetzen"
-                            : "Replace Image"
-                          : language === "de"
-                            ? "Bild auswählen *"
-                            : "Choose Image *"}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => handleFilePick(e.target.files?.[0])}
-                      />
-                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-surface-800 px-3 py-2 font-semibold text-white hover:bg-surface-700">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {rawFile
+                            ? language === "de"
+                              ? "Bild ersetzen"
+                              : "Replace Image"
+                            : language === "de"
+                              ? "Bild auswählen *"
+                              : "Choose Image *"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleFilePick(e.target.files?.[0])}
+                        />
+                      </label>
+
+                      {baseFileUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setCropOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 font-bold text-amber-200 hover:bg-amber-500/25"
+                        >
+                          <Crop className="h-3.5 w-3.5" />
+                          {language === "de" ? "Zuschneiden" : "Crop / Snippet"}
+                        </button>
+                      )}
+
+                      {isCropped && baseFile && (
+                        <button
+                          type="button"
+                          onClick={handleRevertToBase}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-surface-900 px-3 py-2 font-semibold text-slate-200 hover:bg-surface-800"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {language === "de" ? "Auf Original zurücksetzen" : "Revert to Base Image"}
+                        </button>
+                      )}
+                    </div>
 
                     <span className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-400">
                       640×360 · blur-contain
@@ -613,6 +664,19 @@ export function CardRequestModal({ profile }: { profile: ProfileRecord }) {
           )}
         </div>
       </div>
+
+      {cropOpen && baseFileUrl && (
+        <ImageCropModal
+          imageUrl={baseFileUrl}
+          language={language}
+          onCancel={() => setCropOpen(false)}
+          onApply={(croppedFile) => {
+            setCropOpen(false);
+            setRawFile(croppedFile);
+            setIsCropped(true);
+          }}
+        />
+      )}
     </div>,
     document.body,
   );

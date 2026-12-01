@@ -1,5 +1,6 @@
 import { LayoutGrid, List, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { RarityFilterPill } from "@/components/common/RarityFilterPills";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, CollectionLayout } from "@/types/domain";
 import type { CollectionSort, ShowMode } from "./collectionUtils";
@@ -20,17 +21,20 @@ export interface CollectionFilterState {
 
 interface CollectionFiltersProps {
   catalog: CatalogSnapshot;
+  canSeeSecret?: boolean;
   state: CollectionFilterState;
   onChange: (patch: Partial<CollectionFilterState>) => void;
 }
 
-export function CollectionFilters({ catalog, state, onChange }: CollectionFiltersProps) {
+export function CollectionFilters({ catalog, canSeeSecret = true, state, onChange }: CollectionFiltersProps) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
 
   const sortedFinishes = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order);
   const specialFinishes = sortedFinishes.filter((f) => f.tier_order >= 1);
-  const displayRarities = [...catalog.rarities].sort((a, b) => b.sort_order - a.sort_order);
+  const displayRarities = [...catalog.rarities]
+    .filter((r) => canSeeSecret || !r.is_secret)
+    .sort((a, b) => b.sort_order - a.sort_order);
 
   const toggleRarity = (id: string) => {
     const next = state.selectedRarities.includes(id)
@@ -196,27 +200,15 @@ export function CollectionFilters({ catalog, state, onChange }: CollectionFilter
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {displayRarities.map((r) => {
-          const checked = state.selectedRarities.includes(r.id);
-          return (
-            <label
-              key={r.id}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 transition ${
-                checked
-                  ? "border-amber-400/60 bg-amber-500/15 text-white"
-                  : "border-white/10 bg-surface-950/70 text-slate-300 hover:border-white/20"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={() => toggleRarity(r.id)}
-                className="h-3.5 w-3.5 accent-amber-500"
-              />
-              <span className="font-medium">{language === "de" ? r.name_de : r.name_en}</span>
-            </label>
-          );
-        })}
+        {displayRarities.map((r) => (
+          <RarityFilterPill
+            key={r.id}
+            rarity={r}
+            checked={state.selectedRarities.includes(r.id)}
+            language={language}
+            onToggle={() => toggleRarity(r.id)}
+          />
+        ))}
       </div>
     </section>
   );

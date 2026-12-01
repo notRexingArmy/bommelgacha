@@ -84,6 +84,7 @@ export function VirtualizedIndexTable({
   const language = useUiStore((s) => s.language);
   const openProfile = useUiStore((s) => s.openProfile);
   const parentRef = useRef<HTMLDivElement | null>(null);
+  const mobileParentRef = useRef<HTMLDivElement | null>(null);
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
 
   useEffect(() => {
@@ -128,8 +129,95 @@ export function VirtualizedIndexTable({
     overscan: 6,
   });
 
+  const mobileVirtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => mobileParentRef.current,
+    estimateSize: () => 98,
+    overscan: 6,
+  });
+
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-surface-900">
+    <>
+      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-surface-900 md:hidden">
+        <div ref={mobileParentRef} className="bommel-scroll h-[calc(100vh-310px)] min-h-[380px] overflow-y-auto">
+          <div className="relative w-full" style={{ height: `${mobileVirtualizer.getTotalSize()}px` }}>
+            {mobileVirtualizer.getVirtualItems().map((vRow) => {
+              const row = rows[vRow.index];
+              const rarityLabel = language === "de" ? row.rarity.name_de : row.rarity.name_en;
+              return (
+                <div
+                  key={row.card.id}
+                  onClick={() => onSelectCard(row.card)}
+                  className="absolute left-0 top-0 flex w-full cursor-pointer items-center gap-3 border-b border-white/[0.06] px-3 py-2.5 text-xs transition active:bg-white/[0.05]"
+                  style={{
+                    height: `${vRow.size}px`,
+                    transform: `translateY(${vRow.start}px)`,
+                  }}
+                >
+                  <CardThumb card={row.card} />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 truncate">
+                        <span className="mr-1.5 font-mono text-[11px] font-bold text-slate-400">
+                          #{row.card.rank}
+                        </span>
+                        <span className="text-sm font-bold text-white">{row.card.name}</span>
+                      </div>
+                      <span
+                        className="shrink-0 font-mono text-[10px] font-black uppercase tracking-wider"
+                        style={{ color: rarityTextColor(row.rarity) }}
+                      >
+                        {rarityLabel}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1">
+                        {row.totalOwned > 0 ? (
+                          <>
+                            <span className="inline-flex items-center gap-0.5 font-mono text-[11px] font-bold text-slate-200">
+                              <Check className="h-3 w-3 text-emerald-400" />
+                              {row.totalOwned}
+                            </span>
+                            {specialFinishes.map((f) => {
+                              const cnt = row.ownedFinishes[f.id] ?? 0;
+                              if (cnt === 0) return null;
+                              const label = (language === "de" ? f.name_de : f.name_en).toUpperCase();
+                              return (
+                                <span
+                                  key={f.id}
+                                  className={`rounded px-1.5 py-0.5 font-mono text-[9px] tracking-wider ${finishPillClass(f)}`}
+                                >
+                                  {cnt} {label}
+                                </span>
+                              );
+                            })}
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-slate-500">0 {t("index.owned")}</span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenOwners(row.card);
+                        }}
+                        className="shrink-0 rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
+                      >
+                        {t("index.owners")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="hidden overflow-hidden rounded-2xl border border-white/[0.07] bg-surface-900 md:block">
       <div
         className="grid select-none items-center border-b border-white/[0.07] bg-surface-950/60 text-[11px] font-bold uppercase tracking-wider text-slate-400"
         style={{ gridTemplateColumns: gridTemplate }}
@@ -290,6 +378,7 @@ export function VirtualizedIndexTable({
           })}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

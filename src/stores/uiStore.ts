@@ -5,6 +5,14 @@ import { useTradeDraftStore } from "./tradeDraftStore";
 
 export type NavTab = "home" | "collection" | "index" | "fusion" | "leaderboard" | "trading" | "bounties" | "shop" | "admin";
 
+export type LayoutWidthMode = "small" | "normal" | "large";
+
+export const LAYOUT_WIDTH_CLASS: Record<LayoutWidthMode, string> = {
+  small: "max-w-[1160px]",
+  normal: "max-w-[1440px]",
+  large: "max-w-[1920px]",
+};
+
 export type HomeSectionKey =
   | "recentlyCollected"
   | "yourRarest"
@@ -91,10 +99,17 @@ interface UiState {
   soundEnabled: boolean;
   soundVolume: number;
   defaultCollectionLayout: CollectionLayout;
+  layoutWidth: LayoutWidthMode;
   reducedMotion: boolean;
   showStreakPopup: boolean;
+  showTaskbarPackBadge: boolean;
+  mobilePushPacksFull: boolean;
+  mobilePushEvents: boolean;
+  mobilePushRarePulls: boolean;
   confirmShopPurchase: boolean;
   confirmTop3MintFusion: boolean;
+  confirmTradeAccept: boolean;
+  tradeDockHoverExpand: boolean;
   homeSections: HomeSectionsConfig;
   shopPackBuyQty: number;
   acceptingTrades: boolean;
@@ -108,6 +123,7 @@ interface UiState {
   recapModalOpen: boolean;
   questsModalOpen: boolean;
   debugExitModalOpen: boolean;
+  debugSimulateUndiscoveredSecret: boolean;
   viewingFriends: boolean;
   viewingProfileId: string | null;
   viewingProfileBadgeFamily: string | null;
@@ -118,11 +134,18 @@ interface UiState {
   setSoundEnabled: (value: boolean) => void;
   setSoundVolume: (volume: number) => void;
   setDefaultCollectionLayout: (layout: CollectionLayout) => void;
+  setLayoutWidth: (mode: LayoutWidthMode) => void;
   toggleSound: () => void;
   toggleReducedMotion: () => void;
   setShowStreakPopup: (value: boolean) => void;
+  setShowTaskbarPackBadge: (value: boolean) => void;
+  setMobilePushPacksFull: (value: boolean) => void;
+  setMobilePushEvents: (value: boolean) => void;
+  setMobilePushRarePulls: (value: boolean) => void;
   setConfirmShopPurchase: (value: boolean) => void;
   setConfirmTop3MintFusion: (value: boolean) => void;
+  setConfirmTradeAccept: (value: boolean) => void;
+  setTradeDockHoverExpand: (value: boolean) => void;
   setHomeSectionVisible: (key: HomeSectionKey, visible: boolean) => void;
   setShopPackBuyQty: (qty: number) => void;
   setAcceptingTrades: (value: boolean) => void;
@@ -133,6 +156,7 @@ interface UiState {
   setRedeemModalOpen: (open: boolean) => void;
   setCardRequestModalOpen: (open: boolean) => void;
   setDebugExitModalOpen: (open: boolean) => void;
+  setDebugSimulateUndiscoveredSecret: (value: boolean) => void;
   setFriendsModalOpen: (open: boolean) => void;
   openFriends: () => void;
   setBugReportModalOpen: (open: boolean) => void;
@@ -152,16 +176,26 @@ const storedPackQty = Number(localStorage.getItem("bommel_shop_pack_qty"));
 const storedLayout = localStorage.getItem("bommel_layout");
 const initialCollectionLayout: CollectionLayout =
   storedLayout === "large" || storedLayout === "list" ? storedLayout : "compact";
+const storedLayoutWidth = localStorage.getItem("bommel_layout_width");
+const initialLayoutWidth: LayoutWidthMode =
+  storedLayoutWidth === "small" || storedLayoutWidth === "large" ? storedLayoutWidth : "normal";
 
 export const useUiStore = create<UiState>((set) => ({
   language: (localStorage.getItem("bommel_lang") === "en" ? "en" : "de") as AppLanguage,
   soundEnabled: localStorage.getItem("bommel_sound") !== "false",
   soundVolume: Number.isFinite(storedVol) ? Math.max(0, Math.min(100, storedVol)) : 50,
   defaultCollectionLayout: initialCollectionLayout,
+  layoutWidth: initialLayoutWidth,
   reducedMotion: localStorage.getItem("bommel_reduced_motion") === "true",
   showStreakPopup: localStorage.getItem("bommel_streak_popup") !== "false",
+  showTaskbarPackBadge: localStorage.getItem("bommel_taskbar_pack_badge") === "true",
+  mobilePushPacksFull: localStorage.getItem("bommel_push_packs_full") !== "false",
+  mobilePushEvents: localStorage.getItem("bommel_push_events") !== "false",
+  mobilePushRarePulls: localStorage.getItem("bommel_push_rare_pulls") === "true",
   confirmShopPurchase: localStorage.getItem("bommel_confirm_shop_purchase") !== "false",
   confirmTop3MintFusion: localStorage.getItem("bommel_confirm_top3_mint_fusion") !== "false",
+  confirmTradeAccept: localStorage.getItem("bommel_confirm_trade_accept") !== "false",
+  tradeDockHoverExpand: localStorage.getItem("bommel_trade_dock_hover_expand") !== "false",
   homeSections: loadHomeSections(),
   shopPackBuyQty: Number.isFinite(storedPackQty) && storedPackQty >= 1 ? Math.min(10, Math.floor(storedPackQty)) : 1,
   acceptingTrades: true,
@@ -173,6 +207,7 @@ export const useUiStore = create<UiState>((set) => ({
   recapModalOpen: false,
   questsModalOpen: false,
   debugExitModalOpen: false,
+  debugSimulateUndiscoveredSecret: false,
   viewingProfileBadgeFamily: null,
   history: [INITIAL_ROUTE],
   historyIndex: 0,
@@ -194,6 +229,10 @@ export const useUiStore = create<UiState>((set) => ({
     localStorage.setItem("bommel_layout", defaultCollectionLayout);
     set({ defaultCollectionLayout });
   },
+  setLayoutWidth: (layoutWidth) => {
+    localStorage.setItem("bommel_layout_width", layoutWidth);
+    set({ layoutWidth });
+  },
   toggleSound: () =>
     set((state) => {
       const next = !state.soundEnabled;
@@ -210,6 +249,22 @@ export const useUiStore = create<UiState>((set) => ({
     localStorage.setItem("bommel_streak_popup", String(showStreakPopup));
     set({ showStreakPopup });
   },
+  setShowTaskbarPackBadge: (showTaskbarPackBadge) => {
+    localStorage.setItem("bommel_taskbar_pack_badge", String(showTaskbarPackBadge));
+    set({ showTaskbarPackBadge });
+  },
+  setMobilePushPacksFull: (mobilePushPacksFull) => {
+    localStorage.setItem("bommel_push_packs_full", String(mobilePushPacksFull));
+    set({ mobilePushPacksFull });
+  },
+  setMobilePushEvents: (mobilePushEvents) => {
+    localStorage.setItem("bommel_push_events", String(mobilePushEvents));
+    set({ mobilePushEvents });
+  },
+  setMobilePushRarePulls: (mobilePushRarePulls) => {
+    localStorage.setItem("bommel_push_rare_pulls", String(mobilePushRarePulls));
+    set({ mobilePushRarePulls });
+  },
   setConfirmShopPurchase: (confirmShopPurchase) => {
     localStorage.setItem("bommel_confirm_shop_purchase", String(confirmShopPurchase));
     set({ confirmShopPurchase });
@@ -217,6 +272,14 @@ export const useUiStore = create<UiState>((set) => ({
   setConfirmTop3MintFusion: (confirmTop3MintFusion) => {
     localStorage.setItem("bommel_confirm_top3_mint_fusion", String(confirmTop3MintFusion));
     set({ confirmTop3MintFusion });
+  },
+  setConfirmTradeAccept: (confirmTradeAccept) => {
+    localStorage.setItem("bommel_confirm_trade_accept", String(confirmTradeAccept));
+    set({ confirmTradeAccept });
+  },
+  setTradeDockHoverExpand: (tradeDockHoverExpand) => {
+    localStorage.setItem("bommel_trade_dock_hover_expand", String(tradeDockHoverExpand));
+    set({ tradeDockHoverExpand });
   },
   setHomeSectionVisible: (key, visible) =>
     set((state) => {
@@ -270,6 +333,7 @@ export const useUiStore = create<UiState>((set) => ({
   setRedeemModalOpen: (redeemModalOpen) => set({ redeemModalOpen }),
   setCardRequestModalOpen: (cardRequestModalOpen) => set({ cardRequestModalOpen }),
   setDebugExitModalOpen: (debugExitModalOpen) => set({ debugExitModalOpen }),
+  setDebugSimulateUndiscoveredSecret: (debugSimulateUndiscoveredSecret) => set({ debugSimulateUndiscoveredSecret }),
   setFriendsModalOpen: (open) =>
     set((state) =>
       navigateTo(state, {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellRing, Calendar, Flame, Plus, Save, Send, Trash2 } from "lucide-react";
+import { BellRing, Calendar, Clock, Flame, Plus, Save, Send, Trash2, Zap } from "lucide-react";
 import { liveEventService } from "@/services/liveEventService";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -29,6 +29,23 @@ function isoToNativeDateInput(iso: string | null): string {
   return dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : "";
 }
 
+function formatEventDuration(startIso: string | null, endIso: string | null): { valid: boolean; text: string } | null {
+  if (!startIso || !endIso) return null;
+  const diffMs = new Date(endIso).getTime() - new Date(startIso).getTime();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    return { valid: false, text: "End time must be after start time" };
+  }
+  const totalMinutes = Math.round(diffMs / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (mins > 0 || parts.length === 0) parts.push(`${mins}m`);
+  return { valid: true, text: `Duration: ${parts.join(" ")}` };
+}
+
 export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot }) {
   const language = useUiStore((s) => s.language);
   const pushToast = useToastStore((s) => s.push);
@@ -44,6 +61,11 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
     queryFn: () => liveEventService.adminGetDiscordWebhook(),
   });
 
+  const autoEventQuery = useQuery({
+    queryKey: ["auto-event-status"],
+    queryFn: () => liveEventService.getAutoEventStatus(),
+  });
+
   const initialStart = isoToGermanCetFields(new Date().toISOString());
   const initialEnd = isoToGermanCetFields(new Date(Date.now() + 48 * 3600_000).toISOString());
 
@@ -57,6 +79,8 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
   const [bommelMult, setBommelMult] = useState("1");
   const [dismantleMult, setDismantleMult] = useState("1");
   const [packRegenMult, setPackRegenMult] = useState("1");
+  const [boostRarityId, setBoostRarityId] = useState("");
+  const [boostRarityMult, setBoostRarityMult] = useState("2");
   const [startDate, setStartDate] = useState(initialStart.date);
   const [startTime, setStartTime] = useState(initialStart.time);
   const [endDate, setEndDate] = useState(initialEnd.date);
@@ -67,19 +91,34 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
   const endPickerRef = useRef<HTMLInputElement | null>(null);
 
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [eventsWebhookUrl, setEventsWebhookUrl] = useState("");
   const [webhookEnabled, setWebhookEnabled] = useState(false);
   const [minRaritySort, setMinRaritySort] = useState(4);
   const [includeFirstDiscovery, setIncludeFirstDiscovery] = useState(true);
   const [includeBommelFinish, setIncludeBommelFinish] = useState(true);
+  const [includeLiveEvents, setIncludeLiveEvents] = useState(true);
+
+  const [autoEnabled, setAutoEnabled] = useState(false);
+  const [autoIntervalHours, setAutoIntervalHours] = useState("6");
+  const [autoDurationMinutes, setAutoDurationMinutes] = useState("60");
 
   useEffect(() => {
     if (!webhookQuery.data) return;
     setWebhookUrl(webhookQuery.data.webhook_url ?? "");
+    setEventsWebhookUrl(webhookQuery.data.events_webhook_url ?? "");
     setWebhookEnabled(Boolean(webhookQuery.data.enabled));
     setMinRaritySort(webhookQuery.data.min_rarity_sort ?? 4);
     setIncludeFirstDiscovery(webhookQuery.data.include_first_discovery !== false);
     setIncludeBommelFinish(webhookQuery.data.include_bommel_finish !== false);
+    setIncludeLiveEvents(webhookQuery.data.include_live_events !== false);
   }, [webhookQuery.data]);
+
+  useEffect(() => {
+    if (!autoEventQuery.data) return;
+    setAutoEnabled(Boolean(autoEventQuery.data.enabled));
+    setAutoIntervalHours(String(autoEventQuery.data.interval_hours || 6));
+    setAutoDurationMinutes(String(autoEventQuery.data.duration_minutes || 60));
+  }, [autoEventQuery.data]);
 
   const setStartFromIso = (iso: string) => {
     const f = isoToGermanCetFields(iso);
@@ -105,6 +144,8 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
     const endIso = new Date(Date.now() + 48 * 3600_000).toISOString();
     setStartFromIso(nowIso);
     setEndFromIso(endIso);
+    setBoostRarityId("");
+    setBoostRarityMult("2");
     setIsActive(true);
     if (preset === "holo") {
       setTitleDe("2× HOLO Wochenende");
@@ -160,6 +201,8 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
     setBommelMult(String(Number(ev.bommel_multiplier)));
     setDismantleMult(String(Number(ev.dismantle_multiplier)));
     setPackRegenMult(String(Number(ev.pack_regen_multiplier)));
+    setBoostRarityId(ev.boost_rarity_id ?? "");
+    setBoostRarityMult(String(Number(ev.boost_rarity_multiplier ?? 2)));
     setStartFromIso(ev.starts_at);
     setEndFromIso(ev.ends_at);
     setIsActive(ev.is_active !== false);
@@ -189,6 +232,8 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
         bommel_multiplier: parseMultiplier(bommelMult),
         dismantle_multiplier: parseMultiplier(dismantleMult),
         pack_regen_multiplier: parseMultiplier(packRegenMult),
+        boost_rarity_id: boostRarityId || null,
+        boost_rarity_multiplier: boostRarityId ? parseMultiplier(boostRarityMult) : 1,
         starts_at: startsIso,
         ends_at: endsIso,
         is_active: isActive,
@@ -199,6 +244,7 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
       pushToast("Live Event saved!", "success");
       void queryClient.invalidateQueries({ queryKey: ["admin-live-events"] });
       void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to save event", "error"),
   });
@@ -209,6 +255,7 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
       pushToast("Live Event deleted", "info");
       void queryClient.invalidateQueries({ queryKey: ["admin-live-events"] });
       void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
     },
   });
 
@@ -220,12 +267,41 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
         min_rarity_sort: minRaritySort,
         include_first_discovery: includeFirstDiscovery,
         include_bommel_finish: includeBommelFinish,
+        include_live_events: includeLiveEvents,
+        events_webhook_url: eventsWebhookUrl,
       }),
     onSuccess: () => {
       pushToast("Discord webhook settings saved!", "success");
       void queryClient.invalidateQueries({ queryKey: ["admin-discord-webhook"] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to save webhook", "error"),
+  });
+
+  const saveAutoEventMutation = useMutation({
+    mutationFn: () =>
+      liveEventService.adminSaveAutoEventConfig({
+        enabled: autoEnabled,
+        interval_hours: Math.max(1, Math.min(168, Math.round(Number(autoIntervalHours) || 6))),
+        duration_minutes: Math.max(5, Math.min(1440, Math.round(Number(autoDurationMinutes) || 60))),
+      }),
+    onSuccess: () => {
+      pushToast("Automated event schedule saved!", "success");
+      void queryClient.invalidateQueries({ queryKey: ["auto-event-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to save auto event settings", "error"),
+  });
+
+  const triggerAutoNowMutation = useMutation({
+    mutationFn: () => liveEventService.adminTriggerAutoEventNow(),
+    onSuccess: () => {
+      pushToast("Random auto event triggered!", "success");
+      void queryClient.invalidateQueries({ queryKey: ["admin-live-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["auto-event-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to trigger auto event", "error"),
   });
 
   const testWebhookMutation = useMutation({
@@ -386,6 +462,38 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
           </label>
         </div>
 
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="space-y-1">
+            <span className="text-slate-400">Boost Specific Rarity (Manual: Any · Auto: Thumbnails–Mythical)</span>
+            <select
+              value={boostRarityId}
+              onChange={(e) => setBoostRarityId(e.target.value)}
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-2.5 py-2 text-white"
+            >
+              <option value="">None</option>
+              {sortedRarities
+                .filter((r) => r.is_active)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name_en} ({r.name_de})
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">Rarity Boost Mult (1–10)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              disabled={!boostRarityId}
+              value={boostRarityMult}
+              onChange={(e) => setBoostRarityMult(e.target.value)}
+              placeholder="2"
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-2.5 py-2 font-mono text-white disabled:opacity-45"
+            />
+          </label>
+        </div>
+
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div className="space-y-1.5 rounded-xl border border-white/[0.06] bg-surface-950/60 p-3">
             <div className="flex items-center justify-between gap-2">
@@ -512,15 +620,33 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
           </div>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 text-slate-200">
-          <input
-            type="checkbox"
-            checked={isActive}
-            onChange={(e) => setIsActive(e.target.checked)}
-            className="h-4 w-4 accent-amber-500"
-          />
-          <span className="font-bold">Event Active</span>
-        </label>
+        {(() => {
+          const dur = formatEventDuration(parsedStartIso, parsedEndIso);
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                  className="h-4 w-4 accent-amber-500"
+                />
+                <span className="font-bold">Event Active</span>
+              </label>
+              {dur && (
+                <span
+                  className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold ${
+                    dur.valid
+                      ? "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                      : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                  }`}
+                >
+                  {dur.text}
+                </span>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -575,8 +701,13 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-400">
                       Holo {ev.holo_multiplier}× · Bommel {ev.bommel_multiplier}× · Dismantle{" "}
-                      {ev.dismantle_multiplier}× · Pack Speed {ev.pack_regen_multiplier}× ·{" "}
-                      {formatGermanCet(ev.starts_at)} → {formatGermanCet(ev.ends_at)} CET
+                      {ev.dismantle_multiplier}× · Pack Speed {ev.pack_regen_multiplier}×
+                      {ev.boost_rarity_id && Number(ev.boost_rarity_multiplier ?? 1) > 1
+                        ? ` · ${ev.boost_rarity_multiplier}× ${
+                            sortedRarities.find((r) => r.id === ev.boost_rarity_id)?.name_en ?? "Rarity"
+                          }`
+                        : ""}{" "}
+                      · {formatGermanCet(ev.starts_at)} → {formatGermanCet(ev.ends_at)} CET
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -603,21 +734,133 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
       </section>
 
       <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
-        <div className="flex items-center gap-2">
-          <BellRing className="h-4 w-4 text-indigo-400" />
-          <h2 className="text-base font-extrabold text-white">Discord Rare Pulls Webhook</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-cyan-400" />
+            <h2 className="text-base font-extrabold text-white">Automated Event Scheduler</h2>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-black uppercase ${
+              autoEventQuery.data?.enabled
+                ? "bg-emerald-500/20 text-emerald-300"
+                : "bg-white/10 text-slate-400"
+            }`}
+          >
+            {autoEventQuery.data?.enabled ? "ENABLED" : "DISABLED"}
+          </span>
         </div>
 
-        <label className="block space-y-1">
-          <span className="text-slate-400">Discord Webhook URL</span>
-          <input
-            type="password"
-            value={webhookUrl}
-            onChange={(e) => setWebhookUrl(e.target.value)}
-            placeholder="https://discord.com/api/webhooks/..."
-            className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
-          />
-        </label>
+        <p className="text-[11px] text-slate-400">
+          Automatically starts a random 2× Holo, 2× Bommel, 2× Pack Speed, +50% Dismantle, or 2× Rarity (Thumbnails–Mythical) event on schedule and notifies the Discord webhook if enabled.
+        </p>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-surface-950 px-3 py-2.5 text-slate-200">
+            <input
+              type="checkbox"
+              checked={autoEnabled}
+              onChange={(e) => setAutoEnabled(e.target.checked)}
+              className="h-4 w-4 accent-cyan-500"
+            />
+            <span className="font-bold">Enable Auto Events</span>
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-slate-400">Trigger Every (Hours)</span>
+            <input
+              type="number"
+              min={1}
+              max={168}
+              value={autoIntervalHours}
+              onChange={(e) => setAutoIntervalHours(e.target.value)}
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-slate-400">Event Duration (Minutes)</span>
+            <input
+              type="number"
+              min={5}
+              max={1440}
+              value={autoDurationMinutes}
+              onChange={(e) => setAutoDurationMinutes(e.target.value)}
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/[0.06] bg-surface-950/70 p-3 text-[11px] sm:grid-cols-2">
+          <div className="flex items-center gap-2">
+            <Clock className="h-3.5 w-3.5 text-cyan-400" />
+            <span className="text-slate-400">Next Event:</span>
+            <strong className="font-mono text-white">
+              {autoEventQuery.data?.enabled && autoEventQuery.data?.next_trigger_at
+                ? `${formatGermanCet(autoEventQuery.data.next_trigger_at)} CET`
+                : "Not scheduled"}
+            </strong>
+          </div>
+          <div className="flex items-center gap-2">
+            <Calendar className="h-3.5 w-3.5 text-slate-400" />
+            <span className="text-slate-400">Last Auto Event:</span>
+            <strong className="font-mono text-slate-200">
+              {autoEventQuery.data?.last_triggered_at
+                ? `${formatGermanCet(autoEventQuery.data.last_triggered_at)} CET`
+                : "Never"}
+            </strong>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={saveAutoEventMutation.isPending}
+            onClick={() => saveAutoEventMutation.mutate()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 font-extrabold text-surface-950 hover:bg-cyan-400"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Save Auto Schedule
+          </button>
+          <button
+            type="button"
+            disabled={triggerAutoNowMutation.isPending}
+            onClick={() => triggerAutoNowMutation.mutate()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-2 font-bold text-amber-200 hover:bg-amber-500/25"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            Trigger Random Event Now
+          </button>
+        </div>
+      </section>
+
+      <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
+        <div className="flex items-center gap-2">
+          <BellRing className="h-4 w-4 text-indigo-400" />
+          <h2 className="text-base font-extrabold text-white">Discord Rare Pulls &amp; Events Webhook</h2>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="text-slate-400">Main Discord Webhook URL</span>
+            <input
+              type="password"
+              value={webhookUrl}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-slate-400">Events Webhook URL (optional, defaults to Main)</span>
+            <input
+              type="password"
+              value={eventsWebhookUrl}
+              onChange={(e) => setEventsWebhookUrl(e.target.value)}
+              placeholder="Leave empty to use Main Webhook URL"
+              className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
+            />
+          </label>
+        </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1">
@@ -662,6 +905,15 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
                 className="h-4 w-4 accent-cyan-500"
               />
               <span>Always post Bommel-finish rare pulls</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+              <input
+                type="checkbox"
+                checked={includeLiveEvents}
+                onChange={(e) => setIncludeLiveEvents(e.target.checked)}
+                className="h-4 w-4 accent-amber-500"
+              />
+              <span>Announce Live Events (manual &amp; auto)</span>
             </label>
           </div>
         </div>

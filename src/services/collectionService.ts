@@ -13,13 +13,22 @@ import type {
 
 export const collectionService = {
   async fetchUserCards(userId: string): Promise<UserCardRecord[]> {
-    const { data, error } = await getSupabaseClient()
-      .from("user_cards")
-      .select("*")
-      .eq("user_id", userId)
-      .order("obtained_at", { ascending: false });
-    if (error) throw error;
-    return data;
+    const PAGE_SIZE = 1000;
+    const all: UserCardRecord[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await getSupabaseClient()
+        .from("user_cards")
+        .select("*")
+        .eq("user_id", userId)
+        .order("obtained_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      all.push(...data);
+      if (data.length < PAGE_SIZE) break;
+    }
+    return all;
   },
 
   async fetchUserStats(userId: string): Promise<UserStatsRecord> {
@@ -115,7 +124,7 @@ export const collectionService = {
 
     const now = Date.now();
     const visibleProfiles = profiles.filter((p) => {
-      if (p.is_invisible) return false;
+      if (p.is_invisible || p.is_leaderboard_invisible) return false;
       if (p.is_permanently_banned || p.is_leaderboard_permanently_banned) return false;
       if (p.game_banned_until && new Date(p.game_banned_until).getTime() > now) return false;
       if (p.leaderboard_banned_until && new Date(p.leaderboard_banned_until).getTime() > now) return false;

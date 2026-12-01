@@ -2,13 +2,16 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import i18n from "@/i18n";
 import { catalogService } from "@/services/catalogService";
+import { mobileNotificationService } from "@/services/mobileNotificationService";
 import type { NotificationRecord } from "@/services/notificationService";
 import { sessionService } from "@/services/sessionService";
 import { getSupabaseClient, hasSupabaseEnv } from "@/services/supabaseClient";
-import { usePresenceStore } from "@/stores/presenceStore";
+import { usePresenceStore, type OnlinePlatformState } from "@/stores/presenceStore";
 import { useToastStore } from "@/stores/toastStore";
+import { useTradeDraftStore } from "@/stores/tradeDraftStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { ProfileRecord } from "@/types/domain";
+import type { CatalogSnapshot, ProfileRecord } from "@/types/domain";
+import { isMobilePlatform } from "@/utils/platform";
 
 const HEARTBEAT_INTERVAL_MS = 240_000;
 const VISIBILITY_REFETCH_MIN_HIDDEN_MS = 120_000;
@@ -121,10 +124,15 @@ export function useRealtimeSync(
       )
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "rare_pulls_feed" }, (payload) => {
         scheduleInvalidate("rare-pulls-feed", ["rare-pulls-feed"], 350);
-        const row = payload.new as { is_first_discovery?: boolean } | null;
+        const row = payload.new as {
+          is_first_discovery?: boolean;
+          card_id?: string;
+          rarity_id?: string;
+          user_id?: string;
+        } | null;
+        const lang = useUiStore.getState().language;
         if (row?.is_first_discovery) {
           scheduleCatalogRefresh();
-          const lang = useUiStore.getState().language;
           useToastStore.getState().push(
             lang === "de"
               ? "✨ ERSTENTDECKUNG! Eine geheime Karte wurde gerade zum ersten Mal gezogen!"
@@ -132,6 +140,32 @@ export function useRealtimeSync(
             "success",
             { durationMs: 8000 },
           );
+        }
+        if (isMobilePlatform() && useUiStore.getState().mobilePushRarePulls && row?.user_id !== userId) {
+          const cat = queryClient.getQueryData<CatalogSnapshot>(["catalog"]);
+          const pulledCard = row?.card_id ? cat?.cards.find((c) => c.id === row.card_id) : undefined;
+          const pulledRarity = row?.rarity_id ? cat?.rarities.find((r) => r.id === row.rarity_id) : undefined;
+          const rarityName = pulledRarity
+            ? lang === "de"
+              ? pulledRarity.name_de
+              : pulledRarity.name_en
+            : lang === "de"
+              ? "Selten"
+              : "Rare";
+          const cardText = pulledCard ? `#${pulledCard.rank} ${pulledCard.name}` : rarityName;
+          void mobileNotificationService.sendMobileNotification({
+            title: row?.is_first_discovery
+              ? lang === "de"
+                ? "✨ Erstentdeckung!"
+                : "✨ First Discovery!"
+              : lang === "de"
+                ? `✨ Seltener Pull (${rarityName})`
+                : `✨ Rare Pull (${rarityName})`,
+            body:
+              lang === "de"
+                ? `${cardText} wurde gerade von der Community gezogen!`
+                : `${cardText} was just pulled in the community!`,
+          });
         }
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "rare_pull_reactions" }, () => {
@@ -188,6 +222,24 @@ export function useRealtimeSync(
                 },
               );
               scheduleInvalidate("friends", ["friends"], 250);
+            } else if (row?.type === "trade_received") {
+              const from = typeof data.from === "string" && data.from.trim() ? data.from.trim() : "Player";
+              const tradeId = typeof data.trade_id === "string" ? data.trade_id : null;
+              scheduleInvalidate(`my-trades-${userId}`, ["my-trades", userId], 150);
+              useToastStore.getState().push(
+                i18n.t(row.title_key || "notifications.tradeReceived", { from }),
+                "info",
+                {
+                  durationMs: 6500,
+                  actionLabel: i18n.t("nav.trading"),
+                  onAction: () => {
+                    if (tradeId) {
+                      useTradeDraftStore.getState().setActiveTradeId(tradeId);
+                    }
+                    useUiStore.getState().setActiveTab("trading");
+                  },
+                },
+              );
             } else if (row?.type === "trade_accepted") {
               scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 250);
               scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 250);
@@ -223,27 +275,71 @@ export function useRealtimeSync(
       )
       .subscribe();
 
-    const presenceChannel = supabase.channel("bommel-online-presence", {
-      config: { presence: { key: userId } },
-    });
+    let disposed = false;
+    let presenceChannel: ReturnType<typeof supabase.channel> | null = null;
+    let presenceSubscribed = false;
+    let trackedPlatform: "mobile" | "desktop" | null = null;
 
     const syncOnlineIds = () => {
-      const state = presenceChannel.presenceState();
-      usePresenceStore.getState().setOnlineUserIds(Object.keys(state));
+      if (!presenceChannel || disposed) return;
+      const state = presenceChannel.presenceState<{ platform?: string }>();
+      const next: Record<string, OnlinePlatformState> = {};
+      for (const [uid, metas] of Object.entries(state)) {
+        if (!Array.isArray(metas) || metas.length === 0) continue;
+        let desktop = false;
+        let mobile = false;
+        for (const meta of metas) {
+          if (meta?.platform === "mobile") mobile = true;
+          else desktop = true;
+        }
+        next[uid] = { desktop, mobile };
+      }
+      usePresenceStore.getState().setOnlinePresence(next);
     };
 
-    presenceChannel
-      .on("presence", { event: "sync" }, syncOnlineIds)
-      .on("presence", { event: "join" }, syncOnlineIds)
-      .on("presence", { event: "leave" }, syncOnlineIds)
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          void presenceChannel.track({
-            user_id: userId,
-            online_at: new Date().toISOString(),
-          });
-        }
+    const trackCurrentPlatform = (force = false) => {
+      if (!presenceChannel || !presenceSubscribed || disposed) return;
+      const nextPlatform: "mobile" | "desktop" = isMobilePlatform() ? "mobile" : "desktop";
+      if (!force && trackedPlatform === nextPlatform) return;
+      trackedPlatform = nextPlatform;
+      void presenceChannel.track({
+        user_id: userId,
+        platform: nextPlatform,
+        online_at: new Date().toISOString(),
       });
+    };
+
+    const initPresence = async () => {
+      const existing = supabase
+        .getChannels()
+        .find((c) => c.topic === "realtime:bommel-online-presence");
+      if (existing) {
+        await supabase.removeChannel(existing);
+      }
+      if (disposed) return;
+
+      const channel = supabase.channel("bommel-online-presence", {
+        config: { presence: { key: userId } },
+      });
+      presenceChannel = channel;
+
+      channel
+        .on("presence", { event: "sync" }, syncOnlineIds)
+        .on("presence", { event: "join" }, syncOnlineIds)
+        .on("presence", { event: "leave" }, syncOnlineIds)
+        .subscribe((status) => {
+          if (disposed) return;
+          if (status === "SUBSCRIBED") {
+            presenceSubscribed = true;
+            syncOnlineIds();
+            trackCurrentPlatform(true);
+          } else if (status === "CLOSED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            presenceSubscribed = false;
+          }
+        });
+    };
+
+    void initPresence();
 
     void sessionService.startSession().catch(() => {});
 
@@ -259,6 +355,7 @@ export function useRealtimeSync(
         hiddenSinceMs = Date.now();
         return;
       }
+      trackCurrentPlatform(true);
       const hiddenDuration = hiddenSinceMs ? Date.now() - hiddenSinceMs : 0;
       hiddenSinceMs = null;
       if (hiddenDuration >= VISIBILITY_REFETCH_MIN_HIDDEN_MS) {
@@ -267,8 +364,12 @@ export function useRealtimeSync(
       }
     };
     const onOnline = () => {
+      trackCurrentPlatform(true);
       touchPresence();
       void queryClient.invalidateQueries({ refetchType: "active" });
+    };
+    const onResize = () => {
+      trackCurrentPlatform(false);
     };
     const onBeforeUnload = () => {
       void sessionService.endSession().catch(() => {});
@@ -276,17 +377,23 @@ export function useRealtimeSync(
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("online", onOnline);
+    window.addEventListener("resize", onResize);
     window.addEventListener("beforeunload", onBeforeUnload);
 
     return () => {
+      disposed = true;
+      presenceSubscribed = false;
       window.clearInterval(heartbeatId);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("beforeunload", onBeforeUnload);
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
       void supabase.removeChannel(liveChannel);
-      void supabase.removeChannel(presenceChannel);
+      if (presenceChannel) {
+        void supabase.removeChannel(presenceChannel);
+      }
     };
   }, [userId, isApprovedActive, isReviewer, queryClient]);
 }

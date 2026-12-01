@@ -50,7 +50,12 @@ export function TradeInspectorSection({ catalog }: { catalog: CatalogSnapshot })
 
   return (
     <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
-      <h2 className="text-base font-extrabold text-white">{t("admin.tabTrades")}</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-extrabold text-white">{t("admin.tabTrades")}</h2>
+        <span className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-400">
+          latest 25
+        </span>
+      </div>
 
       {(tradesQuery.data ?? []).map((tr) => {
         const expanded = expandedId === tr.id;

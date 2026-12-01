@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeftRight, Ban, Check, Clock, Edit3, FolderOpen, Heart, Shield, Sparkles, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Ban, Check, Clock, Edit3, FolderOpen, Heart, Monitor, Shield, Smartphone, Sparkles, UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
@@ -19,6 +19,7 @@ import { usePresenceStore } from "@/stores/presenceStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { isMobilePlatform } from "@/utils/platform";
 import { BadgesShowcase } from "./BadgesShowcase";
 import { normalizeProfileSectionOrder } from "./CustomizeProfileModal";
 import { EquippedBadgeIcon } from "./EquippedBadgeIcon";
@@ -58,9 +59,11 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   const startTradeWith = useUiStore((s) => s.startTradeWith);
   const openSettings = useUiStore((s) => s.openSettings);
   const onlineUserIds = usePresenceStore((s) => s.onlineUserIds);
+  const onlinePlatforms = usePresenceStore((s) => s.onlinePlatforms);
   const isOwn = currentProfile.id === profileId;
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [localIsMobile, setLocalIsMobile] = useState(() => isMobilePlatform());
   const [detailCardId, setDetailCardId] = useState<string | null>(null);
   const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
 
@@ -68,7 +71,12 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
+    const onResize = () => setLocalIsMobile(isMobilePlatform());
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   const catalogQuery = useCatalog();
@@ -93,9 +101,9 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
     queryFn: () => wishlistService.fetchUserWishlist(profileId),
   });
 
-  const blockedBetweenQuery = useQuery({
-    queryKey: ["blocked-between", currentProfile.id, profileId],
-    queryFn: () => settingsService.isBlockedBetween(currentProfile.id, profileId),
+  const blockStatusQuery = useQuery({
+    queryKey: ["block-status", currentProfile.id, profileId],
+    queryFn: () => settingsService.getBlockStatus(currentProfile.id, profileId),
     enabled: !isOwn,
   });
   const myBlockedQuery = useQuery({
@@ -104,7 +112,10 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
     enabled: !isOwn,
   });
 
-  const isBlockedByMe = (myBlockedQuery.data ?? []).some((b) => b.blocked_profile.id === profileId);
+  const isBlockedByMe =
+    blockStatusQuery.data?.blockedByMe ??
+    (myBlockedQuery.data ?? []).some((b) => b.blocked_profile.id === profileId);
+  const isBlockedByThem = blockStatusQuery.data?.blockedByThem ?? false;
 
   const toggleBlockMutation = useMutation({
     mutationFn: () =>
@@ -115,6 +126,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
       pushToast(isBlockedByMe ? "Player unblocked" : "Player blocked", "info");
       void queryClient.invalidateQueries({ queryKey: ["blocked-users", currentProfile.id] });
       void queryClient.invalidateQueries({ queryKey: ["blocked-between", currentProfile.id, profileId] });
+      void queryClient.invalidateQueries({ queryKey: ["block-status", currentProfile.id, profileId] });
     },
   });
 
@@ -123,7 +135,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
 
   if (!catalog || !profile) return <p className="p-6 text-sm text-slate-400">Loading profile...</p>;
 
-  if (!isOwn && ((blockedBetweenQuery.data && !isBlockedByMe) || (profile.is_invisible && currentProfile.role !== "admin"))) {
+  if (!isOwn && profile.is_invisible && currentProfile.role !== "admin") {
     return (
       <div className="mx-auto max-w-xl px-6 py-16 text-center">
         <p className="text-base font-bold text-white">Profile unavailable</p>
@@ -133,6 +145,17 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   }
 
   const isOnline = isOwn || onlineUserIds.has(profile.id);
+  const trackedPlatform = onlinePlatforms.get(profile.id);
+  const onlinePlatform = trackedPlatform
+    ? isOwn
+      ? {
+          desktop: trackedPlatform.desktop || !localIsMobile,
+          mobile: trackedPlatform.mobile || localIsMobile,
+        }
+      : trackedPlatform
+    : isOwn
+      ? { desktop: !localIsMobile, mobile: localIsMobile }
+      : undefined;
   const lastOnlineText = formatLastOnline(profile.last_seen_at, language, nowMs);
 
   const activeBans = getActiveProfileBans(profile);
@@ -158,7 +181,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
       if (tierA !== tierB) return tierB - tierA;
       return new Date(a.obtained_at).getTime() - new Date(b.obtained_at).getTime();
     })
-    .slice(0, 8);
+    .slice(0, 12);
   const rarestCards = (() => {
     const byCard = new Map<
       string,
@@ -297,12 +320,36 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                     {profile.username.slice(0, 2).toUpperCase()}
                   </div>
                 )}
-                <span
-                  title={isOnline ? "Online" : lastOnlineText}
-                  className={`absolute -right-1 -top-1 h-4 w-4 rounded-full border-2 border-surface-900 ${
-                    isOnline ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" : "bg-slate-500"
-                  }`}
-                />
+                {isOnline ? (
+                  onlinePlatform?.desktop && onlinePlatform?.mobile ? (
+                    <span
+                      title="Online (Desktop & Mobile)"
+                      className="absolute -right-2 -top-1 flex items-center gap-0.5 rounded-full border-2 border-surface-900 bg-emerald-400 px-1.5 py-0.5 text-surface-950 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                    >
+                      <Monitor className="h-3 w-3" />
+                      <Smartphone className="h-3 w-3" />
+                    </span>
+                  ) : onlinePlatform?.mobile ? (
+                    <span
+                      title="Online (Mobile)"
+                      className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-surface-900 bg-emerald-400 text-surface-950 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                    </span>
+                  ) : (
+                    <span
+                      title="Online (Desktop)"
+                      className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-surface-900 bg-emerald-400 text-surface-950 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                    >
+                      <Monitor className="h-3.5 w-3.5" />
+                    </span>
+                  )
+                ) : (
+                  <span
+                    title={lastOnlineText}
+                    className="absolute -right-1 -top-1 h-4 w-4 rounded-full border-2 border-surface-900 bg-slate-500"
+                  />
+                )}
               </div>
               {lbRank && (
                 <button
@@ -383,7 +430,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
               </button>
             ) : (
               <>
-                {profile.accepting_trades && !isBlockedByMe && !blockedBetweenQuery.data && !eitherTradeBanned && (
+                {profile.accepting_trades && !isBlockedByMe && !isBlockedByThem && !eitherTradeBanned && (
                   <button
                     type="button"
                     onClick={() => startTradeWith(profile.id)}
@@ -395,7 +442,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                 )}
                 <button
                   type="button"
-                  disabled={Boolean(existingFriend) || isBlockedByMe || sendFriend.isPending}
+                  disabled={Boolean(existingFriend) || isBlockedByMe || isBlockedByThem || sendFriend.isPending}
                   onClick={() => sendFriend.mutate(profile.id)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-surface-700 disabled:opacity-55"
                 >
@@ -433,6 +480,40 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
           </div>
         </div>
       </section>
+
+      {!isOwn && (isBlockedByThem || isBlockedByMe) && (
+        <section className="flex items-start gap-3 rounded-2xl border border-rose-500/45 bg-rose-950/35 px-4 py-3.5">
+          <Ban className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-extrabold text-rose-200">
+              {isBlockedByThem && isBlockedByMe
+                ? language === "de"
+                  ? "Gegenseitige Blockierung"
+                  : "Mutual Block Active"
+                : isBlockedByThem
+                  ? language === "de"
+                    ? "Dieser Spieler hat dich blockiert"
+                    : "This player has blocked you"
+                  : language === "de"
+                    ? "Du hast diesen Spieler blockiert"
+                    : "You have blocked this player"}
+            </p>
+            <p className="text-rose-200/80">
+              {isBlockedByThem && isBlockedByMe
+                ? language === "de"
+                  ? "Ihr habt euch gegenseitig blockiert. Tauschanfragen, Freundschaftsanfragen und Kopfgelder sind deaktiviert."
+                  : "You and this player have blocked each other. Trading, friend requests, and bounties between you are disabled."
+                : isBlockedByThem
+                  ? language === "de"
+                    ? "Du kannst keine Tausch- oder Freundschaftsanfragen senden und keine Kopfgelder dieses Spielers erfüllen. Du kannst diese Person bei Bedarf ebenfalls blockieren."
+                    : "You cannot send friend requests, trades, or fulfill their bounties. You can still block them using the Block button."
+                  : language === "de"
+                    ? "Tauschanfragen, Freundschaftsanfragen und Kopfgelder zwischen euch sind deaktiviert."
+                    : "Trading, friend requests, and bounties between you are disabled."}
+            </p>
+          </div>
+        </section>
+      )}
 
       {activeBans.length > 0 && (
         <section className="rounded-2xl border border-rose-500/40 bg-rose-950/25 p-4">
@@ -475,28 +556,34 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
         if (secKey === "favorites") {
           return (
             <section key="favorites" className="space-y-3">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">{t("profile.favorites")}</h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">{t("profile.favorites")}</h2>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {favorites.length} / 12
+                </span>
+              </div>
               {favorites.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-white/10 bg-surface-900/50 p-6 text-center text-xs text-slate-500">
                   {t("profile.noFavorites")}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-4 xl:grid-cols-6">
+                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-2">
                   {favorites.map((uc) => {
                     const card = catalog.cards.find((c) => c.id === uc.card_id);
                     const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
                     const finish = finishMap.get(uc.finish_id);
                     if (!card || !rarity || !finish) return null;
                     return (
-                      <CardFace
-                        key={uc.id}
-                        card={card}
-                        rarity={rarity}
-                        finish={finish}
-                        mintNumber={uc.mint_number}
-                        isFavorite
-                        onClick={() => setDetailCardId(card.id)}
-                      />
+                      <div key={uc.id} className="w-[215px] shrink-0">
+                        <CardFace
+                          card={card}
+                          rarity={rarity}
+                          finish={finish}
+                          mintNumber={uc.mint_number}
+                          isFavorite
+                          onClick={() => setDetailCardId(card.id)}
+                        />
+                      </div>
                     );
                   })}
                 </div>
@@ -593,7 +680,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                 {t("wishlist.title")}
               </h2>
               <span className="font-mono text-[11px] text-slate-400">
-                {(wishlistQuery.data ?? []).length} / 20
+                {(wishlistQuery.data ?? []).length} / 10
               </span>
             </div>
             {(wishlistQuery.data ?? []).length === 0 ? (

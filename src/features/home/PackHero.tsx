@@ -175,7 +175,7 @@ export function PackHero({
                 cy="64"
                 r={radius}
                 fill="none"
-                stroke={isFull ? "#34d399" : "#f59e0b"}
+                stroke={isFull ? "#34d399" : isBoosted ? "#34d399" : "#f59e0b"}
                 strokeWidth="8"
                 strokeLinecap="round"
                 strokeDasharray={circumference}
@@ -183,7 +183,7 @@ export function PackHero({
                 transform="rotate(-90 64 64)"
                 className="transition-[stroke-dashoffset] duration-700"
               />
-              {!isFull && <circle cx={dotX} cy={dotY} r="5" fill="#fb923c" />}
+              {!isFull && <circle cx={dotX} cy={dotY} r="5" fill={isBoosted ? "#6ee7b7" : "#fb923c"} />}
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
               <span className="max-w-[78px] text-[9px] font-bold uppercase leading-tight tracking-wide text-slate-400">
@@ -195,7 +195,7 @@ export function PackHero({
               {!isFull && isBoosted && (
                 <span className="mt-1 inline-flex items-center gap-0.5 font-mono text-[10px] font-black text-emerald-400">
                   <Zap className="h-2.5 w-2.5" />
-                  {speedMult}×
+                  {speedMult}× ({formatTimer(effectiveRegenSeconds)})
                 </span>
               )}
             </div>

@@ -78,7 +78,11 @@ export const CardFace = memo(function CardFace({
     >
       <div
         className={`relative flex h-full flex-col overflow-hidden rounded-[10px] ${
-          !isUndiscovered && border.isDivine ? "card-inner-divine" : "bg-[#17181f]"
+          !isUndiscovered && border.isDivine
+            ? "card-inner-divine"
+            : !isUndiscovered && border.isSecret
+              ? "card-inner-eclipse"
+              : "bg-[#17181f]"
         } ${
           compact ? "p-2.5" : "p-3"
         }`}
@@ -219,7 +223,7 @@ export const CardFace = memo(function CardFace({
 
         {!isUndiscovered && finishFx.topSheenClassName && (
           <div
-            className={`pointer-events-none absolute inset-0 z-30 rounded-[10px] ${finishFx.topSheenClassName}`}
+            className={`pointer-events-none absolute inset-0 z-[25] rounded-[10px] ${finishFx.topSheenClassName}`}
             style={finishFx.overlayStyle}
           />
         )}
@@ -329,7 +333,7 @@ export const CardFace = memo(function CardFace({
           </p>
         </div>
 
-        <div className="relative z-20 mt-auto flex min-h-[28px] items-center justify-between gap-2 pt-2">
+        <div className="relative z-[35] mt-auto flex min-h-[28px] items-center justify-between gap-2 pt-2">
           <div className="flex min-w-0 items-center gap-1.5">
             {isBommelFinish && (
               <img
@@ -387,7 +391,7 @@ export const CardFace = memo(function CardFace({
                     onToggleFavorite();
                   }}
                   title={isFavorite ? t("collection.unpinFavorite") : t("collection.pinFavorite")}
-                  className={`flex h-7 w-7 items-center justify-center rounded-full border transition ${
+                  className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors ${
                     isFavorite
                       ? "border-amber-400/80 bg-black/80 text-amber-400 opacity-100 shadow-sm"
                       : alwaysShowFavorite

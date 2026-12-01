@@ -1,4 +1,4 @@
-import type { DiscordWebhookConfig, LiveEventAccent, LiveEventRecord } from "@/types/domain";
+import type { AutoEventConfig, DiscordWebhookConfig, LiveEventAccent, LiveEventRecord } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const liveEventService = {
@@ -25,6 +25,8 @@ export const liveEventService = {
     bommel_multiplier: number;
     dismantle_multiplier: number;
     pack_regen_multiplier: number;
+    boost_rarity_id?: string | null;
+    boost_rarity_multiplier?: number;
     starts_at: string;
     ends_at: string;
     is_active: boolean;
@@ -43,6 +45,9 @@ export const liveEventService = {
       p_starts_at: input.starts_at,
       p_ends_at: input.ends_at,
       p_is_active: input.is_active,
+      p_boost_rarity_id: input.boost_rarity_id ?? null,
+      p_boost_rarity_multiplier: input.boost_rarity_multiplier ?? 1,
+      p_is_auto: false,
     });
     if (error) throw new Error(error.message);
     return String(data);
@@ -65,6 +70,8 @@ export const liveEventService = {
     min_rarity_sort: number;
     include_first_discovery: boolean;
     include_bommel_finish: boolean;
+    include_live_events?: boolean;
+    events_webhook_url?: string;
   }): Promise<DiscordWebhookConfig> {
     const { data, error } = await getSupabaseClient().rpc("admin_save_discord_webhook_config", {
       p_webhook_url: input.webhook_url,
@@ -72,6 +79,8 @@ export const liveEventService = {
       p_min_rarity_sort: input.min_rarity_sort,
       p_include_first_discovery: input.include_first_discovery,
       p_include_bommel_finish: input.include_bommel_finish,
+      p_include_live_events: input.include_live_events ?? true,
+      p_events_webhook_url: input.events_webhook_url ?? "",
     });
     if (error) throw new Error(error.message);
     return data as unknown as DiscordWebhookConfig;
@@ -80,5 +89,40 @@ export const liveEventService = {
   async adminTestDiscordWebhook(): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_test_discord_webhook");
     if (error) throw new Error(error.message);
+  },
+
+  async getAutoEventStatus(): Promise<AutoEventConfig> {
+    const { data, error } = await getSupabaseClient().rpc("get_auto_event_status");
+    if (error) {
+      return {
+        enabled: false,
+        interval_hours: 6,
+        duration_minutes: 60,
+        next_trigger_at: null,
+        last_triggered_at: null,
+        last_event_id: null,
+      };
+    }
+    return data as unknown as AutoEventConfig;
+  },
+
+  async adminSaveAutoEventConfig(input: {
+    enabled: boolean;
+    interval_hours: number;
+    duration_minutes: number;
+  }): Promise<AutoEventConfig> {
+    const { data, error } = await getSupabaseClient().rpc("admin_save_auto_event_config", {
+      p_enabled: input.enabled,
+      p_interval_hours: input.interval_hours,
+      p_duration_minutes: input.duration_minutes,
+    });
+    if (error) throw new Error(error.message);
+    return data as unknown as AutoEventConfig;
+  },
+
+  async adminTriggerAutoEventNow(): Promise<AutoEventConfig> {
+    const { data, error } = await getSupabaseClient().rpc("admin_trigger_auto_event_now");
+    if (error) throw new Error(error.message);
+    return data as unknown as AutoEventConfig;
   },
 };

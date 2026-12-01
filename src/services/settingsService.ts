@@ -86,6 +86,24 @@ export const settingsService = {
     return (data?.length ?? 0) > 0;
   },
 
+  async getBlockStatus(
+    currentUserId: string,
+    targetUserId: string,
+  ): Promise<{ blockedByMe: boolean; blockedByThem: boolean }> {
+    if (currentUserId === targetUserId) return { blockedByMe: false, blockedByThem: false };
+    const { data, error } = await getSupabaseClient()
+      .from("user_blocks")
+      .select("blocker_id, blocked_id")
+      .or(
+        `and(blocker_id.eq.${currentUserId},blocked_id.eq.${targetUserId}),and(blocker_id.eq.${targetUserId},blocked_id.eq.${currentUserId})`,
+      );
+    if (error || !data) return { blockedByMe: false, blockedByThem: false };
+    return {
+      blockedByMe: data.some((r) => r.blocker_id === currentUserId && r.blocked_id === targetUserId),
+      blockedByThem: data.some((r) => r.blocker_id === targetUserId && r.blocked_id === currentUserId),
+    };
+  },
+
   async blockUser(blockerId: string, blockedId: string): Promise<void> {
     const { error } = await getSupabaseClient()
       .from("user_blocks")

@@ -7,6 +7,7 @@ export type CardBorderEffectOption =
   | "default"
   | "lightning"
   | "rainbow_animated"
+  | "solar_eclipse"
   | "gradient_vertical"
   | "metallic_shine"
   | "neon_pulse"
@@ -35,6 +36,7 @@ export const CARD_BORDER_EFFECT_OPTIONS: Array<{
   { value: "gradient_vertical", labelEn: "Vertical Gradient", labelDe: "Vertikaler Verlauf", usesPrimary: true, usesSecondary: true },
   { value: "metallic_shine", labelEn: "Metallic Shine", labelDe: "Metallischer Glanz", usesPrimary: true, usesSecondary: true },
   { value: "rainbow_animated", labelEn: "Rainbow Animated", labelDe: "Regenbogen animiert", usesPrimary: false, usesSecondary: false },
+  { value: "solar_eclipse", labelEn: "Solar Eclipse", labelDe: "Sonnenfinsternis", usesPrimary: false, usesSecondary: false },
   { value: "solid", labelEn: "Solid Color", labelDe: "Einfarbig", usesPrimary: true, usesSecondary: false },
 ];
 
@@ -63,6 +65,7 @@ export function extractCardCustomStyle(card?: CardRecord): CardCustomStyle | nul
     rawEffect === "default" ||
     rawEffect === "lightning" ||
     rawEffect === "rainbow_animated" ||
+    rawEffect === "solar_eclipse" ||
     rawEffect === "gradient_vertical" ||
     rawEffect === "metallic_shine" ||
     rawEffect === "neon_pulse" ||
@@ -87,6 +90,7 @@ export interface RarityBorderPresentation {
   badgeStyle: CSSProperties;
   isLightning?: boolean;
   isDivine?: boolean;
+  isSecret?: boolean;
   lightningPrimary?: string;
   lightningSecondary?: string;
   innerFxClassName?: string;
@@ -109,17 +113,34 @@ export function resolveRarityBorder(rarity: RarityRecord, card?: CardRecord): Ra
   const effectiveType =
     custom?.effectType && custom.effectType !== "default"
       ? custom.effectType
-      : rarity.border_effect_type;
+      : rarity.is_secret && rarity.border_effect_type === "rainbow_animated"
+        ? "solar_eclipse"
+        : rarity.border_effect_type;
+
+  if (effectiveType === "solar_eclipse") {
+    return {
+      className: "bg-border-eclipse",
+      style: {},
+      badgeStyle: {
+        background: custom?.badgeBg ?? "linear-gradient(135deg, #07050c 0%, #190d30 55%, #06040a 100%)",
+        color: custom?.badgeText ?? "#e9d5ff",
+        border: custom?.badgeText ? `1px solid ${custom.badgeText}88` : "1px solid rgba(192, 132, 252, 0.55)",
+        boxShadow: custom?.badgeBg ? `0 0 10px ${custom.badgeBg}80` : "0 0 10px rgba(139, 92, 246, 0.45)",
+      },
+      isSecret: true,
+      innerFxClassName: "border-eclipse-inner-fx",
+    };
+  }
 
   if (effectiveType === "rainbow_animated") {
     return {
       className: "bg-border-rainbow",
       style: {},
       badgeStyle: {
-        background: "linear-gradient(135deg, #2d1d08 0%, #45290d 50%, #2b1438 100%)",
-        color: "#fef08a",
-        border: "1px solid rgba(253, 224, 71, 0.7)",
-        boxShadow: "0 0 12px rgba(251, 191, 36, 0.45)",
+        background: custom?.badgeBg ?? "linear-gradient(135deg, #2d1d08 0%, #45290d 50%, #2b1438 100%)",
+        color: custom?.badgeText ?? "#fef08a",
+        border: custom?.badgeText ? `1px solid ${custom.badgeText}99` : "1px solid rgba(253, 224, 71, 0.7)",
+        boxShadow: custom?.badgeBg ? `0 0 12px ${custom.badgeBg}80` : "0 0 12px rgba(251, 191, 36, 0.45)",
       },
       isDivine: true,
       innerFxClassName: "border-divine-inner-fx",

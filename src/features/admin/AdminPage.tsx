@@ -28,6 +28,7 @@ import { CardStudioSection } from "./CardStudioSection";
 import { DebugSection } from "./DebugSection";
 import { EconomyDashboardSection } from "./EconomyDashboardSection";
 import { EventsAndWebhookSection } from "./EventsAndWebhookSection";
+import { HelperCatalogBrowser } from "./HelperCatalogBrowser";
 import { LogsCodesReportsSection } from "./LogsCodesReportsSection";
 import { RarityFinishManager } from "./RarityFinishManager";
 import { TradeInspectorSection } from "./TradeInspectorSection";
@@ -58,12 +59,16 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
   const pendingRequestCount = (requestsQuery.data ?? []).filter((r) => r.status === "pending").length;
 
   if (isHelperOnly) {
-    const helperSection = section === "economy" ? "economy" : "requests";
-    const helperTabs: Array<{ id: "requests" | "economy"; label: string; badge?: number }> = [
+    const helperSection = section === "economy" || section === "catalog" ? section : "requests";
+    const helperTabs: Array<{ id: "requests" | "catalog" | "economy"; label: string; badge?: number }> = [
       {
         id: "requests",
         label: language === "de" ? "Kartenvorschläge" : "Card Requests",
         badge: pendingRequestCount > 0 ? pendingRequestCount : undefined,
+      },
+      {
+        id: "catalog",
+        label: language === "de" ? "Karten-Suche" : "Card Lookup",
       },
       { id: "economy", label: t("admin.tabEconomy") },
     ];
@@ -103,6 +108,8 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
 
         {helperSection === "requests" ? (
           <CardRequestsSection catalog={catalog} isAdmin={false} currentUserId={profile.id} />
+        ) : helperSection === "catalog" ? (
+          <HelperCatalogBrowser catalog={catalog} />
         ) : (
           <EconomyDashboardSection catalog={catalog} isAdmin={false} />
         )}
@@ -205,7 +212,7 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
             </button>
 
             {moreOpen && (
-              <div className="absolute right-0 z-50 mt-2 w-60 rounded-2xl border border-white/10 bg-[#181920] p-1.5 shadow-2xl">
+              <div className="absolute left-0 z-50 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/10 bg-[#181920] p-1.5 shadow-2xl sm:left-auto sm:right-0">
                 <p className="px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                   {language === "de" ? "Selten genutzte Tools" : "Utility & Rarely Used"}
                 </p>
@@ -276,7 +283,7 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
       {section === "trades" && <TradeInspectorSection catalog={catalog} />}
       {section === "economy" && <EconomyDashboardSection catalog={catalog} isAdmin />}
       {section === "logs" && <LogsCodesReportsSection />}
-      {section === "debug" && <DebugSection profile={profile} />}
+      {section === "debug" && <DebugSection profile={profile} catalog={catalog} />}
     </div>
   );
 }

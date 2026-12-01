@@ -1,4 +1,7 @@
+import { useEffect, useRef, useState } from "react";
+import { Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { RarityFilterPill } from "@/components/common/RarityFilterPills";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot } from "@/types/domain";
 
@@ -12,16 +15,47 @@ export interface IndexFilterState {
 
 interface IndexFiltersProps {
   catalog: CatalogSnapshot;
+  isAdmin?: boolean;
   state: IndexFilterState;
   onChange: (patch: Partial<IndexFilterState>) => void;
 }
 
-export function IndexFilters({ catalog, state, onChange }: IndexFiltersProps) {
+export function IndexFilters({ catalog, isAdmin = false, state, onChange }: IndexFiltersProps) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
+  const debugSimulateUndiscoveredSecret = useUiStore((s) => s.debugSimulateUndiscoveredSecret);
 
+  const effectiveAdminView = isAdmin && !debugSimulateUndiscoveredSecret;
   const sortedFinishes = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order);
-  const displayRarities = [...catalog.rarities].sort((a, b) => b.sort_order - a.sort_order);
+  const discoveredSecretRarityIds = new Set(
+    catalog.cards
+      .filter((c) => !c.is_hidden && c.first_discovered_at !== null)
+      .map((c) => c.rarity_id),
+  );
+  const displayRarities = [...catalog.rarities]
+    .filter((r) => effectiveAdminView || (!r.is_secret || (!debugSimulateUndiscoveredSecret && discoveredSecretRarityIds.has(r.id))))
+    .sort((a, b) => b.sort_order - a.sort_order);
+
+  const hasHiddenSecretRarity = catalog.rarities.some(
+    (r) => r.is_secret && !displayRarities.some((d) => d.id === r.id),
+  );
+  const showUndiscoveredTeaser =
+    (isAdmin && debugSimulateUndiscoveredSecret && catalog.rarities.some((r) => r.is_secret)) ||
+    (!effectiveAdminView && Boolean(catalog.hasUndiscoveredSecret) && hasHiddenSecretRarity);
+
+  const prevTeaserRef = useRef<boolean>(showUndiscoveredTeaser);
+  const [justUnlockedSecret, setJustUnlockedSecret] = useState(false);
+
+  useEffect(() => {
+    const hasSecretBadgeNow = displayRarities.some((r) => r.is_secret);
+    if (prevTeaserRef.current && !showUndiscoveredTeaser && hasSecretBadgeNow) {
+      setJustUnlockedSecret(true);
+      const timer = window.setTimeout(() => setJustUnlockedSecret(false), 4500);
+      prevTeaserRef.current = showUndiscoveredTeaser;
+      return () => window.clearTimeout(timer);
+    }
+    prevTeaserRef.current = showUndiscoveredTeaser;
+  }, [showUndiscoveredTeaser, displayRarities]);
 
   const toggleRarity = (id: string) => {
     const next = state.selectedRarities.includes(id)
@@ -89,27 +123,37 @@ export function IndexFilters({ catalog, state, onChange }: IndexFiltersProps) {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {displayRarities.map((r) => {
-          const checked = state.selectedRarities.includes(r.id);
-          return (
-            <label
-              key={r.id}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 transition ${
-                checked
-                  ? "border-amber-400/60 bg-amber-500/15 text-white"
-                  : "border-white/10 bg-surface-950/70 text-slate-300 hover:border-white/20"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={() => toggleRarity(r.id)}
-                className="h-3.5 w-3.5 accent-amber-500"
-              />
-              <span className="font-medium">{language === "de" ? r.name_de : r.name_en}</span>
-            </label>
-          );
-        })}
+        {displayRarities.map((r) => (
+          <RarityFilterPill
+            key={r.id}
+            rarity={r}
+            checked={state.selectedRarities.includes(r.id)}
+            language={language}
+            highlight={Boolean(r.is_secret && justUnlockedSecret)}
+            onToggle={() => toggleRarity(r.id)}
+          />
+        ))}
+
+        {showUndiscoveredTeaser && (
+          <div
+            title={
+              language === "de"
+                ? "Unentdeckte Seltenheit — wird global freigeschaltet, sobald jemand sie zuerst zieht"
+                : "Undiscovered Rarity — unlocks globally the moment anyone pulls it"
+            }
+            className="relative inline-flex cursor-not-allowed items-center gap-1.5 overflow-hidden rounded-lg border border-purple-500/45 bg-[#09060e] px-3 py-1.5 font-mono text-xs font-black tracking-[0.2em] text-purple-200/80 shadow-[0_0_14px_rgba(168,85,247,0.28)]"
+          >
+            <span
+              className="pointer-events-none absolute inset-0 animate-pulse opacity-30"
+              style={{
+                background:
+                  "repeating-linear-gradient(0deg, rgba(192,132,252,0.16) 0px, rgba(192,132,252,0.16) 1px, transparent 1px, transparent 3px)",
+              }}
+            />
+            <Lock className="relative z-10 h-3 w-3 animate-pulse text-purple-300" />
+            <span className="relative z-10">???</span>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -1,3 +1,20 @@
+@property --eclipse-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes eclipse-corona-spin {
+  0% { --eclipse-angle: 0deg; }
+  100% { --eclipse-angle: 360deg; }
+}
+
+@keyframes eclipse-oil-flow {
+  0% { background-position: 0% 20%; }
+  50% { background-position: 100% 80%; }
+  100% { background-position: 0% 20%; }
+}
+
 @keyframes rainbow-flow {
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
@@ -153,12 +170,83 @@
 }
 
 @keyframes glitch-flash {
-  0%, 84%, 100% { transform: translate3d(0, 0, 0); opacity: 0.45; }
-  87% { transform: translate3d(-2px, 1px, 0); opacity: 0.85; }
-  90% { transform: translate3d(2px, -1px, 0); opacity: 0.7; }
-  93% { transform: translate3d(-1px, 0, 0); opacity: 0.92; }
-  96% { transform: translate3d(1px, 1px, 0); opacity: 0.55; }
-  98% { transform: translate3d(-1px, -1px, 0); opacity: 0.8; }
+  0%, 84%, 100% { opacity: 0.45; }
+  87% { opacity: 0.88; }
+  90% { opacity: 0.68; }
+  93% { opacity: 0.94; }
+  96% { opacity: 0.56; }
+  98% { opacity: 0.82; }
+}
+
+.bg-border-eclipse {
+  position: relative;
+  background: radial-gradient(circle at 50% 50%, #090612 0%, #050308 70%, #030205 100%);
+  box-shadow:
+    0 0 10px rgba(139, 92, 246, 0.52),
+    0 0 22px rgba(88, 28, 135, 0.34),
+    inset 0 0 5px rgba(216, 180, 254, 0.24);
+}
+
+.bg-border-eclipse::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--eclipse-angle, 0deg),
+    rgba(168, 85, 247, 0.12) 0deg,
+    rgba(192, 132, 252, 0.92) 48deg,
+    rgba(99, 102, 241, 0.38) 95deg,
+    rgba(124, 58, 237, 0.14) 170deg,
+    rgba(216, 180, 254, 0.88) 225deg,
+    rgba(139, 92, 246, 0.3) 295deg,
+    rgba(168, 85, 247, 0.12) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: eclipse-corona-spin 14s linear infinite;
+}
+
+.card-inner-eclipse {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(139, 92, 246, 0.12), transparent 55%),
+    radial-gradient(ellipse at 50% 100%, rgba(76, 29, 149, 0.14), transparent 58%),
+    linear-gradient(180deg, #09070f 0%, #050408 52%, #07050c 100%);
+}
+
+.border-eclipse-inner-fx {
+  overflow: hidden;
+  border-radius: inherit;
+  clip-path: inset(0 round 10px);
+  box-shadow:
+    inset 0 0 18px rgba(139, 92, 246, 0.22),
+    inset 0 0 4px rgba(216, 180, 254, 0.18);
+}
+
+.border-eclipse-inner-fx::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    125deg,
+    rgba(6, 4, 12, 0.95) 0%,
+    rgba(46, 16, 101, 0.52) 18%,
+    rgba(12, 42, 68, 0.45) 34%,
+    rgba(10, 6, 18, 0.92) 50%,
+    rgba(74, 20, 96, 0.48) 66%,
+    rgba(15, 52, 67, 0.42) 82%,
+    rgba(6, 4, 12, 0.95) 100%
+  );
+  background-size: 280% 280%;
+  mix-blend-mode: color-dodge;
+  opacity: 0.72;
+  will-change: background-position;
+  animation: eclipse-oil-flow 14s ease-in-out infinite;
 }
 
 .bg-border-rainbow {
@@ -326,10 +414,7 @@
 .finish-holo-overlay::before {
   content: "";
   position: absolute;
-  top: -90px;
-  bottom: -90px;
-  left: -220px;
-  right: -220px;
+  inset: -140%;
   background: repeating-linear-gradient(
     90deg,
     rgba(34, 197, 94, 0.9) 0px,
@@ -355,10 +440,7 @@
 .finish-holo-top-sheen::before {
   content: "";
   position: absolute;
-  top: -90px;
-  bottom: -90px;
-  left: -220px;
-  right: -220px;
+  inset: -140%;
   background: repeating-linear-gradient(
     90deg,
     rgba(34, 197, 94, 0.16) 0px,
@@ -386,10 +468,7 @@
 .finish-glitch-overlay::before {
   content: "";
   position: absolute;
-  top: -90px;
-  bottom: -90px;
-  left: -220px;
-  right: -220px;
+  inset: -140%;
   background: repeating-linear-gradient(
     90deg,
     color-mix(in srgb, var(--glitch-primary) 86%, transparent) 0px,
@@ -405,7 +484,7 @@
 .finish-glitch-overlay::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -6px;
   background-image: repeating-linear-gradient(
     0deg,
     rgba(255, 255, 255, 0.14) 0px,
@@ -418,7 +497,6 @@
 .finish-glitch-top-sheen {
   overflow: hidden;
   border-radius: inherit;
-  clip-path: inset(0 round 10px);
   mix-blend-mode: screen;
   animation: glitch-flash 2.2s steps(2) infinite;
 }
@@ -426,15 +504,12 @@
 .finish-glitch-top-sheen::before {
   content: "";
   position: absolute;
-  top: -90px;
-  bottom: -90px;
-  left: -220px;
-  right: -220px;
+  inset: -140%;
   background: repeating-linear-gradient(
     90deg,
     transparent 0px,
     color-mix(in srgb, var(--glitch-primary) 42%, transparent) 85px,
-    rgba(255, 255, 255, 0.22) 130px,
+    rgba(255, 255, 255, 0.08) 130px,
     color-mix(in srgb, var(--glitch-secondary) 44%, transparent) 175px,
     transparent 260px,
     transparent 360px
@@ -446,7 +521,7 @@
 .finish-glitch-top-sheen::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -6px;
   background-image: repeating-linear-gradient(
     0deg,
     rgba(0, 240, 255, 0.12) 0px,

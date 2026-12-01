@@ -26,11 +26,270 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.2.1",
+    date: "2026-12-01",
+    title: {
+      en: "Trading Overhaul, Mobile Push Alerts, Profiles & Bugfixes",
+      de: "Handels-Update, Mobile Push-Alerts, Profile & Bugfixes",
+    },
+    summary: {
+      en: "Trade with BommelCoins, colored trade rarity breakdowns, mobile push notifications, image cropping for card requests, reworked Settings & Bug Reports, Wishlist drop boosts, and a big batch of visual, mobile, and stability fixes.",
+      de: "Tauschen mit BommelCoins, farbige Seltenheits-Übersicht im Handel, mobile Push-Benachrichtigungen, Bildzuschnitt für Kartenvorschläge, überarbeitete Einstellungen & Bug-Meldungen, Wunschlisten-Boost sowie viele Grafik-, Mobil- und Stabilitätsfixes.",
+    },
+    changes: [
+      {
+        tag: "feature",
+        text: {
+          en: "Color-coded card counts per rarity, Holo/Bommel tier, and BommelCoins available in trade views.",
+          de: "Farbige Kartenanzahl pro Seltenheit, Holo-/Bommel-Stufe und BommelCoins verfügbar direkt im Tausch.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Card Request Image Cropper: crop snippets when requesting a card with auto-formatting and one-click revert to the original image.",
+          de: "Bildzuschnitt bei Kartenvorschlägen: Schneide Bilder beim Vorschlagen zu (inkl. Auto-Formatierung und Zurücksetzen auf das Original).",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Mobile Push Notifications: alerts for full packs (10/10), live events, and optional rare pulls.",
+          de: "Mobile Push-Benachrichtigungen: Hinweise auf dem Handy für volle Packs (10/10), Live Events und optionale seltene Pulls.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Optional taskbar badge showing your available pack count.",
+          de: "Optionale Anzeige deiner verfügbaren Packs direkt auf dem Desktop-Taskleisten-Icon.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Scheduled event countdowns, rarity-specific boost events, and live Discord notifications.",
+          de: "Geplante Event-Countdowns, Boosts für einzelne Seltenheiten und Discord-Meldungen.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Added 🏳️‍🌈 as a reaction for Community Rare Pulls.",
+          de: "🏳️‍🌈 steht jetzt als Reaktion bei den Community Rare Pulls bereit.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Reworked Settings: organized Settings into category tabs with Banner & Colors integrated into Profile & Appearance.",
+          de: "Überarbeitete Einstellungen: Kategorie-Tabs mit integriertem Banner & Farben unter Profil & Aussehen.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Page Width Option: choose between Small, Normal, and Large menu/page width in Settings.",
+          de: "Menü- & Seitenbreite: Wähle in den Einstellungen zwischen Schmal, Normal und Breit.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Rarity filter pills in Index and Collection are color-coded with subtle effects and a mysterious ??? slot in Index.",
+          de: "Filter in Index und Sammlung sind farbig mit dezenten Effekten sowie einem geheimnisvollen ???-Slot im Index.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Profile online indicators now show Desktop, Mobile, or both.",
+          de: "Profil-Status-Icons zeigen an, ob jemand am Desktop, Mobil oder auf beiden aktiv ist.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Profile Favorites Cap: Favorite cards on profiles are capped at 12 and scroll horizontally.",
+          de: "Favoriten-Limit im Profil: Profil-Favoriten sind auf 12 Karten begrenzt und nach rechts scrollbar.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Notifications now show the sender's name and open directly into that trade.",
+          de: "Benachrichtigungen zeigen nun den Absender an und öffnen beim Klick direkt den jeweiligen Tausch.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Keep Open Trade Window: clicking back to Trading keeps your active trade view open.",
+          de: "Offenen Tausch behalten: Beim Zurückwechseln in den Handel bleibt dein aktueller Tausch geöffnet.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Hover-Expand Trade Dock: hovering over selected cards while editing a trade expands the dock (toggleable in Settings).",
+          de: "Tausch-Kartenbox per Hover vergrößern: Klappt beim Bearbeiten per Hover auf (in den Einstellungen umschaltbar).",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Trade Accept Confirmation: added a confirmation prompt before accepting a trade (toggleable in Settings).",
+          de: "Tausch-Bestätigung: Sicherheitsabfrage vor dem Annehmen eines Tauschs (in den Einstellungen umschaltbar).",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Trade point differences are rounded to whole numbers.",
+          de: "Punkt-Differenzen im Handel werden auf ganze Zahlen gerundet.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Reworked Bug Report Menu: cleaner tabbed bug submission with categories and report status tracking.",
+          de: "Überarbeitetes Bug-Menü: Übersichtliche Tabs mit Kategorien und Status-Verlauf deiner Meldungen.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Fast Mobile Card Loading: card images now load noticeably faster and more reliably on mobile.",
+          de: "Schnelleres Laden auf Mobilgeräten: Kartenbilder laden auf dem Handy deutlich schneller und zuverlässiger.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Database Optimizations: optimized history & storage limits across profiles, trades, and community feeds.",
+          de: "Datenbank-Optimierungen: Verlaufsdaten und Speicherlimits für Handel, Profile und Feeds optimiert.",
+        },
+      },
+      {
+        tag: "balance",
+        text: {
+          en: "Wishlist capped at 10 cards with a subtle luck boost toward wishlisted cards of the pulled rarity.",
+          de: "Wunschliste auf 10 Karten begrenzt mit leichtem Glücksboost innerhalb der gezogenen Seltenheit bei Wunschkarten.",
+        },
+      },
+      {
+        tag: "balance",
+        text: {
+          en: "Reduced repeat drops of the exact same card across your next 3 packs.",
+          de: "Weniger direkte Wiederholungen derselben Karte in den nächsten 3 Packs.",
+        },
+      },
+      {
+        tag: "balance",
+        text: {
+          en: "Raised the maximum cards per trade from 20 to 25.",
+          de: "Kartenlimit pro Tausch von 20 auf 25 erhöht.",
+        },
+      },
+      {
+        tag: "balance",
+        text: {
+          en: "Rare pulls from opened packs now announce to Community Rare Pulls once you close the pack.",
+          de: "Seltene Pack-Pulls werden erst nach dem Schließen des Packs in den Community Rare Pulls angekündigt.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed scrolling inside menus and modals on Linux desktop (.AppImage).",
+          de: "Scrolling in Menüs und Fenstern unter Linux-Desktop (.AppImage) behoben.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed Bommel and Holo card border jitter, black corner artifacts, and diagonal line reflections.",
+          de: "Flimmern, schwarze Ecken und schräge Reflexionslinien bei Bommel- und Holo-Karten behoben.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed the TopNav pack counter and Pack Speed timer bar not updating immediately on pack regen or Live Event changes.",
+          de: "Pack-Zähler oben rechts sowie Pack-Speed-Leiste aktualisieren sich jetzt sofort bei neuen Packs oder Events.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed Community Rare Pulls feed height on the Home page to fill the full panel.",
+          de: "Höhe des Community Rare Pulls-Felds auf der Startseite füllt nun das ganze Panel.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed missing cards in Fusion for large collections.",
+          de: "Fehlende Karten in der Fusion bei großen Sammlungen behoben.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed image upload permission error when submitting a Card Request.",
+          de: "Upload-Berechtigungsfehler beim Vorschlagen einer Karte behoben.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed a crash when switching between player profiles and tabs.",
+          de: "Absturz beim Wechseln zwischen Spielerprofilen und Tabs behoben.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed blocked player profile view so blocked users can still view the profile with a clear block banner.",
+          de: "Blockierte Spieler können Profile nun weiterhin mit einem klaren Block-Hinweis öffnen.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed truncated button text in the player dropdown menu.",
+          de: "Abgeschnittenen Text im Spieler-Dropdown-Menü behoben.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed Daily Streak modal height and scrolling on mobile.",
+          de: "Tägliche-Serie-Menü auf dem Handy scrollbar und passend skaliert gemacht.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed mobile Index layout so rarity, owned counts, and owners fit cleanly without horizontal scrolling.",
+          de: "Index-Ansicht auf dem Handy korrigiert, damit Seltenheit, Besitz und Besitzer ohne Seitwärts-Scrollen sichtbar sind.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Updated the Android mobile app icon.",
+          de: "Android App-Icon aktualisiert.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.2.0",
     date: "2026-11-30",
     title: {
-      en: "Android Support, Card Fusion, Quests, Bounties & Live Events",
-      de: "Android-App, Karten-Fusion, Quests, Kopfgeld & Live Events",
+      en: "Android Support, Card Fusion, Quests, Bounties and more",
+      de: "Android-App, Karten-Fusion, Quests, Kopfgeld und mehr",
     },
     summary: {
       en: "Android mobile support, Card Fusion, rotating Daily & Weekly Quests, Bounty Board, Live Events, Wishlist Auto-Match, Card Locking, Auto-Dismantle, and a big wave of quality-of-life & performance upgrades.",
@@ -103,8 +362,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "improvement",
         text: {
-          en: "Mint numbers & trade history: Mint # badges are now visible across your collection and trades.",
-          de: "Mint-Nummern & Tausch-Verlauf: Mint-#-Abzeichen werden jetzt in Sammlung und Handel angezeigt.",
+          en: "Mint # badges are now visible across your collection and trades.",
+          de: "Mint-#-Abzeichen werden jetzt in Sammlung und Handel angezeigt.",
         },
       },
       {
@@ -117,8 +376,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       {
         tag: "improvement",
         text: {
-          en: "Profiles & customization: equipable badges next to usernames, Rarest Cards and Recently Pulled sections, customizable profile section order, and Homepage section toggles.",
-          de: "Profile & Anpassung: Ausrüstbare Abzeichen neben Spielernamen, neue Bereiche für Seltenste & Zuletzt gezogene Karten, anpassbare Profil-Reihenfolge und Startseiten-Einstellungen.",
+          en: "Equipable badges next to usernames, customizable profile section order and Homepage section toggles.",
+          de: "Ausrüstbare Abzeichen neben Spielernamen, anpassbare Profil-Reihenfolge und Startseiten-Einstellungen.",
         },
       },
       {
@@ -155,8 +414,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     version: "1.1.3",
     date: "2026-11-29",
     title: {
-      en: "Account-Linked Sources, Bommel Finish Icon & Helper Tools",
-      de: "Account-Quellen, Bommel-Finish-Icon & Helfer-Tools",
+      en: "Account-Linked Sources, Bommel Finish Icon",
+      de: "Account-Quellen, Bommel-Finish-Icon",
     },
     summary: {
       en: "New app & Bommel finish icons.",

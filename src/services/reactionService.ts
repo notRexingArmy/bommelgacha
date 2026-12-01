@@ -18,6 +18,7 @@ export const RARE_PULL_EMOJIS = [
   "🗣️",
   "🐟",
   "🗿",
+  "🏳️‍🌈",
 ] as const;
 
 export const reactionService = {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, CheckSquare, Edit3, Link2, Save, Search, Square, Trash2, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, CheckSquare, Edit3, LayoutGrid, Link2, List, Save, Search, Square, Trash2, Upload, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import {
@@ -81,6 +81,8 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [visualHashesVersion, setVisualHashesVersion] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [rarityFilter, setRarityFilter] = useState<string>("__all__");
+  const [manageView, setManageView] = useState<"grid" | "list">("grid");
   const [sourceGroupFilter, setSourceGroupFilter] = useState<string>("__all__");
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
   const [bulkPublisherValue, setBulkPublisherValue] = useState<string>("__keep__");
@@ -319,6 +321,17 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   });
 
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+  const sortedRarities = useMemo(
+    () => [...catalog.rarities].sort((a, b) => a.sort_order - b.sort_order),
+    [catalog.rarities],
+  );
+  const rarityCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of catalog.cards) {
+      map.set(c.rarity_id, (map.get(c.rarity_id) ?? 0) + 1);
+    }
+    return map;
+  }, [catalog.cards]);
 
   const sourceGroups = useMemo(() => {
     const map = new Map<string, { key: string; label: string; count: number; unlinkedCount: number }>();
@@ -368,28 +381,31 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
 
   const filteredCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return catalog.cards.filter((c) => {
-      const pub = c.source_user_id ? catalog.sourceUsers?.[c.source_user_id] ?? "" : "";
-      const effSource = ((c.source_label ?? "").trim() || pub.trim()).toLowerCase();
-      if (sourceGroupFilter === "__unlinked__" && c.source_user_id) return false;
-      if (sourceGroupFilter === "__none__" && effSource !== "") return false;
-      if (
-        sourceGroupFilter !== "__all__" &&
-        sourceGroupFilter !== "__unlinked__" &&
-        sourceGroupFilter !== "__none__" &&
-        effSource !== sourceGroupFilter
-      ) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        String(c.rank).includes(q) ||
-        (c.source_label ?? "").toLowerCase().includes(q) ||
-        pub.toLowerCase().includes(q)
-      );
-    });
-  }, [catalog.cards, catalog.sourceUsers, searchQuery, sourceGroupFilter]);
+    return catalog.cards
+      .filter((c) => {
+        if (rarityFilter !== "__all__" && c.rarity_id !== rarityFilter) return false;
+        const pub = c.source_user_id ? catalog.sourceUsers?.[c.source_user_id] ?? "" : "";
+        const effSource = ((c.source_label ?? "").trim() || pub.trim()).toLowerCase();
+        if (sourceGroupFilter === "__unlinked__" && c.source_user_id) return false;
+        if (sourceGroupFilter === "__none__" && effSource !== "") return false;
+        if (
+          sourceGroupFilter !== "__all__" &&
+          sourceGroupFilter !== "__unlinked__" &&
+          sourceGroupFilter !== "__none__" &&
+          effSource !== sourceGroupFilter
+        ) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          c.name.toLowerCase().includes(q) ||
+          String(c.rank).includes(q) ||
+          (c.source_label ?? "").toLowerCase().includes(q) ||
+          pub.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.rank - b.rank);
+  }, [catalog.cards, catalog.sourceUsers, rarityFilter, searchQuery, sourceGroupFilter]);
 
   const toggleCardSelected = (id: string) => {
     setSelectedCardIds((prev) => {
@@ -689,28 +705,46 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
                     onChange={(e) => setUseCustomBadgeColors(e.target.checked)}
                     className="accent-amber-500"
                   />
-                  <span>{language === "de" ? "Eigene Badge-Farben" : "Custom Badge Colors"}</span>
+                  <span>
+                    {language === "de"
+                      ? "Sonderausgabe-Tag-Farbe anpassen (oben rechts)"
+                      : "Custom Special Edition / Rarity Tag Color (Top Right)"}
+                  </span>
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseCustomBadgeColors(true);
+                    setCustomBadgeBg("#11131a");
+                    setCustomBadgeText(borderColor);
+                  }}
+                  className="rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20"
+                >
+                  {language === "de" ? "An Primärfarbe anpassen" : "Match Primary Color"}
+                </button>
 
                 {useCustomBadgeColors && (
                   <>
                     <label className="flex items-center gap-2 text-slate-400">
-                      <span>{language === "de" ? "Hintergrund" : "Badge Bg"}</span>
+                      <span>{language === "de" ? "Tag-Hintergrund" : "Tag Bg"}</span>
                       <input
                         type="color"
                         value={customBadgeBg}
                         onChange={(e) => setCustomBadgeBg(e.target.value)}
                         className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
                       />
+                      <span className="font-mono text-[10px] uppercase text-slate-300">{customBadgeBg}</span>
                     </label>
                     <label className="flex items-center gap-2 text-slate-400">
-                      <span>{language === "de" ? "Text" : "Badge Text"}</span>
+                      <span>{language === "de" ? "Tag-Text" : "Tag Text"}</span>
                       <input
                         type="color"
                         value={customBadgeText}
                         onChange={(e) => setCustomBadgeText(e.target.value)}
                         className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
                       />
+                      <span className="font-mono text-[10px] uppercase text-slate-300">{customBadgeText}</span>
                     </label>
                   </>
                 )}
@@ -1002,15 +1036,79 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
                   : "Fix Ranks by Rarity"}
             </button>
           </div>
-          <div className="relative min-w-[240px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by name, #rank, or source..."
-              className="w-full rounded-lg border border-white/10 bg-surface-950 py-1.5 pl-8 pr-3 text-white"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by name, #rank, or source..."
+                className="w-full rounded-lg border border-white/10 bg-surface-950 py-1.5 pl-8 pr-3 text-white"
+              />
+            </div>
+            <div className="inline-flex rounded-lg border border-white/10 bg-surface-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => setManageView("grid")}
+                title={language === "de" ? "Raster-Ansicht" : "Grid View"}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                  manageView === "grid" ? "bg-amber-500 text-surface-950" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                {language === "de" ? "Raster" : "Grid"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setManageView("list")}
+                title={language === "de" ? "Listen-Ansicht" : "List View"}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                  manageView === "list" ? "bg-amber-500 text-surface-950" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+                {language === "de" ? "Liste" : "List"}
+              </button>
+            </div>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.07] bg-surface-950/70 p-2.5">
+          <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            {language === "de" ? "Seltenheit:" : "Rarity:"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRarityFilter("__all__")}
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+              rarityFilter === "__all__"
+                ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                : "border-white/10 bg-surface-900 text-slate-300 hover:text-white"
+            }`}
+          >
+            {language === "de" ? "Alle" : "All"} ({catalog.cards.length})
+          </button>
+          {sortedRarities.map((r) => {
+            const count = rarityCounts.get(r.id) ?? 0;
+            const cfg = (r.style_config ?? {}) as Record<string, unknown>;
+            const accentColor = String(cfg.color ?? cfg.badgeText ?? cfg.defaultColor ?? "#94a3b8");
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setRarityFilter((prev) => (prev === r.id ? "__all__" : r.id))}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                  rarityFilter === r.id
+                    ? "border-amber-400/60 bg-amber-500/15 text-white"
+                    : "border-white/10 bg-surface-900 text-slate-300 hover:text-white"
+                }`}
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: accentColor }} />
+                <span>{language === "de" ? r.name_de : r.name_en}</span>
+                <span className="font-mono text-[10px] text-slate-400">({count})</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="space-y-2 rounded-xl border border-white/[0.07] bg-surface-950/70 p-3">
@@ -1235,39 +1333,139 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
           </p>
         )}
 
-        <div className="bommel-scroll max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
+        <div
+          className={
+            manageView === "grid"
+              ? "bommel-scroll grid max-h-[540px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3"
+              : "bommel-scroll max-h-[480px] space-y-1.5 overflow-y-auto pr-1"
+          }
+        >
           {filteredCards.map((card) => {
             const rarity = rarityMap.get(card.rarity_id);
             const isDeleting = deleteTargetId === card.id;
             const isSelected = selectedCardIds.has(card.id);
             const publisherName = card.source_user_id ? catalog.sourceUsers?.[card.source_user_id] ?? null : null;
-            return (
-              <div
-                key={card.id}
-                className={`space-y-2 rounded-xl border px-3 py-2 transition ${
-                  isSelected
-                    ? "border-amber-400/55 bg-amber-500/10"
-                    : "border-white/[0.06] bg-surface-950/70"
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleCardSelected(card.id)}
-                      className="shrink-0 text-slate-400 hover:text-amber-300"
-                    >
+            const rarityCfg = (rarity?.style_config ?? {}) as Record<string, unknown>;
+            const rarityDot = String(rarityCfg.color ?? rarityCfg.badgeText ?? rarityCfg.defaultColor ?? "#94a3b8");
+
+            if (manageView === "grid") {
+              return (
+                <div
+                  key={card.id}
+                  onClick={() => toggleCardSelected(card.id)}
+                  className={`flex cursor-pointer flex-col justify-between gap-2 rounded-xl border p-2.5 transition ${
+                    isSelected
+                      ? "border-amber-400/70 bg-amber-500/10 ring-1 ring-amber-400/35"
+                      : "border-white/[0.07] bg-surface-950/75 hover:border-white/20 hover:bg-surface-900/70"
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-1 shrink-0 text-slate-400">
                       {isSelected ? (
                         <CheckSquare className="h-4 w-4 text-amber-400" />
                       ) : (
                         <Square className="h-4 w-4" />
                       )}
+                    </span>
+                    <StudioRowThumb card={card} />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] font-black text-amber-300">#{card.rank}</span>
+                        <span className="truncate font-bold text-white">{card.name}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {rarity && (
+                          <span className="inline-flex items-center gap-1 rounded bg-surface-800 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-200">
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: rarityDot }} />
+                            {language === "de" ? rarity.name_de : rarity.name_en}
+                          </span>
+                        )}
+                        {publisherName ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                            <Link2 className="h-2.5 w-2.5" />
+                            {publisherName}
+                          </span>
+                        ) : (
+                          <span className="rounded bg-surface-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                            {card.source_label || (language === "de" ? "Kein Account" : "Unlinked")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center justify-end gap-1.5 border-t border-white/[0.06] pt-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => loadCardForEdit(card)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-800 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-700"
+                    >
+                      <Edit3 className="h-3 w-3" /> Edit
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTargetId(isDeleting ? null : card.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/35 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/50"
+                    >
+                      <Trash2 className="h-3 w-3" /> Delete
+                    </button>
+                  </div>
+
+                  {isDeleting && (
+                    <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        value={deleteReason}
+                        onChange={(e) => setDeleteReason(e.target.value)}
+                        placeholder="Delete reason..."
+                        className="min-w-0 flex-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1.5 text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={deleteCardMutation.isPending}
+                        onClick={() =>
+                          deleteCardMutation.mutate({
+                            id: card.id,
+                            reason: deleteReason.trim() || "Admin removed card",
+                          })
+                        }
+                        className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1.5 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                      >
+                        Confirm
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={card.id}
+                onClick={() => toggleCardSelected(card.id)}
+                className={`cursor-pointer space-y-2 rounded-xl border px-3 py-2 transition ${
+                  isSelected
+                    ? "border-amber-400/55 bg-amber-500/10"
+                    : "border-white/[0.06] bg-surface-950/70 hover:border-white/15"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="shrink-0 text-slate-400">
+                      {isSelected ? (
+                        <CheckSquare className="h-4 w-4 text-amber-400" />
+                      ) : (
+                        <Square className="h-4 w-4" />
+                      )}
+                    </span>
                     <StudioRowThumb card={card} />
                     <span className="font-mono font-bold text-slate-400">#{card.rank}</span>
                     <span className="truncate font-bold text-white">{card.name}</span>
                     {rarity && (
-                      <span className="rounded bg-surface-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-300">
+                      <span className="inline-flex items-center gap-1 rounded bg-surface-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-300">
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: rarityDot }} />
                         {language === "de" ? rarity.name_de : rarity.name_en}
                       </span>
                     )}
@@ -1287,7 +1485,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       onClick={() => loadCardForEdit(card)}
@@ -1306,7 +1504,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
                 </div>
 
                 {isDeleting && (
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                     <input
                       value={deleteReason}
                       onChange={(e) => setDeleteReason(e.target.value)}

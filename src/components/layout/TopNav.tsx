@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Coins,
   Flame,
   Home,
@@ -17,22 +18,39 @@ import {
   Target,
   Trophy,
   Users,
+  Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canAccessWrapped } from "@/config/featureFlags";
+import { GAME_CONFIG } from "@/config/gameConfig";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { cardRequestService } from "@/services/cardRequestService";
 import { gachaService } from "@/services/gachaService";
+import { liveEventService } from "@/services/liveEventService";
+import { mobileNotificationService } from "@/services/mobileNotificationService";
 import { tradeService } from "@/services/tradeService";
-import { useUiStore, type NavTab } from "@/stores/uiStore";
+import { useToastStore } from "@/stores/toastStore";
+import { LAYOUT_WIDTH_CLASS, useUiStore, type NavTab } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
+import { isMobilePlatform } from "@/utils/platform";
 import { AvatarDropdown } from "./AvatarDropdown";
 import { NotificationBell } from "./NotificationBell";
 
 type NavGroupId = "cards" | "market" | "community";
 
+function formatShortCountdown(targetIso: string, nowMs: number): string {
+  const diffMs = Math.max(0, new Date(targetIso).getTime() - nowMs);
+  const totalMins = Math.ceil(diffMs / 60_000);
+  if (totalMins < 60) return `${Math.max(1, totalMins)}m`;
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+}
+
 export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSignedOut: () => void }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
   const activeTab = useUiStore((s) => s.activeTab);
   const viewingProfileId = useUiStore((s) => s.viewingProfileId);
   const viewingFriends = useUiStore((s) => s.viewingFriends);
@@ -45,6 +63,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
   const setQuestsModalOpen = useUiStore((s) => s.setQuestsModalOpen);
   const language = useUiStore((s) => s.language);
+  const layoutWidth = useUiStore((s) => s.layoutWidth);
   const goBack = useUiStore((s) => s.goBack);
   const goForward = useUiStore((s) => s.goForward);
 
@@ -79,8 +98,112 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   });
 
   const incomingTradeCount = incomingTradesQuery.data ?? 0;
-  const packsStored = packStatus.data?.packs_stored ?? profile.packs_stored;
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const seenEventIdsRef = useRef<Set<string> | null>(null);
+  const lastTriggerCheckRef = useRef<string | null>(null);
+
+  const liveEventsQuery = useQuery({
+    queryKey: ["live-events"],
+    queryFn: () => liveEventService.listActiveEvents(),
+    staleTime: 1000 * 30,
+  });
+
+  const autoEventQuery = useQuery({
+    queryKey: ["auto-event-status"],
+    queryFn: () => liveEventService.getAutoEventStatus(),
+    staleTime: 1000 * 30,
+  });
+
+  const activeLiveEvents = (liveEventsQuery.data ?? []).filter((ev) => new Date(ev.ends_at).getTime() > nowMs);
+  const currentLiveEvent = activeLiveEvents[0] ?? null;
+  const autoEventCfg = autoEventQuery.data;
+
+  const packSpeedMult = activeLiveEvents.reduce(
+    (max, ev) => Math.max(max, Number(ev.pack_regen_multiplier) || 1),
+    1,
+  );
+  const effectiveRegenSeconds = Math.max(10, Math.round(GAME_CONFIG.PACK_REGEN_SECONDS / packSpeedMult));
+  const baseStoredPacks = packStatus.data?.packs_stored ?? profile.packs_stored;
   const packCap = packStatus.data?.pack_cap ?? 10;
+  const lastRegenIso = packStatus.data?.last_pack_regen_at ?? profile.last_pack_regen_at;
+  const nextPackInSeconds = packStatus.data?.next_pack_in_seconds;
+
+  const elapsedSinceRegenSec = lastRegenIso
+    ? Math.max(0, Math.floor((nowMs - new Date(lastRegenIso).getTime()) / 1000))
+    : 0;
+  const optimisticGained = Math.floor(elapsedSinceRegenSec / effectiveRegenSeconds);
+  const packsStored =
+    baseStoredPacks >= packCap ? packCap : Math.min(packCap, baseStoredPacks + optimisticGained);
+
+  useEffect(() => {
+    if (baseStoredPacks >= packCap) return;
+    const waitSeconds =
+      typeof nextPackInSeconds === "number" && nextPackInSeconds > 0
+        ? Math.min(nextPackInSeconds, effectiveRegenSeconds)
+        : effectiveRegenSeconds;
+    const id = window.setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ["pack-status", profile.id] });
+    }, (waitSeconds + 1) * 1000);
+    return () => window.clearTimeout(id);
+  }, [baseStoredPacks, packCap, nextPackInSeconds, effectiveRegenSeconds, lastRegenIso, profile.id, queryClient]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const cfg = autoEventQuery.data;
+    if (!cfg) return;
+    if (cfg.triggered) {
+      void queryClient.invalidateQueries({ queryKey: ["live-events"] });
+    }
+    if (
+      cfg.enabled &&
+      cfg.next_trigger_at &&
+      new Date(cfg.next_trigger_at).getTime() <= nowMs &&
+      lastTriggerCheckRef.current !== cfg.next_trigger_at
+    ) {
+      lastTriggerCheckRef.current = cfg.next_trigger_at;
+      void queryClient.invalidateQueries({ queryKey: ["auto-event-status"] });
+    }
+  }, [autoEventQuery.data, nowMs, queryClient]);
+
+  useEffect(() => {
+    const list = liveEventsQuery.data;
+    if (!list) return;
+    if (seenEventIdsRef.current === null) {
+      seenEventIdsRef.current = new Set(list.map((ev) => ev.id));
+      return;
+    }
+    const newlyStarted = list.filter((ev) => !seenEventIdsRef.current!.has(ev.id));
+    for (const ev of list) {
+      seenEventIdsRef.current.add(ev.id);
+    }
+    if (newlyStarted.length > 0) {
+      const ev = newlyStarted[0];
+      const title = language === "de" ? ev.title_de : ev.title_en;
+      const desc = (language === "de" ? ev.description_de : ev.description_en) || title;
+      pushToast(
+        language === "de" ? `Live Event gestartet: ${title}` : `Live Event started: ${title}`,
+        "info",
+      );
+      if (isMobilePlatform()) {
+        if (useUiStore.getState().mobilePushEvents) {
+          void mobileNotificationService.sendMobileNotification({
+            title: language === "de" ? `Live Event: ${title}` : `Live Event: ${title}`,
+            body: desc,
+          });
+        }
+      } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try {
+          new Notification("Bommel Gacha — Live Event!", { body: title });
+        } catch {
+        }
+      }
+    }
+  }, [liveEventsQuery.data, language, pushToast]);
 
   const noOverlay = !viewingProfileId && !viewingFriends && !viewingSettings && !viewingUpdates;
   const isTabActive = (tab: NavTab) => noOverlay && activeTab === tab;
@@ -99,7 +222,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-white/[0.07] bg-[#101116]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-      <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-2 px-3 py-2 md:gap-4 md:px-6 md:py-2.5">
+      <div className={`mx-auto flex w-full ${LAYOUT_WIDTH_CLASS[layoutWidth]} items-center justify-between gap-2 px-3 py-2 md:gap-4 md:px-6 md:py-2.5`}>
         <div className="flex items-center gap-2 md:gap-4">
           <div className="flex items-center gap-1">
             <button
@@ -376,6 +499,37 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
         </div>
 
         <div className="flex items-center gap-1.5 md:gap-2">
+          {currentLiveEvent ? (
+            <button
+              type="button"
+              onClick={() => goTab("home")}
+              title={language === "de" ? currentLiveEvent.title_de : currentLiveEvent.title_en}
+              className="hidden h-8 items-center gap-1 rounded-full border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 text-[11px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/30 sm:inline-flex"
+            >
+              <Zap className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
+              <span className="font-mono">
+                LIVE · {formatShortCountdown(currentLiveEvent.ends_at, nowMs)}
+              </span>
+            </button>
+          ) : autoEventCfg?.enabled && autoEventCfg.next_trigger_at ? (
+            <button
+              type="button"
+              onClick={() => goTab("home")}
+              title={
+                language === "de"
+                  ? "Zeit bis zum nächsten automatischen Event"
+                  : "Time until next automatic event"
+              }
+              className="hidden h-8 items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/20 sm:inline-flex"
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+              <span className="font-mono">
+                {language === "de" ? "Event" : "Event"} ·{" "}
+                {formatShortCountdown(autoEventCfg.next_trigger_at, nowMs)}
+              </span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => goTab("shop")}

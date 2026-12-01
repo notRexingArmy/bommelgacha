@@ -19,6 +19,38 @@ CREATE POLICY admin_audit_logs_admin_read ON public.admin_audit_logs
 
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.admin_audit_logs; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+CREATE OR REPLACE FUNCTION public.prune_admin_audit_logs()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  DELETE FROM public.admin_audit_logs
+  WHERE id NOT IN (
+    SELECT id
+    FROM public.admin_audit_logs
+    ORDER BY created_at DESC, id DESC
+    LIMIT 25
+  );
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prune_admin_audit_logs ON public.admin_audit_logs;
+CREATE TRIGGER trg_prune_admin_audit_logs
+  AFTER INSERT ON public.admin_audit_logs
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION public.prune_admin_audit_logs();
+
+DELETE FROM public.admin_audit_logs
+WHERE id NOT IN (
+  SELECT id
+  FROM public.admin_audit_logs
+  ORDER BY created_at DESC, id DESC
+  LIMIT 25
+);
+
 CREATE OR REPLACE FUNCTION public.admin_approve_user(
   p_target_user_id UUID,
   p_status TEXT
@@ -26,13 +58,31 @@ CREATE OR REPLACE FUNCTION public.admin_approve_user(
 RETURNS VOID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, auth
 AS $$
 DECLARE
   v_admin UUID := public.assert_admin();
+  v_target public.profiles%ROWTYPE;
 BEGIN
   IF p_status NOT IN ('approved', 'rejected', 'pending') THEN
     RAISE EXCEPTION 'Invalid status';
+  END IF;
+
+  IF p_status = 'rejected' THEN
+    SELECT * INTO v_target FROM public.profiles WHERE id = p_target_user_id FOR UPDATE;
+    IF FOUND AND v_target.role <> 'admin' AND v_target.status <> 'approved' THEN
+      INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
+      VALUES (
+        v_admin,
+        'user_approval_rejected',
+        'profile',
+        p_target_user_id,
+        jsonb_build_object('username', v_target.username, 'discord_id', v_target.discord_id)
+      );
+      DELETE FROM public.profiles WHERE id = p_target_user_id;
+      DELETE FROM auth.users WHERE id = p_target_user_id;
+      RETURN;
+    END IF;
   END IF;
 
   UPDATE public.profiles
@@ -712,6 +762,22 @@ BEGIN
           WHEN p_payload ? 'profile_edit_banned_until' THEN (p_payload ->> 'profile_edit_banned_until')::TIMESTAMPTZ
           ELSE profile_edit_banned_until
         END,
+        card_request_banned_until = CASE
+          WHEN p_payload ? 'card_request_banned_until' THEN (p_payload ->> 'card_request_banned_until')::TIMESTAMPTZ
+          ELSE card_request_banned_until
+        END,
+        is_card_request_permanently_banned = CASE
+          WHEN p_payload ? 'is_card_request_permanently_banned' THEN COALESCE((p_payload ->> 'is_card_request_permanently_banned')::BOOLEAN, false)
+          ELSE is_card_request_permanently_banned
+        END,
+        bug_report_banned_until = CASE
+          WHEN p_payload ? 'bug_report_banned_until' THEN (p_payload ->> 'bug_report_banned_until')::TIMESTAMPTZ
+          ELSE bug_report_banned_until
+        END,
+        is_bug_report_permanently_banned = CASE
+          WHEN p_payload ? 'is_bug_report_permanently_banned' THEN COALESCE((p_payload ->> 'is_bug_report_permanently_banned')::BOOLEAN, false)
+          ELSE is_bug_report_permanently_banned
+        END,
         leaderboard_banned_until = CASE
           WHEN p_payload ? 'leaderboard_banned_until' THEN (p_payload ->> 'leaderboard_banned_until')::TIMESTAMPTZ
           ELSE leaderboard_banned_until
@@ -833,6 +899,18 @@ BEGIN
       updated_at = now()
   WHERE id = p_trade_id;
 
+  IF COALESCE(v_trade.sender_coins, 0) > 0 OR COALESCE(v_trade.receiver_coins, 0) > 0 THEN
+    UPDATE public.profiles
+    SET bommel_coins = GREATEST(0, bommel_coins + COALESCE(v_trade.sender_coins, 0) - COALESCE(v_trade.receiver_coins, 0)),
+        updated_at = now()
+    WHERE id = v_trade.sender_id;
+
+    UPDATE public.profiles
+    SET bommel_coins = GREATEST(0, bommel_coins + COALESCE(v_trade.receiver_coins, 0) - COALESCE(v_trade.sender_coins, 0)),
+        updated_at = now()
+    WHERE id = v_trade.receiver_id;
+  END IF;
+
   PERFORM public.recalculate_user_stats(v_trade.sender_id);
   PERFORM public.recalculate_user_stats(v_trade.receiver_id);
 
@@ -938,16 +1016,40 @@ AS $$
 DECLARE
   v_admin UUID := public.assert_admin();
 BEGIN
+  IF p_status NOT IN ('open', 'in_progress', 'resolved', 'closed', 'declined') THEN
+    RAISE EXCEPTION 'Invalid bug report status: %', p_status;
+  END IF;
+
   UPDATE public.bug_reports
   SET status = p_status,
       admin_note = NULLIF(trim(COALESCE(p_admin_note, '')), ''),
       updated_at = now()
   WHERE id = p_report_id;
 
+  DELETE FROM public.bug_reports
+  WHERE status IN ('resolved', 'closed', 'declined')
+    AND id NOT IN (
+      SELECT id
+      FROM public.bug_reports
+      WHERE status IN ('resolved', 'closed', 'declined')
+      ORDER BY updated_at DESC, created_at DESC, id DESC
+      LIMIT 10
+    );
+
   INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
   VALUES (v_admin, 'bug_report_updated', 'bug_report', p_report_id, jsonb_build_object('status', p_status));
 END;
 $$;
+
+DELETE FROM public.bug_reports
+WHERE status IN ('resolved', 'closed', 'declined')
+  AND id NOT IN (
+    SELECT id
+    FROM public.bug_reports
+    WHERE status IN ('resolved', 'closed', 'declined')
+    ORDER BY updated_at DESC, created_at DESC, id DESC
+    LIMIT 10
+  );
 
 CREATE OR REPLACE FUNCTION public.admin_revert_user_to_session(
   p_session_id UUID,
@@ -1546,3 +1648,130 @@ BEGIN
   );
 END;
 $$;
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS is_leaderboard_invisible BOOLEAN NOT NULL DEFAULT false;
+
+CREATE OR REPLACE FUNCTION public.admin_set_leaderboard_invisible(
+  p_target_user_id UUID,
+  p_hidden BOOLEAN
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_admin UUID := public.assert_admin();
+  v_hidden BOOLEAN := COALESCE(p_hidden, false);
+BEGIN
+  UPDATE public.profiles
+  SET is_leaderboard_invisible = v_hidden,
+      updated_at = now()
+  WHERE id = p_target_user_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Target user not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
+  VALUES (
+    v_admin,
+    'set_leaderboard_invisible',
+    'profile',
+    p_target_user_id,
+    jsonb_build_object('is_leaderboard_invisible', v_hidden)
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_set_leaderboard_invisible(UUID, BOOLEAN) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cleanup_expired_rejected_card_requests()
+RETURNS TEXT[]
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_paths TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+  PERFORM public.assert_helper_or_admin();
+
+  WITH expired AS (
+    SELECT cr.id, cr.image_path
+    FROM public.card_requests cr
+    WHERE cr.status = 'rejected'
+      AND cr.reviewed_at IS NOT NULL
+      AND cr.reviewed_at < now() - INTERVAL '7 days'
+      AND cr.image_path <> ''
+    FOR UPDATE SKIP LOCKED
+  ),
+  cleared AS (
+    UPDATE public.card_requests cr
+    SET image_path = '',
+        updated_at = now()
+    FROM expired e
+    WHERE cr.id = e.id
+    RETURNING e.image_path
+  ),
+  pruned_rejected AS (
+    DELETE FROM public.card_requests cr
+    WHERE cr.status = 'rejected'
+      AND cr.id NOT IN (
+        SELECT id
+        FROM public.card_requests
+        WHERE status = 'rejected'
+        ORDER BY COALESCE(reviewed_at, updated_at, created_at) DESC, id DESC
+        LIMIT 30
+      )
+    RETURNING cr.image_path
+  ),
+  pruned_approved AS (
+    DELETE FROM public.card_requests cr
+    WHERE cr.status = 'approved'
+      AND cr.id NOT IN (
+        SELECT id
+        FROM public.card_requests
+        WHERE status = 'approved'
+        ORDER BY COALESCE(reviewed_at, updated_at, created_at) DESC, id DESC
+        LIMIT 30
+      )
+  ),
+  candidate_paths AS (
+    SELECT image_path FROM cleared
+    UNION ALL
+    SELECT image_path FROM pruned_rejected WHERE image_path <> ''
+  )
+  SELECT COALESCE(array_agg(DISTINCT cp.image_path), ARRAY[]::TEXT[])
+  INTO v_paths
+  FROM candidate_paths cp
+  WHERE NOT EXISTS (
+    SELECT 1 FROM public.cards card WHERE card.image_path = cp.image_path
+  );
+
+  RETURN v_paths;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.cleanup_expired_rejected_card_requests() TO authenticated;
+
+DELETE FROM public.card_requests
+WHERE status = 'approved'
+  AND id NOT IN (
+    SELECT id
+    FROM public.card_requests
+    WHERE status = 'approved'
+    ORDER BY COALESCE(reviewed_at, updated_at, created_at) DESC, id DESC
+    LIMIT 30
+  );
+
+DELETE FROM public.card_requests
+WHERE status = 'rejected'
+  AND id NOT IN (
+    SELECT id
+    FROM public.card_requests
+    WHERE status = 'rejected'
+    ORDER BY COALESCE(reviewed_at, updated_at, created_at) DESC, id DESC
+    LIMIT 30
+  );

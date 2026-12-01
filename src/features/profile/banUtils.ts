@@ -1,7 +1,7 @@
 import type { ProfileRecord } from "@/types/domain";
 
 export interface ActiveBanInfo {
-  key: "game" | "leaderboard" | "trade" | "profile" | "card_request";
+  key: "game" | "leaderboard" | "trade" | "profile" | "card_request" | "bug_report";
   label: string;
   untilIso: string | null;
   isPermanent: boolean;
@@ -24,6 +24,13 @@ export function isCardRequestBanned(profile: ProfileRecord | null | undefined): 
   return Boolean(
     profile &&
       (profile.is_card_request_permanently_banned || isFutureTimestamp(profile.card_request_banned_until)),
+  );
+}
+
+export function isBugReportBanned(profile: ProfileRecord | null | undefined): boolean {
+  return Boolean(
+    profile &&
+      (profile.is_bug_report_permanently_banned || isFutureTimestamp(profile.bug_report_banned_until)),
   );
 }
 
@@ -117,6 +124,19 @@ export function getActiveProfileBans(profile: ProfileRecord): ActiveBanInfo[] {
       durationLabel: formatBanDuration(
         profile.card_request_banned_until ?? null,
         Boolean(profile.is_card_request_permanently_banned),
+      ),
+    });
+  }
+
+  if (isBugReportBanned(profile)) {
+    bans.push({
+      key: "bug_report",
+      label: "Bug Report Banned",
+      untilIso: profile.bug_report_banned_until ?? null,
+      isPermanent: Boolean(profile.is_bug_report_permanently_banned),
+      durationLabel: formatBanDuration(
+        profile.bug_report_banned_until ?? null,
+        Boolean(profile.is_bug_report_permanently_banned),
       ),
     });
   }

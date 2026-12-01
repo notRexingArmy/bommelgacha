@@ -75,13 +75,31 @@ export const cardRequestService = {
   async listAllRequests(): Promise<CardRequestWithRequester[]> {
     void this.cleanupExpiredRejectedImages();
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase
-      .from("card_requests")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(300);
-    if (error) throw error;
-    const rows = data ?? [];
+    const [pendingRes, approvedRes, rejectedRes] = await Promise.all([
+      supabase
+        .from("card_requests")
+        .select("*")
+        .eq("status", "pending")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("card_requests")
+        .select("*")
+        .eq("status", "approved")
+        .order("reviewed_at", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(30),
+      supabase
+        .from("card_requests")
+        .select("*")
+        .eq("status", "rejected")
+        .order("reviewed_at", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(30),
+    ]);
+    if (pendingRes.error) throw pendingRes.error;
+    if (approvedRes.error) throw approvedRes.error;
+    if (rejectedRes.error) throw rejectedRes.error;
+    const rows = [...(pendingRes.data ?? []), ...(approvedRes.data ?? []), ...(rejectedRes.data ?? [])];
     const requesterIds = Array.from(new Set(rows.map((r) => r.requester_id)));
     const profileMap = new Map<string, { username: string; avatar_url: string | null }>();
     if (requesterIds.length > 0) {

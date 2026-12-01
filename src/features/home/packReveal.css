@@ -115,3 +115,39 @@
 .animate-tension-glow {
   animation: tensionPulse 0.9s ease-in-out infinite;
 }
+
+@keyframes secretScreenShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  12% { transform: translate3d(-8px, 4px, 0) rotate(-0.6deg); }
+  25% { transform: translate3d(8px, -5px, 0) rotate(0.6deg); }
+  38% { transform: translate3d(-6px, -3px, 0) rotate(-0.4deg); }
+  52% { transform: translate3d(6px, 4px, 0) rotate(0.4deg); }
+  68% { transform: translate3d(-4px, 2px, 0) rotate(-0.2deg); }
+  84% { transform: translate3d(3px, -2px, 0) rotate(0.2deg); }
+}
+
+@keyframes secretFakeoutCrack {
+  0% { filter: brightness(1) invert(0) contrast(1); transform: scale(1); }
+  18% { filter: brightness(1.85) invert(0.92) contrast(1.4); transform: scale(1.04) skewX(-2deg); }
+  36% { filter: brightness(0.65) invert(0.25) contrast(1.6); transform: scale(0.98) skewX(2.5deg); }
+  56% { filter: brightness(2.2) invert(0.95) contrast(1.5); transform: scale(1.06) skewX(-1.5deg); }
+  78% { filter: brightness(1.35) invert(0.15) contrast(1.2); transform: scale(1.02); }
+  100% { filter: brightness(1) invert(0) contrast(1); transform: scale(1); }
+}
+
+@keyframes secretEclipsePulse {
+  0%, 100% { opacity: 0.45; box-shadow: 0 0 18px rgba(168, 85, 247, 0.35); }
+  50% { opacity: 1; box-shadow: 0 0 34px rgba(192, 132, 252, 0.78); }
+}
+
+.animate-secret-shake {
+  animation: secretScreenShake 480ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-secret-crack {
+  animation: secretFakeoutCrack 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-secret-eclipse-pulse {
+  animation: secretEclipsePulse 2.1s ease-in-out infinite;
+}

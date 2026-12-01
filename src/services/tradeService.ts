@@ -25,13 +25,26 @@ export const tradeService = {
 
   async listMyTrades(userId: string): Promise<TradeDetail[]> {
     const supabase = getSupabaseClient();
-    const { data: trades, error } = await supabase
-      .from("trades")
-      .select("*")
-      .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-      .order("updated_at", { ascending: false })
-      .limit(60);
-    if (error) throw error;
+    const [pendingRes, historyRes] = await Promise.all([
+      supabase
+        .from("trades")
+        .select("*")
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+        .eq("status", "pending")
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("trades")
+        .select("*")
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+        .neq("status", "pending")
+        .order("updated_at", { ascending: false })
+        .limit(10),
+    ]);
+    if (pendingRes.error) throw pendingRes.error;
+    if (historyRes.error) throw historyRes.error;
+    const trades = [...(pendingRes.data ?? []), ...(historyRes.data ?? [])].sort((a, b) =>
+      b.updated_at.localeCompare(a.updated_at),
+    );
     if (!trades.length) return [];
 
     const tradeIds = trades.map((t) => t.id);
@@ -87,6 +100,8 @@ export const tradeService = {
     receiverCardIds: string[],
     parentTradeId: string | null,
     idempotencyKey: string,
+    senderCoins = 0,
+    receiverCoins = 0,
   ): Promise<void> {
     const { error } = await getSupabaseClient().rpc("create_trade", {
       p_receiver_id: receiverId,
@@ -94,6 +109,8 @@ export const tradeService = {
       p_receiver_card_ids: receiverCardIds,
       p_parent_trade_id: parentTradeId,
       p_idempotency_key: idempotencyKey,
+      p_sender_coins: Math.max(0, Math.floor(senderCoins || 0)),
+      p_receiver_coins: Math.max(0, Math.floor(receiverCoins || 0)),
     });
     if (error) throw error;
   },

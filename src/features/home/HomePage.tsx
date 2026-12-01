@@ -29,7 +29,7 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
   const liveEventsQuery = useQuery({
     queryKey: ["live-events"],
     queryFn: () => liveEventService.listActiveEvents(),
-    staleTime: 1000 * 60 * 3,
+    staleTime: 1000 * 30,
   });
 
   const packRegenMultiplier = (liveEventsQuery.data ?? []).reduce(

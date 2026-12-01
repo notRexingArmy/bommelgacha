@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS public.quest_config (
   started_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.quest_config
+  ADD COLUMN IF NOT EXISTS reward_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
 CREATE TABLE IF NOT EXISTS public.quest_coin_baselines (
   user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
   baseline_day DATE NOT NULL,
@@ -74,6 +78,9 @@ CREATE TABLE IF NOT EXISTS public.live_events (
   bommel_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.00 CHECK (bommel_multiplier >= 1.00 AND bommel_multiplier <= 10.00),
   dismantle_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.00 CHECK (dismantle_multiplier >= 1.00 AND dismantle_multiplier <= 10.00),
   pack_regen_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.00 CHECK (pack_regen_multiplier >= 1.00 AND pack_regen_multiplier <= 10.00),
+  boost_rarity_id UUID REFERENCES public.rarities(id) ON DELETE SET NULL,
+  boost_rarity_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.00 CHECK (boost_rarity_multiplier >= 1.00 AND boost_rarity_multiplier <= 10.00),
+  is_auto_triggered BOOLEAN NOT NULL DEFAULT false,
   starts_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ends_at TIMESTAMPTZ NOT NULL,
   is_active BOOLEAN NOT NULL DEFAULT true,
@@ -81,6 +88,11 @@ CREATE TABLE IF NOT EXISTS public.live_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.live_events
+  ADD COLUMN IF NOT EXISTS boost_rarity_id UUID REFERENCES public.rarities(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS boost_rarity_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.00,
+  ADD COLUMN IF NOT EXISTS is_auto_triggered BOOLEAN NOT NULL DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS idx_live_events_active_window
   ON public.live_events(starts_at, ends_at)
@@ -108,12 +120,40 @@ CREATE TABLE IF NOT EXISTS public.discord_webhook_config (
   min_rarity_sort INTEGER NOT NULL DEFAULT 4,
   include_first_discovery BOOLEAN NOT NULL DEFAULT true,
   include_bommel_finish BOOLEAN NOT NULL DEFAULT true,
+  include_live_events BOOLEAN NOT NULL DEFAULT true,
+  events_webhook_url TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.discord_webhook_config
+  ADD COLUMN IF NOT EXISTS include_live_events BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS events_webhook_url TEXT NOT NULL DEFAULT '';
 
 INSERT INTO public.discord_webhook_config (id)
 VALUES (1)
 ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.auto_event_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled BOOLEAN NOT NULL DEFAULT false,
+  interval_hours INTEGER NOT NULL DEFAULT 6 CHECK (interval_hours BETWEEN 1 AND 168),
+  duration_minutes INTEGER NOT NULL DEFAULT 60 CHECK (duration_minutes BETWEEN 5 AND 1440),
+  next_trigger_at TIMESTAMPTZ,
+  last_triggered_at TIMESTAMPTZ,
+  last_event_id UUID REFERENCES public.live_events(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO public.auto_event_config (id)
+VALUES (1)
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE public.auto_event_config ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS auto_event_config_read ON public.auto_event_config;
+CREATE POLICY auto_event_config_read ON public.auto_event_config
+  FOR SELECT TO authenticated
+  USING ((SELECT public.is_approved_user()));
 
 ALTER TABLE public.discord_webhook_config ENABLE ROW LEVEL SECURITY;
 
@@ -223,6 +263,7 @@ AS $$
     SELECT
       id, title_de, title_en, description_de, description_en, accent_color,
       holo_multiplier, bommel_multiplier, dismantle_multiplier, pack_regen_multiplier,
+      boost_rarity_id, boost_rarity_multiplier, is_auto_triggered,
       starts_at, ends_at
     FROM public.live_events
     WHERE is_active = true
@@ -260,6 +301,344 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.admin_list_live_events() TO authenticated;
 
+CREATE OR REPLACE FUNCTION public.send_live_event_discord_webhook(p_event_id UUID)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_ev public.live_events%ROWTYPE;
+  v_cfg public.discord_webhook_config%ROWTYPE;
+  v_target_url TEXT;
+  v_rarity_name TEXT;
+  v_parts TEXT[] := ARRAY[]::TEXT[];
+  v_desc TEXT;
+  v_color INTEGER := 16098851;
+BEGIN
+  SELECT * INTO v_cfg FROM public.discord_webhook_config WHERE id = 1;
+  IF NOT FOUND OR NOT COALESCE(v_cfg.enabled, false) OR NOT COALESCE(v_cfg.include_live_events, true) THEN
+    RETURN;
+  END IF;
+
+  v_target_url := COALESCE(NULLIF(trim(COALESCE(v_cfg.events_webhook_url, '')), ''), trim(COALESCE(v_cfg.webhook_url, '')));
+  IF v_target_url = '' THEN
+    RETURN;
+  END IF;
+
+  SELECT * INTO v_ev FROM public.live_events WHERE id = p_event_id;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  IF v_ev.holo_multiplier > 1 THEN
+    v_parts := array_append(v_parts, trim(to_char(v_ev.holo_multiplier, 'FM999990.##')) || 'x Holo');
+  END IF;
+  IF v_ev.bommel_multiplier > 1 THEN
+    v_parts := array_append(v_parts, trim(to_char(v_ev.bommel_multiplier, 'FM999990.##')) || 'x Bommel');
+  END IF;
+  IF v_ev.dismantle_multiplier > 1 THEN
+    v_parts := array_append(v_parts, '+' || ROUND((v_ev.dismantle_multiplier - 1) * 100)::TEXT || '% Dismantle Coins');
+  END IF;
+  IF v_ev.pack_regen_multiplier > 1 THEN
+    v_parts := array_append(v_parts, trim(to_char(v_ev.pack_regen_multiplier, 'FM999990.##')) || 'x Pack Speed');
+  END IF;
+  IF v_ev.boost_rarity_id IS NOT NULL AND COALESCE(v_ev.boost_rarity_multiplier, 1) > 1 THEN
+    SELECT name_en INTO v_rarity_name FROM public.rarities WHERE id = v_ev.boost_rarity_id;
+    IF v_rarity_name IS NOT NULL THEN
+      v_parts := array_append(
+        v_parts,
+        trim(to_char(v_ev.boost_rarity_multiplier, 'FM999990.##')) || 'x ' || v_rarity_name || ' Drop Rate'
+      );
+    END IF;
+  END IF;
+
+  v_color := CASE v_ev.accent_color
+    WHEN 'fuchsia' THEN 14251446
+    WHEN 'cyan' THEN 2278350
+    WHEN 'emerald' THEN 1094529
+    WHEN 'rose' THEN 16007990
+    ELSE 16098851
+  END;
+
+  v_desc := COALESCE(NULLIF(trim(v_ev.description_en), ''), '')
+    || CASE WHEN array_length(v_parts, 1) IS NOT NULL THEN E'\n**Boosts:** ' || array_to_string(v_parts, ' · ') ELSE '' END
+    || E'\n**Ends:** <t:' || FLOOR(EXTRACT(EPOCH FROM v_ev.ends_at))::BIGINT::TEXT || ':R>';
+
+  BEGIN
+    PERFORM net.http_post(
+      url := v_target_url,
+      headers := '{"Content-Type":"application/json"}'::jsonb,
+      body := jsonb_build_object(
+        'username', 'Bommel Gacha',
+        'embeds', jsonb_build_array(
+          jsonb_build_object(
+            'title', CASE WHEN v_ev.is_auto_triggered THEN '⚡ AUTO LIVE EVENT: ' ELSE '🔥 LIVE EVENT: ' END || v_ev.title_en,
+            'description', trim(v_desc),
+            'color', v_color,
+            'timestamp', now()
+          )
+        )
+      )
+    );
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.trigger_random_auto_event(p_force BOOLEAN DEFAULT false)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_cfg public.auto_event_config%ROWTYPE;
+  v_now TIMESTAMPTZ := now();
+  v_ends TIMESTAMPTZ;
+  v_pick INTEGER;
+  v_rarity public.rarities%ROWTYPE;
+  v_title_de TEXT;
+  v_title_en TEXT;
+  v_desc_de TEXT;
+  v_desc_en TEXT;
+  v_accent TEXT := 'amber';
+  v_holo NUMERIC := 1.00;
+  v_bommel NUMERIC := 1.00;
+  v_dismantle NUMERIC := 1.00;
+  v_pack_regen NUMERIC := 1.00;
+  v_boost_rarity_id UUID := NULL;
+  v_boost_rarity_mult NUMERIC := 1.00;
+  v_event_id UUID;
+BEGIN
+  SELECT * INTO v_cfg
+  FROM public.auto_event_config
+  WHERE id = 1
+  FOR UPDATE SKIP LOCKED;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('triggered', false);
+  END IF;
+
+  IF NOT COALESCE(p_force, false) THEN
+    IF NOT v_cfg.enabled OR v_cfg.next_trigger_at IS NULL OR v_cfg.next_trigger_at > v_now THEN
+      RETURN jsonb_build_object(
+        'triggered', false,
+        'enabled', v_cfg.enabled,
+        'interval_hours', v_cfg.interval_hours,
+        'duration_minutes', v_cfg.duration_minutes,
+        'next_trigger_at', v_cfg.next_trigger_at,
+        'last_triggered_at', v_cfg.last_triggered_at,
+        'last_event_id', v_cfg.last_event_id
+      );
+    END IF;
+  END IF;
+
+  v_ends := v_now + make_interval(mins => v_cfg.duration_minutes);
+  v_pick := floor(random() * 5)::INTEGER;
+
+  IF v_pick = 4 THEN
+    SELECT * INTO v_rarity
+    FROM public.rarities
+    WHERE is_active = true
+      AND sort_order BETWEEN 3 AND 5
+    ORDER BY random()
+    LIMIT 1;
+    IF NOT FOUND THEN
+      v_pick := 0;
+    END IF;
+  END IF;
+
+  IF v_pick = 0 THEN
+    v_holo := 2.00;
+    v_accent := 'fuchsia';
+    v_title_de := '2× HOLO Event';
+    v_title_en := '2× HOLO Event';
+    v_desc_de := 'Doppelte Chance auf Holo-Karten für begrenzte Zeit!';
+    v_desc_en := 'Double chance to pull Holo cards for a limited time!';
+  ELSIF v_pick = 1 THEN
+    v_bommel := 2.00;
+    v_accent := 'cyan';
+    v_title_de := '2× BOMMEL Event';
+    v_title_en := '2× BOMMEL Event';
+    v_desc_de := 'Doppelte Chance auf Bommel-Karten!';
+    v_desc_en := 'Double chance to pull Bommel finish cards!';
+  ELSIF v_pick = 2 THEN
+    v_pack_regen := 2.00;
+    v_accent := 'amber';
+    v_title_de := '2× Pack-Geschwindigkeit';
+    v_title_en := '2× Pack Speed';
+    v_desc_de := 'Packs laden doppelt so schnell nach!';
+    v_desc_en := 'Packs regenerate twice as fast!';
+  ELSIF v_pick = 3 THEN
+    v_dismantle := 1.50;
+    v_accent := 'emerald';
+    v_title_de := '+50% Zerlege-Coins';
+    v_title_en := '+50% Dismantle Coins';
+    v_desc_de := 'Erhalte 50 % mehr Coins beim Zerlegen von Karten!';
+    v_desc_en := 'Earn 50% more coins from dismantling cards!';
+  ELSE
+    v_boost_rarity_id := v_rarity.id;
+    v_boost_rarity_mult := 2.00;
+    v_accent := 'rose';
+    v_title_de := '2× ' || v_rarity.name_de || ' Rate';
+    v_title_en := '2× ' || v_rarity.name_en || ' Rate';
+    v_desc_de := 'Doppelte Pull-Chance für ' || v_rarity.name_de || '!';
+    v_desc_en := 'Double drop rate for ' || v_rarity.name_en || ' cards!';
+  END IF;
+
+  INSERT INTO public.live_events (
+    title_de, title_en, description_de, description_en, accent_color,
+    holo_multiplier, bommel_multiplier, dismantle_multiplier, pack_regen_multiplier,
+    boost_rarity_id, boost_rarity_multiplier, is_auto_triggered,
+    starts_at, ends_at, is_active
+  )
+  VALUES (
+    v_title_de, v_title_en, v_desc_de, v_desc_en, v_accent,
+    v_holo, v_bommel, v_dismantle, v_pack_regen,
+    v_boost_rarity_id, v_boost_rarity_mult, true,
+    v_now, v_ends, true
+  )
+  RETURNING id INTO v_event_id;
+
+  UPDATE public.auto_event_config
+  SET last_triggered_at = v_now,
+      last_event_id = v_event_id,
+      next_trigger_at = CASE
+        WHEN enabled THEN v_now + make_interval(hours => interval_hours)
+        ELSE next_trigger_at
+      END,
+      updated_at = v_now
+  WHERE id = 1
+  RETURNING * INTO v_cfg;
+
+  PERFORM public.bump_catalog_version();
+  PERFORM public.send_live_event_discord_webhook(v_event_id);
+
+  RETURN jsonb_build_object(
+    'triggered', true,
+    'event_id', v_event_id,
+    'enabled', v_cfg.enabled,
+    'interval_hours', v_cfg.interval_hours,
+    'duration_minutes', v_cfg.duration_minutes,
+    'next_trigger_at', v_cfg.next_trigger_at,
+    'last_triggered_at', v_cfg.last_triggered_at,
+    'last_event_id', v_cfg.last_event_id
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_auto_event_status()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_cfg public.auto_event_config%ROWTYPE;
+BEGIN
+  IF NOT public.is_approved_user() THEN
+    RETURN jsonb_build_object('enabled', false, 'interval_hours', 6, 'duration_minutes', 60);
+  END IF;
+
+  SELECT * INTO v_cfg FROM public.auto_event_config WHERE id = 1;
+  IF FOUND AND v_cfg.enabled AND v_cfg.next_trigger_at IS NOT NULL AND v_cfg.next_trigger_at <= now() THEN
+    RETURN public.trigger_random_auto_event(false);
+  END IF;
+
+  RETURN jsonb_build_object(
+    'triggered', false,
+    'enabled', COALESCE(v_cfg.enabled, false),
+    'interval_hours', COALESCE(v_cfg.interval_hours, 6),
+    'duration_minutes', COALESCE(v_cfg.duration_minutes, 60),
+    'next_trigger_at', v_cfg.next_trigger_at,
+    'last_triggered_at', v_cfg.last_triggered_at,
+    'last_event_id', v_cfg.last_event_id
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_auto_event_status() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_save_auto_event_config(
+  p_enabled BOOLEAN,
+  p_interval_hours INTEGER,
+  p_duration_minutes INTEGER
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_admin UUID := public.assert_admin();
+  v_enabled BOOLEAN := COALESCE(p_enabled, false);
+  v_hours INTEGER := GREATEST(1, LEAST(168, COALESCE(p_interval_hours, 6)));
+  v_mins INTEGER := GREATEST(5, LEAST(1440, COALESCE(p_duration_minutes, 60)));
+  v_cur public.auto_event_config%ROWTYPE;
+  v_next TIMESTAMPTZ;
+BEGIN
+  SELECT * INTO v_cur FROM public.auto_event_config WHERE id = 1 FOR UPDATE;
+
+  IF v_enabled THEN
+    IF NOT COALESCE(v_cur.enabled, false)
+       OR v_cur.next_trigger_at IS NULL
+       OR v_cur.next_trigger_at <= now()
+       OR v_cur.interval_hours IS DISTINCT FROM v_hours THEN
+      v_next := now() + make_interval(hours => v_hours);
+    ELSE
+      v_next := v_cur.next_trigger_at;
+    END IF;
+  ELSE
+    v_next := NULL;
+  END IF;
+
+  UPDATE public.auto_event_config
+  SET enabled = v_enabled,
+      interval_hours = v_hours,
+      duration_minutes = v_mins,
+      next_trigger_at = v_next,
+      updated_at = now()
+  WHERE id = 1
+  RETURNING * INTO v_cur;
+
+  INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
+  VALUES (
+    v_admin,
+    'auto_event_config_updated',
+    'system_config',
+    NULL,
+    jsonb_build_object('enabled', v_cur.enabled, 'interval_hours', v_cur.interval_hours, 'duration_minutes', v_cur.duration_minutes)
+  );
+
+  RETURN row_to_json(v_cur)::jsonb;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_save_auto_event_config(BOOLEAN, INTEGER, INTEGER) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_trigger_auto_event_now()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_admin UUID := public.assert_admin();
+  v_res JSONB;
+BEGIN
+  v_res := public.trigger_random_auto_event(true);
+  INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
+  VALUES (v_admin, 'auto_event_triggered_manually', 'live_event', (v_res ->> 'event_id')::UUID, v_res);
+  RETURN v_res;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_trigger_auto_event_now() TO authenticated;
+
+DROP FUNCTION IF EXISTS public.admin_upsert_live_event(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, TIMESTAMPTZ, TIMESTAMPTZ, BOOLEAN);
+
 CREATE OR REPLACE FUNCTION public.admin_upsert_live_event(
   p_id UUID,
   p_title_de TEXT,
@@ -273,7 +652,10 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_live_event(
   p_pack_regen_multiplier NUMERIC,
   p_starts_at TIMESTAMPTZ,
   p_ends_at TIMESTAMPTZ,
-  p_is_active BOOLEAN
+  p_is_active BOOLEAN,
+  p_boost_rarity_id UUID DEFAULT NULL,
+  p_boost_rarity_multiplier NUMERIC DEFAULT 1.00,
+  p_is_auto BOOLEAN DEFAULT false
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -283,15 +665,29 @@ AS $$
 DECLARE
   v_admin UUID := public.assert_admin();
   v_id UUID;
+  v_boost_sort INTEGER;
+  v_boost_mult NUMERIC := 1.00;
 BEGIN
   IF p_ends_at <= p_starts_at THEN
     RAISE EXCEPTION 'End time must be after start time';
+  END IF;
+
+  IF p_boost_rarity_id IS NOT NULL THEN
+    SELECT sort_order INTO v_boost_sort FROM public.rarities WHERE id = p_boost_rarity_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Target boost rarity not found';
+    END IF;
+    IF COALESCE(p_is_auto, false) AND (v_boost_sort < 3 OR v_boost_sort > 5) THEN
+      RAISE EXCEPTION 'Auto-triggered events can only boost Thumbnails through Mythical rarities';
+    END IF;
+    v_boost_mult := GREATEST(1.0, LEAST(10.0, COALESCE(p_boost_rarity_multiplier, 1.0)));
   END IF;
 
   IF p_id IS NULL THEN
     INSERT INTO public.live_events (
       title_de, title_en, description_de, description_en, accent_color,
       holo_multiplier, bommel_multiplier, dismantle_multiplier, pack_regen_multiplier,
+      boost_rarity_id, boost_rarity_multiplier, is_auto_triggered,
       starts_at, ends_at, is_active, created_by
     )
     VALUES (
@@ -301,6 +697,7 @@ BEGIN
       GREATEST(1.0, LEAST(10.0, COALESCE(p_bommel_multiplier, 1.0))),
       GREATEST(1.0, LEAST(10.0, COALESCE(p_dismantle_multiplier, 1.0))),
       GREATEST(1.0, LEAST(10.0, COALESCE(p_pack_regen_multiplier, 1.0))),
+      p_boost_rarity_id, v_boost_mult, COALESCE(p_is_auto, false),
       p_starts_at, p_ends_at, COALESCE(p_is_active, true), v_admin
     )
     RETURNING id INTO v_id;
@@ -315,6 +712,9 @@ BEGIN
         bommel_multiplier = GREATEST(1.0, LEAST(10.0, COALESCE(p_bommel_multiplier, 1.0))),
         dismantle_multiplier = GREATEST(1.0, LEAST(10.0, COALESCE(p_dismantle_multiplier, 1.0))),
         pack_regen_multiplier = GREATEST(1.0, LEAST(10.0, COALESCE(p_pack_regen_multiplier, 1.0))),
+        boost_rarity_id = p_boost_rarity_id,
+        boost_rarity_multiplier = v_boost_mult,
+        is_auto_triggered = COALESCE(p_is_auto, is_auto_triggered),
         starts_at = p_starts_at,
         ends_at = p_ends_at,
         is_active = COALESCE(p_is_active, true),
@@ -325,6 +725,10 @@ BEGIN
 
   PERFORM public.bump_catalog_version();
 
+  IF p_id IS NULL AND COALESCE(p_is_active, true) AND p_starts_at <= now() AND p_ends_at > now() THEN
+    PERFORM public.send_live_event_discord_webhook(v_id);
+  END IF;
+
   INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
   VALUES (v_admin, 'live_event_upserted', 'live_event', v_id, jsonb_build_object('title_en', p_title_en));
 
@@ -332,7 +736,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.admin_upsert_live_event(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, TIMESTAMPTZ, TIMESTAMPTZ, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_upsert_live_event(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, TIMESTAMPTZ, TIMESTAMPTZ, BOOLEAN, UUID, NUMERIC, BOOLEAN) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.admin_delete_live_event(p_id UUID)
 RETURNS VOID
@@ -454,6 +858,19 @@ BEGIN
 END;
 $$;
 
+CREATE TABLE IF NOT EXISTS public.pending_pack_announcements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  feed_rows JSONB NOT NULL DEFAULT '[]'::jsonb,
+  webhook_embeds JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_pack_ann_user
+  ON public.pending_pack_announcements(user_id, created_at);
+
+ALTER TABLE public.pending_pack_announcements ENABLE ROW LEVEL SECURITY;
+
 CREATE OR REPLACE FUNCTION public.open_packs(
   p_pack_type_id UUID,
   p_pack_count INTEGER,
@@ -521,6 +938,18 @@ DECLARE
   v_wh_color INTEGER;
   v_wh_title TEXT;
   v_wh_desc TEXT;
+  v_prev_p1 UUID[] := ARRAY[]::UUID[];
+  v_prev_p2 UUID[] := ARRAY[]::UUID[];
+  v_prev_p3 UUID[] := ARRAY[]::UUID[];
+  v_recent_card_ids UUID[] := ARRAY[]::UUID[];
+  v_curr_pack_cards UUID[] := ARRAY[]::UUID[];
+  v_hist_row RECORD;
+  v_boost_map JSONB := '{}'::jsonb;
+  v_pending_feed_rows JSONB := '[]'::jsonb;
+  v_pending_ann_id UUID := NULL;
+  v_wishlist_card_ids UUID[] := ARRAY[]::UUID[];
+  v_wl_match_count INTEGER := 0;
+  v_wl_bonus NUMERIC := 0.0;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Unauthorized';
@@ -595,12 +1024,29 @@ BEGIN
     v_new_regen_at := v_lazy.last_pack_regen_at;
   END IF;
 
-  SELECT COALESCE(SUM(c.custom_drop_rate), 0) INTO v_fixed_total
+  SELECT COALESCE(jsonb_object_agg(rid::TEXT, m), '{}'::jsonb)
+  INTO v_boost_map
+  FROM (
+    SELECT le.boost_rarity_id AS rid, MAX(le.boost_rarity_multiplier) AS m
+    FROM public.live_events le
+    WHERE le.is_active = true
+      AND le.starts_at <= v_now
+      AND le.ends_at > v_now
+      AND le.boost_rarity_id IS NOT NULL
+      AND le.boost_rarity_multiplier > 1.0
+    GROUP BY le.boost_rarity_id
+  ) t;
+
+  SELECT COALESCE(SUM(
+    c.custom_drop_rate * COALESCE((v_boost_map ->> r.id::TEXT)::NUMERIC, 1.0)
+  ), 0) INTO v_fixed_total
   FROM public.cards c
   JOIN public.rarities r ON r.id = c.rarity_id AND r.is_active = true
   WHERE c.status = 'active' AND c.custom_drop_rate IS NOT NULL AND c.custom_drop_rate > 0;
 
-  SELECT COALESCE(SUM(r.drop_rate), 0) INTO v_total_rarity_weight
+  SELECT COALESCE(SUM(
+    r.drop_rate * COALESCE((v_boost_map ->> r.id::TEXT)::NUMERIC, 1.0)
+  ), 0) INTO v_total_rarity_weight
   FROM public.rarities r
   WHERE r.is_active = true
     AND r.drop_rate > 0
@@ -619,9 +1065,40 @@ BEGIN
   v_dry_no_epic := COALESCE(v_profile.dry_streak_no_epic, 0);
   v_dry_no_rare := COALESCE(v_profile.dry_streak_no_rare, 0);
 
+  SELECT COALESCE(array_agg(DISTINCT w.card_id), ARRAY[]::UUID[])
+  INTO v_wishlist_card_ids
+  FROM public.user_wishlists w
+  WHERE w.user_id = v_uid;
+
+  FOR v_hist_row IN
+    SELECT
+      row_number() OVER (ORDER BY ph.created_at DESC) AS rn,
+      ARRAY(
+        SELECT DISTINCT (elem ->> 'card_id')::UUID
+        FROM jsonb_array_elements(ph.pulled_cards) AS elem
+        WHERE (elem ->> 'card_id') IS NOT NULL
+      ) AS card_ids
+    FROM public.pack_history ph
+    WHERE ph.user_id = v_uid
+    ORDER BY ph.created_at DESC
+    LIMIT 3
+  LOOP
+    IF v_hist_row.rn = 1 THEN
+      v_prev_p1 := COALESCE(v_hist_row.card_ids, ARRAY[]::UUID[]);
+    ELSIF v_hist_row.rn = 2 THEN
+      v_prev_p2 := COALESCE(v_hist_row.card_ids, ARRAY[]::UUID[]);
+    ELSIF v_hist_row.rn = 3 THEN
+      v_prev_p3 := COALESCE(v_hist_row.card_ids, ARRAY[]::UUID[]);
+    END IF;
+  END LOOP;
+
   FOR v_pack_idx IN 1..p_pack_count LOOP
     v_pack_had_epic := false;
     v_pack_had_rare := false;
+    v_recent_card_ids := COALESCE(v_prev_p1, ARRAY[]::UUID[])
+      || COALESCE(v_prev_p2, ARRAY[]::UUID[])
+      || COALESCE(v_prev_p3, ARRAY[]::UUID[]);
+    v_curr_pack_cards := ARRAY[]::UUID[];
 
     FOR v_slot_idx IN 1..v_pack_type.cards_per_pack LOOP
       v_hit_fixed := false;
@@ -641,7 +1118,7 @@ BEGIN
           WHERE c.status = 'active' AND c.custom_drop_rate IS NOT NULL AND c.custom_drop_rate > 0
           ORDER BY c.rank ASC
         LOOP
-          v_acc := v_acc + v_card.custom_drop_rate;
+          v_acc := v_acc + (v_card.custom_drop_rate * COALESCE((v_boost_map ->> v_card.rarity_id::TEXT)::NUMERIC, 1.0));
           IF v_roll <= v_acc THEN
             v_hit_fixed := true;
             EXIT;
@@ -670,13 +1147,32 @@ BEGIN
             )
           ORDER BY r.sort_order ASC
         LOOP
-          v_acc := v_acc + v_rarity.drop_rate;
+          v_acc := v_acc + (v_rarity.drop_rate * COALESCE((v_boost_map ->> v_rarity.id::TEXT)::NUMERIC, 1.0));
           IF v_roll <= v_acc THEN
             EXIT;
           END IF;
         END LOOP;
 
-        SELECT COALESCE(SUM(COALESCE(c.custom_drop_weight, 1)), 0) INTO v_total_card_weight
+        SELECT COUNT(*)::INTEGER INTO v_wl_match_count
+        FROM public.cards c
+        WHERE c.rarity_id = v_rarity.id
+          AND c.status = 'active'
+          AND c.custom_drop_rate IS NULL
+          AND COALESCE(c.custom_drop_weight, 1) > 0
+          AND c.id = ANY(v_wishlist_card_ids);
+
+        v_wl_bonus := CASE
+          WHEN v_wl_match_count > 0 THEN 0.35 / v_wl_match_count::NUMERIC
+          ELSE 0.0
+        END;
+
+        SELECT COALESCE(SUM(
+          (
+            COALESCE(c.custom_drop_weight, 1)
+            + CASE WHEN c.id = ANY(v_wishlist_card_ids) THEN v_wl_bonus ELSE 0.0 END
+          )
+          * CASE WHEN c.id = ANY(v_recent_card_ids) THEN 0.35 ELSE 1.0 END
+        ), 0) INTO v_total_card_weight
         FROM public.cards c
         WHERE c.rarity_id = v_rarity.id
           AND c.status = 'active'
@@ -694,12 +1190,19 @@ BEGIN
             AND COALESCE(c.custom_drop_weight, 1) > 0
           ORDER BY c.rank ASC
         LOOP
-          v_acc := v_acc + COALESCE(v_card.custom_drop_weight, 1);
+          v_acc := v_acc + (
+            (
+              COALESCE(v_card.custom_drop_weight, 1)
+              + CASE WHEN v_card.id = ANY(v_wishlist_card_ids) THEN v_wl_bonus ELSE 0.0 END
+            )
+            * CASE WHEN v_card.id = ANY(v_recent_card_ids) THEN 0.35 ELSE 1.0 END
+          );
           IF v_roll <= v_acc THEN
             EXIT;
           END IF;
         END LOOP;
       END IF;
+      v_curr_pack_cards := array_append(v_curr_pack_cards, v_card.id);
 
       IF v_rarity.sort_order <= 6 THEN
         v_pack_had_epic := true;
@@ -776,27 +1279,36 @@ BEGIN
         END IF;
 
         IF COALESCE(v_rarity.is_secret, false)
-           AND NOT v_is_invisible
-           AND NOT v_unlimited_debug THEN
-          v_claimed_id := NULL;
-          UPDATE public.cards
-          SET first_discovered_by = v_uid,
-              first_discovered_at = v_now,
-              updated_at = v_now
-          WHERE id = v_card.id
-            AND first_discovered_at IS NULL
-          RETURNING id INTO v_claimed_id;
+           AND NOT v_is_invisible THEN
+          IF NOT v_unlimited_debug THEN
+            v_claimed_id := NULL;
+            UPDATE public.cards
+            SET first_discovered_by = v_uid,
+                first_discovered_at = v_now,
+                updated_at = v_now
+            WHERE id = v_card.id
+              AND first_discovered_at IS NULL
+            RETURNING id INTO v_claimed_id;
 
-          IF v_claimed_id IS NOT NULL THEN
+            IF v_claimed_id IS NOT NULL THEN
+              v_is_first_discovery := true;
+              v_any_first_discovery := true;
+            END IF;
+          ELSIF v_card.first_discovered_at IS NULL THEN
             v_is_first_discovery := true;
-            v_any_first_discovery := true;
           END IF;
         END IF;
 
         IF (v_is_first_discovery OR (v_rarity.triggers_announcement AND v_profile.announce_rare_pulls))
-           AND NOT v_is_invisible THEN
-          INSERT INTO public.rare_pulls_feed (user_id, card_id, finish_id, rarity_id, mint_number, is_first_discovery)
-          VALUES (v_uid, v_card.id, v_finish.id, v_rarity.id, v_mint_number, v_is_first_discovery);
+           AND NOT v_is_invisible
+           AND NOT v_unlimited_debug THEN
+          v_pending_feed_rows := v_pending_feed_rows || jsonb_build_object(
+            'card_id', v_card.id,
+            'finish_id', v_finish.id,
+            'rarity_id', v_rarity.id,
+            'mint_number', v_mint_number,
+            'is_first_discovery', v_is_first_discovery
+          );
           v_any_announced := true;
         END IF;
       END IF;
@@ -815,6 +1327,8 @@ BEGIN
       );
 
       IF v_wh_active
+         AND NOT v_unlimited_debug
+         AND NOT v_is_invisible
          AND jsonb_array_length(v_wh_embeds) < 10
          AND (
            (v_is_first_discovery AND v_wh_cfg.include_first_discovery)
@@ -883,6 +1397,10 @@ BEGIN
     ELSE
       v_dry_no_rare := v_dry_no_rare + 1;
     END IF;
+
+    v_prev_p3 := v_prev_p2;
+    v_prev_p2 := v_prev_p1;
+    v_prev_p1 := v_curr_pack_cards;
   END LOOP;
 
   UPDATE public.profiles
@@ -903,6 +1421,17 @@ BEGIN
   INSERT INTO public.pack_history (user_id, pack_type_id, pack_count, pulled_cards)
   VALUES (v_uid, v_pack_type.id, p_pack_count, v_pulled);
 
+  DELETE FROM public.pack_history
+  WHERE user_id = v_uid
+    AND created_at < now() - INTERVAL '14 days'
+    AND id NOT IN (
+      SELECT id
+      FROM public.pack_history
+      WHERE user_id = v_uid
+      ORDER BY created_at DESC, id DESC
+      LIMIT 3
+    );
+
   PERFORM public.recalculate_user_stats(v_uid);
   PERFORM public.evaluate_user_badges(v_uid);
 
@@ -912,6 +1441,17 @@ BEGIN
   FROM public.compute_lazy_packs(
     v_new_packs, v_new_regen_at, now(), v_cfg.pack_cap, v_cfg.pack_regen_seconds
   );
+
+  IF jsonb_array_length(v_pending_feed_rows) > 0
+     OR (v_wh_active AND jsonb_array_length(v_wh_embeds) > 0) THEN
+    INSERT INTO public.pending_pack_announcements (user_id, feed_rows, webhook_embeds)
+    VALUES (
+      v_uid,
+      v_pending_feed_rows,
+      CASE WHEN v_wh_active THEN v_wh_embeds ELSE '[]'::jsonb END
+    )
+    RETURNING id INTO v_pending_ann_id;
+  END IF;
 
   v_response := jsonb_build_object(
     'packs_stored', v_after.packs_stored,
@@ -923,30 +1463,88 @@ BEGIN
     'auto_dismantled_coins', v_auto_coins_total,
     'new_bommel_coins', v_new_coins,
     'announced', v_any_announced,
+    'pending_announcement_id', v_pending_ann_id,
     'stats', row_to_json(v_stats_row)
   );
 
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response)
   VALUES (p_idempotency_key, v_uid, 'open_packs', v_response);
 
-  IF v_wh_active AND jsonb_array_length(v_wh_embeds) > 0 THEN
-    BEGIN
-      PERFORM net.http_post(
-        url := v_wh_cfg.webhook_url,
-        headers := '{"Content-Type":"application/json"}'::jsonb,
-        body := jsonb_build_object(
-          'username', 'Bommel Gacha',
-          'embeds', v_wh_embeds
-        )
-      );
-    EXCEPTION WHEN OTHERS THEN
-      NULL;
-    END;
-  END IF;
-
   RETURN v_response;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION public.flush_pack_announcements(
+  p_announcement_id UUID DEFAULT NULL
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := (SELECT auth.uid());
+  v_row RECORD;
+  v_item JSONB;
+  v_inserted INTEGER := 0;
+  v_wh_cfg public.discord_webhook_config%ROWTYPE;
+BEGIN
+  IF v_uid IS NULL OR NOT public.is_approved_user() THEN
+    RAISE EXCEPTION 'Forbidden';
+  END IF;
+
+  SELECT * INTO v_wh_cfg FROM public.discord_webhook_config WHERE id = 1;
+
+  FOR v_row IN
+    DELETE FROM public.pending_pack_announcements
+    WHERE id IN (
+      SELECT id
+      FROM public.pending_pack_announcements
+      WHERE (user_id = v_uid AND (p_announcement_id IS NULL OR id = p_announcement_id))
+         OR created_at < now() - INTERVAL '90 seconds'
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING *
+  LOOP
+    FOR v_item IN SELECT value FROM jsonb_array_elements(COALESCE(v_row.feed_rows, '[]'::jsonb))
+    LOOP
+      INSERT INTO public.rare_pulls_feed (
+        user_id, card_id, finish_id, rarity_id, mint_number, is_first_discovery
+      )
+      VALUES (
+        v_row.user_id,
+        (v_item ->> 'card_id')::UUID,
+        (v_item ->> 'finish_id')::UUID,
+        (v_item ->> 'rarity_id')::UUID,
+        (v_item ->> 'mint_number')::INTEGER,
+        COALESCE((v_item ->> 'is_first_discovery')::BOOLEAN, false)
+      );
+      v_inserted := v_inserted + 1;
+    END LOOP;
+
+    IF v_wh_cfg.enabled
+       AND length(trim(COALESCE(v_wh_cfg.webhook_url, ''))) > 0
+       AND jsonb_array_length(COALESCE(v_row.webhook_embeds, '[]'::jsonb)) > 0 THEN
+      BEGIN
+        PERFORM net.http_post(
+          url := v_wh_cfg.webhook_url,
+          headers := '{"Content-Type":"application/json"}'::jsonb,
+          body := jsonb_build_object(
+            'username', 'Bommel Gacha',
+            'embeds', v_row.webhook_embeds
+          )
+        );
+      EXCEPTION WHEN OTHERS THEN
+        NULL;
+      END;
+    END IF;
+  END LOOP;
+
+  RETURN v_inserted;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.flush_pack_announcements(UUID) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.dismantle_card(
   p_user_card_id UUID,
@@ -1189,12 +1787,16 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.admin_get_discord_webhook_config() TO authenticated;
 
+DROP FUNCTION IF EXISTS public.admin_save_discord_webhook_config(TEXT, BOOLEAN, INTEGER, BOOLEAN, BOOLEAN);
+
 CREATE OR REPLACE FUNCTION public.admin_save_discord_webhook_config(
   p_webhook_url TEXT,
   p_enabled BOOLEAN,
   p_min_rarity_sort INTEGER,
   p_include_first_discovery BOOLEAN,
-  p_include_bommel_finish BOOLEAN
+  p_include_bommel_finish BOOLEAN,
+  p_include_live_events BOOLEAN DEFAULT true,
+  p_events_webhook_url TEXT DEFAULT ''
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1204,10 +1806,14 @@ AS $$
 DECLARE
   v_admin UUID := public.assert_admin();
   v_clean_url TEXT := trim(COALESCE(p_webhook_url, ''));
+  v_clean_events_url TEXT := trim(COALESCE(p_events_webhook_url, ''));
   v_cfg public.discord_webhook_config%ROWTYPE;
 BEGIN
   IF v_clean_url <> '' AND v_clean_url !~ '^https://(discord\.com|discordapp\.com|canary\.discord\.com|ptb\.discord\.com)/api/webhooks/' THEN
     RAISE EXCEPTION 'Invalid Discord webhook URL';
+  END IF;
+  IF v_clean_events_url <> '' AND v_clean_events_url !~ '^https://(discord\.com|discordapp\.com|canary\.discord\.com|ptb\.discord\.com)/api/webhooks/' THEN
+    RAISE EXCEPTION 'Invalid Discord Events webhook URL';
   END IF;
 
   UPDATE public.discord_webhook_config
@@ -1216,6 +1822,8 @@ BEGIN
       min_rarity_sort = GREATEST(0, LEAST(9, COALESCE(p_min_rarity_sort, 4))),
       include_first_discovery = COALESCE(p_include_first_discovery, true),
       include_bommel_finish = COALESCE(p_include_bommel_finish, true),
+      include_live_events = COALESCE(p_include_live_events, true),
+      events_webhook_url = v_clean_events_url,
       updated_at = now()
   WHERE id = 1
   RETURNING * INTO v_cfg;
@@ -1227,7 +1835,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.admin_save_discord_webhook_config(TEXT, BOOLEAN, INTEGER, BOOLEAN, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_save_discord_webhook_config(TEXT, BOOLEAN, INTEGER, BOOLEAN, BOOLEAN, BOOLEAN, TEXT) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.admin_test_discord_webhook()
 RETURNS VOID
@@ -1237,15 +1845,17 @@ SET search_path = public
 AS $$
 DECLARE
   v_cfg public.discord_webhook_config%ROWTYPE;
+  v_target_url TEXT;
 BEGIN
   PERFORM public.assert_admin();
   SELECT * INTO v_cfg FROM public.discord_webhook_config WHERE id = 1;
-  IF trim(COALESCE(v_cfg.webhook_url, '')) = '' THEN
+  v_target_url := COALESCE(NULLIF(trim(COALESCE(v_cfg.webhook_url, '')), ''), trim(COALESCE(v_cfg.events_webhook_url, '')));
+  IF v_target_url = '' THEN
     RAISE EXCEPTION 'Save a Discord webhook URL first';
   END IF;
 
   PERFORM net.http_post(
-    url := v_cfg.webhook_url,
+    url := v_target_url,
     headers := '{"Content-Type":"application/json"}'::jsonb,
     body := jsonb_build_object(
       'username', 'Bommel Gacha',
@@ -1372,6 +1982,7 @@ DECLARE
   v_w_fuse_thumb_plus INTEGER := 0;
   v_daily_keys TEXT[];
   v_weekly_keys TEXT[];
+  v_reward_overrides JSONB := '{}'::jsonb;
   v_claimed TEXT[];
   v_daily JSONB;
   v_weekly JSONB;
@@ -1381,7 +1992,10 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized';
   END IF;
 
-  SELECT started_at INTO v_quest_started_at FROM public.quest_config WHERE id = 1;
+  SELECT started_at, COALESCE(reward_overrides, '{}'::jsonb)
+  INTO v_quest_started_at, v_reward_overrides
+  FROM public.quest_config
+  WHERE id = 1;
   v_eff_day_start := GREATEST(v_day_start, COALESCE(v_quest_started_at, v_day_start));
   v_eff_week_start := GREATEST(v_week_start, COALESCE(v_quest_started_at, v_week_start));
 
@@ -1494,8 +2108,8 @@ BEGIN
       'title_en', d.title_en,
       'progress', d.progress,
       'target', d.target,
-      'reward_coins', d.reward_coins,
-      'reward_packs', d.reward_packs,
+      'reward_coins', GREATEST(0, COALESCE((v_reward_overrides -> d.key ->> 'coins')::INTEGER, d.reward_coins)),
+      'reward_packs', GREATEST(0, COALESCE((v_reward_overrides -> d.key ->> 'packs')::INTEGER, d.reward_packs)),
       'claimed', (v_daily_key || ':' || d.key) = ANY(v_claimed)
     )
     ORDER BY array_position(v_daily_keys, d.key)
@@ -1525,8 +2139,8 @@ BEGIN
       'title_en', w.title_en,
       'progress', w.progress,
       'target', w.target,
-      'reward_coins', w.reward_coins,
-      'reward_packs', w.reward_packs,
+      'reward_coins', GREATEST(0, COALESCE((v_reward_overrides -> w.key ->> 'coins')::INTEGER, w.reward_coins)),
+      'reward_packs', GREATEST(0, COALESCE((v_reward_overrides -> w.key ->> 'packs')::INTEGER, w.reward_packs)),
       'claimed', (v_weekly_key || ':' || w.key) = ANY(v_claimed)
     )
     ORDER BY array_position(v_weekly_keys, w.key)
@@ -2066,3 +2680,131 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.fulfill_bounty(UUID, UUID, UUID) TO authenticated;
+
+DELETE FROM public.pack_history
+WHERE created_at < now() - INTERVAL '14 days'
+  AND id NOT IN (
+    SELECT id
+    FROM (
+      SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC, id DESC) AS rn
+      FROM public.pack_history
+    ) ranked
+    WHERE ranked.rn <= 3
+  );
+
+CREATE OR REPLACE FUNCTION public.admin_get_quest_rewards()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_overrides JSONB := '{}'::jsonb;
+  v_rows JSONB := '[]'::jsonb;
+BEGIN
+  IF NOT public.is_admin_user() THEN
+    RAISE EXCEPTION 'Forbidden';
+  END IF;
+
+  SELECT COALESCE(reward_overrides, '{}'::jsonb)
+  INTO v_overrides
+  FROM public.quest_config
+  WHERE id = 1;
+
+  WITH quest_defs(sort_idx, period_type, key, title_de, title_en, default_coins, default_packs) AS (
+    VALUES
+      (1, 'daily', 'd_packs_3', 'Öffne 3 Packs', 'Open 3 Packs', 10, 0),
+      (2, 'daily', 'd_packs_6', 'Öffne 6 Packs', 'Open 6 Packs', 20, 0),
+      (3, 'daily', 'd_packs_10', 'Öffne 10 Packs', 'Open 10 Packs', 35, 0),
+      (4, 'daily', 'd_cards_15', 'Ziehe 15 Karten', 'Pull 15 Cards', 25, 0),
+      (5, 'daily', 'd_rare_3', 'Ziehe 3 Selten+ Karten', 'Pull 3 Rare+ Cards', 20, 0),
+      (6, 'daily', 'd_epic_1', 'Ziehe 1 Episch+ Karte', 'Pull 1 Epic+ Card', 25, 0),
+      (7, 'daily', 'd_epic_2', 'Ziehe 2 Episch+ Karten', 'Pull 2 Epic+ Cards', 40, 0),
+      (8, 'daily', 'd_holo_1', 'Ziehe 1 Holo-Karte', 'Pull 1 Holo Card', 25, 0),
+      (9, 'daily', 'd_special_1', 'Ziehe 1 Holo- oder Bommel-Karte', 'Pull 1 Holo or Bommel Card', 25, 0),
+      (10, 'daily', 'd_trade_1', 'Schließe 1 Tausch ab', 'Complete 1 Trade', 5, 0),
+      (11, 'daily', 'd_trade_2', 'Schließe 2 Tausche ab', 'Complete 2 Trades', 10, 0),
+      (12, 'daily', 'd_coins_50', 'Verdiene 50 BommelCoins', 'Earn 50 BommelCoins', 15, 0),
+      (13, 'daily', 'd_coins_150', 'Verdiene 150 BommelCoins', 'Earn 150 BommelCoins', 0, 1),
+      (14, 'daily', 'd_fuse_1', 'Schmiede 1 Karte per Fusion', 'Forge 1 Card via Fusion', 25, 0),
+      (15, 'daily', 'd_fuse_rare_1', 'Schmiede 1 Selten+ Karte per Fusion', 'Forge 1 Rare+ Card via Fusion', 40, 0),
+      (16, 'weekly', 'w_packs_35', 'Öffne 35 Packs diese Woche', 'Open 35 Packs This Week', 60, 1),
+      (17, 'weekly', 'w_packs_50', 'Öffne 50 Packs diese Woche', 'Open 50 Packs This Week', 100, 1),
+      (18, 'weekly', 'w_rare_15', 'Ziehe 15 Selten+ Karten', 'Pull 15 Rare+ Cards', 60, 0),
+      (19, 'weekly', 'w_epic_5', 'Ziehe 5 Episch+ Karten', 'Pull 5 Epic+ Cards', 70, 0),
+      (20, 'weekly', 'w_leg_1', 'Ziehe 1 Legendär+ Karte', 'Pull 1 Legendary+ Card', 75, 0),
+      (21, 'weekly', 'w_myth_1', 'Ziehe 1 Mythisch+ Karte', 'Pull 1 Mythical+ Card', 100, 2),
+      (22, 'weekly', 'w_special_3', 'Ziehe 3 Holo- oder Bommel-Karten', 'Pull 3 Holo or Bommel Cards', 30, 1),
+      (23, 'weekly', 'w_coins_500', 'Verdiene 500 BommelCoins', 'Earn 500 BommelCoins This Week', 0, 3),
+      (24, 'weekly', 'w_fuse_3', 'Schmiede 3 Karten per Fusion', 'Forge 3 Cards via Fusion', 50, 0),
+      (25, 'weekly', 'w_fuse_thumb_2', 'Schmiede 2 Thumbnail+ Karten per Fusion', 'Forge 2 Thumbnail+ Cards via Fusion', 75, 1)
+  )
+  SELECT COALESCE(jsonb_agg(
+    jsonb_build_object(
+      'key', q.key,
+      'period_type', q.period_type,
+      'title_de', q.title_de,
+      'title_en', q.title_en,
+      'default_coins', q.default_coins,
+      'default_packs', q.default_packs,
+      'reward_coins', GREATEST(0, COALESCE((v_overrides -> q.key ->> 'coins')::INTEGER, q.default_coins)),
+      'reward_packs', GREATEST(0, COALESCE((v_overrides -> q.key ->> 'packs')::INTEGER, q.default_packs))
+    )
+    ORDER BY q.sort_idx
+  ), '[]'::jsonb)
+  INTO v_rows
+  FROM quest_defs q;
+
+  RETURN v_rows;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_get_quest_rewards() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_save_quest_rewards(p_overrides JSONB)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := (SELECT auth.uid());
+  v_clean JSONB := '{}'::jsonb;
+  v_key TEXT;
+  v_val JSONB;
+  v_coins INTEGER;
+  v_packs INTEGER;
+BEGIN
+  IF NOT public.is_admin_user() THEN
+    RAISE EXCEPTION 'Forbidden';
+  END IF;
+
+  IF p_overrides IS NOT NULL AND jsonb_typeof(p_overrides) = 'object' THEN
+    FOR v_key, v_val IN SELECT key, value FROM jsonb_each(p_overrides)
+    LOOP
+      IF v_key ~ '^(d|w)_[a-z0-9_]+$' AND jsonb_typeof(v_val) = 'object' THEN
+        v_coins := LEAST(100000, GREATEST(0, COALESCE((v_val ->> 'coins')::INTEGER, 0)));
+        v_packs := LEAST(100, GREATEST(0, COALESCE((v_val ->> 'packs')::INTEGER, 0)));
+        v_clean := v_clean || jsonb_build_object(
+          v_key,
+          jsonb_build_object('coins', v_coins, 'packs', v_packs)
+        );
+      END IF;
+    END LOOP;
+  END IF;
+
+  INSERT INTO public.quest_config (id, started_at, reward_overrides, updated_at)
+  VALUES (1, now(), v_clean, now())
+  ON CONFLICT (id) DO UPDATE
+  SET reward_overrides = EXCLUDED.reward_overrides,
+      updated_at = now();
+
+  INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, details)
+  VALUES (v_uid, 'update_quest_rewards', 'quest_config', NULL, jsonb_build_object('overrides', v_clean));
+
+  RETURN public.admin_get_quest_rewards();
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_save_quest_rewards(JSONB) TO authenticated;

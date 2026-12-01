@@ -38,11 +38,15 @@ CREATE TABLE IF NOT EXISTS public.bug_reports (
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
   description TEXT NOT NULL CHECK (char_length(description) BETWEEN 1 AND 4000),
-  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved', 'closed', 'declined')),
   admin_note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.bug_reports DROP CONSTRAINT IF EXISTS bug_reports_status_check;
+ALTER TABLE public.bug_reports ADD CONSTRAINT bug_reports_status_check
+  CHECK (status IN ('open', 'in_progress', 'resolved', 'closed', 'declined'));
 
 CREATE TABLE IF NOT EXISTS public.user_wishlists (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -232,8 +236,8 @@ BEGIN
   END IF;
 
   SELECT COUNT(*)::INTEGER INTO v_count FROM public.user_wishlists WHERE user_id = v_uid;
-  IF v_count >= 20 THEN
-    RAISE EXCEPTION 'Wishlist limit reached (max 20)';
+  IF v_count >= 10 THEN
+    RAISE EXCEPTION 'Wishlist limit reached (max 10)';
   END IF;
 
   INSERT INTO public.user_wishlists (user_id, card_id, finish_id)
@@ -254,7 +258,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := (SELECT auth.uid());
-  v_allowed TEXT[] := ARRAY['🔥','🎉','😱','💀','❤️','😂','🍀','🤯','😭','👀','✨','🥀','🙅‍♂️','🗣️','🐟','🗿'];
+  v_allowed TEXT[] := ARRAY['🔥','🎉','😱','💀','❤️','😂','🍀','🤯','😭','👀','✨','🥀','🙅‍♂️','🗣️','🐟','🗿','🏳️‍🌈'];
   v_existing UUID;
   v_user_count INTEGER;
   v_distinct_count INTEGER;
@@ -361,7 +365,18 @@ SET search_path = public
 AS $$
 DECLARE
   v_recent INTEGER;
+  v_banned_until TIMESTAMPTZ;
+  v_perm_banned BOOLEAN := false;
 BEGIN
+  SELECT bug_report_banned_until, COALESCE(is_bug_report_permanently_banned, false)
+  INTO v_banned_until, v_perm_banned
+  FROM public.profiles
+  WHERE id = NEW.user_id;
+
+  IF v_perm_banned OR (v_banned_until IS NOT NULL AND v_banned_until > now()) THEN
+    RAISE EXCEPTION 'You are banned from submitting bug reports.';
+  END IF;
+
   SELECT COUNT(*)::INTEGER INTO v_recent
   FROM public.bug_reports
   WHERE user_id = NEW.user_id

@@ -10,8 +10,23 @@ export function isAndroidRuntime(): boolean {
 }
 
 export function isMobilePlatform(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (typeof navigator !== "undefined") {
+    if (/android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent)) return true;
+    const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+    if (uaData?.mobile) return true;
+  }
+  if (typeof window !== "undefined") {
+    if (window.matchMedia?.("(pointer: coarse) and (hover: none)").matches) return true;
+    if (window.matchMedia?.("(pointer: coarse)").matches && window.innerWidth <= 1024) return true;
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.maxTouchPoints > 0 &&
+      window.matchMedia?.("(hover: none)").matches
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isTauriMobile(): boolean {

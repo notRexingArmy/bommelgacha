@@ -1,4 +1,4 @@
-import type { ClaimQuestResult, MyQuestsResult } from "@/types/domain";
+import type { AdminQuestRewardItem, ClaimQuestResult, MyQuestsResult } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const questService = {
@@ -15,5 +15,21 @@ export const questService = {
     });
     if (error) throw new Error(error.message);
     return data as unknown as ClaimQuestResult;
+  },
+
+  async adminGetQuestRewards(): Promise<AdminQuestRewardItem[]> {
+    const { data, error } = await getSupabaseClient().rpc("admin_get_quest_rewards");
+    if (error) throw new Error(error.message);
+    return (Array.isArray(data) ? data : []) as unknown as AdminQuestRewardItem[];
+  },
+
+  async adminSaveQuestRewards(
+    overrides: Record<string, { coins: number; packs: number }>,
+  ): Promise<AdminQuestRewardItem[]> {
+    const { data, error } = await getSupabaseClient().rpc("admin_save_quest_rewards", {
+      p_overrides: overrides,
+    });
+    if (error) throw new Error(error.message);
+    return (Array.isArray(data) ? data : []) as unknown as AdminQuestRewardItem[];
   },
 };

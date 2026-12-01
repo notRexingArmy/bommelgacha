@@ -24,6 +24,7 @@ export interface CatalogSnapshot {
   packTypes: PackTypeRecord[];
   cards: CardRecord[];
   sourceUsers?: Record<string, string>;
+  hasUndiscoveredSecret?: boolean;
   source: "supabase";
 }
 
@@ -53,6 +54,7 @@ export interface OpenPacksResult extends PackStatus {
   auto_dismantled_coins?: number;
   new_bommel_coins?: number;
   announced?: boolean;
+  pending_announcement_id?: string | null;
   stats?: UserStatsRecord;
 }
 
@@ -164,6 +166,8 @@ export interface TradeDetail {
   parent_trade_id: string | null;
   sender_total_value: number;
   receiver_total_value: number;
+  sender_coins: number;
+  receiver_coins: number;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
@@ -628,6 +632,17 @@ export interface QuestItem {
   claimed: boolean;
 }
 
+export interface AdminQuestRewardItem {
+  key: string;
+  period_type: "daily" | "weekly";
+  title_de: string;
+  title_en: string;
+  default_coins: number;
+  default_packs: number;
+  reward_coins: number;
+  reward_packs: number;
+}
+
 export interface MyQuestsResult {
   daily_key: string;
   weekly_key: string;
@@ -659,6 +674,9 @@ export interface LiveEventRecord {
   bommel_multiplier: number;
   dismantle_multiplier: number;
   pack_regen_multiplier: number;
+  boost_rarity_id?: string | null;
+  boost_rarity_multiplier?: number;
+  is_auto_triggered?: boolean;
   starts_at: string;
   ends_at: string;
   is_active?: boolean;
@@ -671,7 +689,19 @@ export interface DiscordWebhookConfig {
   min_rarity_sort: number;
   include_first_discovery: boolean;
   include_bommel_finish: boolean;
+  include_live_events?: boolean;
+  events_webhook_url?: string;
   updated_at: string;
+}
+
+export interface AutoEventConfig {
+  enabled: boolean;
+  interval_hours: number;
+  duration_minutes: number;
+  next_trigger_at: string | null;
+  last_triggered_at: string | null;
+  last_event_id: string | null;
+  triggered?: boolean;
 }
 
 export interface BountyOfferedCardSnapshot {

@@ -19,6 +19,7 @@ import { getSupabaseClient } from "@/services/supabaseClient";
 import { usePresenceStore } from "@/stores/presenceStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, EconomyOnlineUser } from "@/types/domain";
+import { QuestRewardsSection } from "./QuestRewardsSection";
 
 export function EconomyDashboardSection({
   catalog,
@@ -451,6 +452,8 @@ export function EconomyDashboardSection({
           </div>,
           document.body,
         )}
+
+      {isAdmin && <QuestRewardsSection />}
     </div>
   );
 }

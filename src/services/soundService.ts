@@ -143,6 +143,15 @@ export const soundService = {
   playMythicalReveal() {
     playMythicalForTheme(activeSoundTheme);
   },
+  playSecretFakeoutSting() {
+    playTone(145, 0.14, "sawtooth", 0);
+    playTone(108, 0.16, "square", 0.04);
+    playTone(220, 0.45, "sawtooth", 0.14);
+    playTone(329.63, 0.55, "triangle", 0.18);
+    playTone(493.88, 0.65, "sine", 0.24);
+    playTone(739.99, 0.75, "sine", 0.32);
+    playTone(987.77, 0.9, "sine", 0.42);
+  },
   playTestSound(volumeOverride?: number) {
     const vol = volumeOverride ?? useUiStore.getState().soundVolume;
     const effective = Math.max(5, vol);

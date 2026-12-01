@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Crop,
   Edit3,
   Eye,
   RefreshCw,
@@ -19,13 +20,14 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
+import { ImageCropModal } from "@/components/common/ImageCropModal";
 import {
   CARD_BORDER_EFFECT_OPTIONS,
   extractCardCustomStyle,
   type CardBorderEffectOption,
 } from "@/config/effectRegistries";
 import {
-  computeCardDropProbability,
+  computeCardDropBreakdown,
   computeDismantleCoins,
   computeFinishProbabilities,
 } from "@/features/collection/collectionUtils";
@@ -49,6 +51,7 @@ import {
   setScannedVisualHash,
   VISUAL_DUPLICATE_MAX_DISTANCE,
 } from "./duplicateCheckUtils";
+import { HelperCatalogBrowser } from "./HelperCatalogBrowser";
 import { computeDHashFromImageUrl, hammingDistanceHex64, normalizeCardImage } from "./imagePipeline";
 
 function finishColorClass(finish: FinishVariantRecord): string {
@@ -101,9 +104,11 @@ function CardStatsPreview({
   }, [catalog, card]);
 
   const basePts = card.custom_point_value ?? rarity.base_point_value;
-  const cardProb = computeCardDropProbability(card, simulatedCatalog);
+  const dropBreakdown = computeCardDropBreakdown(card, simulatedCatalog);
+  const cardProb = dropBreakdown.cardProb;
   const cardsPerPack = catalog.packTypes.find((p) => p.slug === "classic")?.cards_per_pack ?? 3;
   const packProb = 1 - Math.pow(1 - cardProb, cardsPerPack);
+  const tierChance = formatChance(dropBreakdown.rarityTierProb);
   const cardChance = formatChance(cardProb);
   const packChance = formatChance(packProb);
   const finishProbs = computeFinishProbabilities(catalog.finishes);
@@ -149,10 +154,28 @@ function CardStatsPreview({
         </div>
 
         <div className="space-y-0.5">
-          <dt className="text-slate-400">{t("collection.dropChance")}</dt>
+          <dt className="text-slate-400">
+            {language === "de" ? "Seltenheits-Chance" : "Rarity Tier Rate"}
+          </dt>
+          <dd className="font-mono text-slate-200">
+            {dropBreakdown.isFixedOverride
+              ? language === "de"
+                ? "Eigene Fix-Rate"
+                : "Custom fixed rate"
+              : `${tierChance.pct} ${t("collection.perCard")} (${t("collection.oneIn", { n: tierChance.oneIn })})`}
+          </dd>
+        </div>
+
+        <div className="space-y-0.5">
+          <dt className="text-slate-400">
+            {language === "de" ? "Diese Karte" : "This Card"}
+          </dt>
           <dd className="font-mono text-slate-200">
             {cardChance.pct} {t("collection.perCard")} ({t("collection.oneIn", { n: cardChance.oneIn })}) ·{" "}
             {packChance.pct} {t("collection.perPack")}
+            {!dropBreakdown.isFixedOverride && dropBreakdown.poolSize > 0
+              ? ` · ${(dropBreakdown.withinRarityProb * 100).toFixed(1)}% (${dropBreakdown.poolSize})`
+              : ""}
           </dd>
         </div>
 
@@ -416,6 +439,7 @@ export function CardRequestsSection({
   const scanRunningRef = useRef(false);
   const [revertTargetId, setRevertTargetId] = useState<string | null>(null);
   const [revertReason, setRevertReason] = useState("");
+  const [showCatalogLookup, setShowCatalogLookup] = useState(true);
 
   const [editName, setEditName] = useState("");
   const [editRarityId, setEditRarityId] = useState("");
@@ -432,7 +456,11 @@ export function CardRequestsSection({
   const [editBadgeText, setEditBadgeText] = useState("#7dd3fc");
   const [previewFinishId, setPreviewFinishId] = useState(catalog.finishes[0]?.id ?? "");
 
+  const [baseFile, setBaseFile] = useState<File | null>(null);
+  const [baseFileUrl, setBaseFileUrl] = useState<string | null>(null);
   const [rawFile, setRawFile] = useState<File | null>(null);
+  const [isCropped, setIsCropped] = useState(false);
+  const [cropOpen, setCropOpen] = useState(false);
   const [normalized, setNormalized] = useState<{
     blob: Blob;
     previewUrl: string;
@@ -464,6 +492,18 @@ export function CardRequestsSection({
   }, [catalog.sourceUsers, profilesQuery.data]);
 
   const cardByIdMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
+
+  useEffect(() => {
+    if (!baseFile) {
+      setBaseFileUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(baseFile);
+    setBaseFileUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [baseFile]);
 
   useEffect(() => {
     if (!rawFile) return;
@@ -506,7 +546,10 @@ export function CardRequestsSection({
     setEditCustomBadge(false);
     setEditBadgeBg("#0c2538");
     setEditBadgeText("#7dd3fc");
+    setBaseFile(null);
     setRawFile(null);
+    setIsCropped(false);
+    setCropOpen(false);
     setNormalized(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -534,7 +577,10 @@ export function CardRequestsSection({
       setEditBadgeBg("#0c2538");
       setEditBadgeText("#7dd3fc");
     }
+    setBaseFile(null);
     setRawFile(null);
+    setIsCropped(false);
+    setCropOpen(false);
     setNormalized(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -542,7 +588,10 @@ export function CardRequestsSection({
   const closeReview = () => {
     setActiveRequest(null);
     setReviewMode("pending");
+    setBaseFile(null);
     setRawFile(null);
+    setIsCropped(false);
+    setCropOpen(false);
     setNormalized(null);
   };
 
@@ -560,7 +609,7 @@ export function CardRequestsSection({
       let newImagePath: string | null = null;
       let newImageHash: string | null = null;
       let newImageDHash: string | null = null;
-      if (isAdmin && normalized) {
+      if (normalized) {
         newImagePath = await storageService.uploadCardWebp(normalized.blob, normalized.hash);
         newImageHash = normalized.hash;
         newImageDHash = normalized.dhash;
@@ -903,7 +952,20 @@ export function CardRequestsSection({
 
   const handleFilePick = (file: File | undefined) => {
     if (!file) return;
+    setBaseFile(file);
     setRawFile(file);
+    setIsCropped(false);
+  };
+
+  const handleRevertImage = () => {
+    if (baseFile) {
+      setRawFile(baseFile);
+      setIsCropped(false);
+      return;
+    }
+    setRawFile(null);
+    setNormalized(null);
+    setIsCropped(false);
   };
 
   const previewCustomStyle: Record<string, string> = selectedRarity?.allow_per_card_border_color
@@ -1452,22 +1514,45 @@ export function CardRequestsSection({
                       onChange={(e) => setEditCustomBadge(e.target.checked)}
                       className="accent-amber-500"
                     />
-                    <span>{language === "de" ? "Eigene Badge-Farben" : "Custom Badge Colors"}</span>
+                    <span>
+                      {language === "de"
+                        ? "Sonderausgabe-Tag-Farbe anpassen (oben rechts)"
+                        : "Custom Special Edition Tag Color (Top Right)"}
+                    </span>
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditCustomBadge(true);
+                      setEditBadgeBg("#11131a");
+                      setEditBadgeText(editPrimaryColor);
+                    }}
+                    className="rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20"
+                  >
+                    {language === "de" ? "An Primärfarbe anpassen" : "Match Primary Color"}
+                  </button>
                   {editCustomBadge && (
                     <>
-                      <input
-                        type="color"
-                        value={editBadgeBg}
-                        onChange={(e) => setEditBadgeBg(e.target.value)}
-                        className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
-                      />
-                      <input
-                        type="color"
-                        value={editBadgeText}
-                        onChange={(e) => setEditBadgeText(e.target.value)}
-                        className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
-                      />
+                      <label className="flex items-center gap-1.5 text-slate-400">
+                        <span>{language === "de" ? "Bg" : "Bg"}</span>
+                        <input
+                          type="color"
+                          value={editBadgeBg}
+                          onChange={(e) => setEditBadgeBg(e.target.value)}
+                          className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
+                        />
+                        <span className="font-mono text-[10px] uppercase text-slate-300">{editBadgeBg}</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-slate-400">
+                        <span>{language === "de" ? "Text" : "Text"}</span>
+                        <input
+                          type="color"
+                          value={editBadgeText}
+                          onChange={(e) => setEditBadgeText(e.target.value)}
+                          className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-surface-900"
+                        />
+                        <span className="font-mono text-[10px] uppercase text-slate-300">{editBadgeText}</span>
+                      </label>
                     </>
                   )}
                 </div>
@@ -1475,19 +1560,21 @@ export function CardRequestsSection({
             )}
 
             {isAdmin && (
-              <>
-                <label className="block space-y-1">
-                  <span className="text-slate-400">{language === "de" ? "Beschreibung (optional)" : "Description (optional)"}</span>
-                  <textarea
-                    rows={2}
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
-                  />
-                </label>
+              <label className="block space-y-1">
+                <span className="text-slate-400">{language === "de" ? "Beschreibung (optional)" : "Description (optional)"}</span>
+                <textarea
+                  rows={2}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-surface-950 px-3 py-2 text-white"
+                />
+              </label>
+            )}
 
-                {reviewMode !== "edit-accepted" && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-surface-950 p-3.5">
+            {reviewMode !== "edit-accepted" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-surface-950 p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isAdmin && (
                     <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-surface-800 px-3 py-1.5 font-semibold text-white hover:bg-surface-700">
                       <Upload className="h-3.5 w-3.5" />
                       <span>{language === "de" ? "Bild ersetzen (optional)" : "Replace Image (optional)"}</span>
@@ -1498,12 +1585,34 @@ export function CardRequestsSection({
                         onChange={(e) => handleFilePick(e.target.files?.[0])}
                       />
                     </label>
-                    <span className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[10px] font-semibold text-slate-400">
-                      640×360 · blur-contain
-                    </span>
-                  </div>
-                )}
-              </>
+                  )}
+
+                  {(baseFileUrl || activeSignedUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => setCropOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 font-bold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Crop className="h-3.5 w-3.5" />
+                      {language === "de" ? "Bild zuschneiden" : "Crop / Snippet"}
+                    </button>
+                  )}
+
+                  {(isCropped || normalized) && (
+                    <button
+                      type="button"
+                      onClick={handleRevertImage}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-surface-900 px-3 py-1.5 font-semibold text-slate-200 hover:bg-surface-800"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      {language === "de" ? "Auf Original zurücksetzen" : "Revert to Base Image"}
+                    </button>
+                  )}
+                </div>
+                <span className="rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[10px] font-semibold text-slate-400">
+                  640×360 · blur-contain
+                </span>
+              </div>
             )}
 
             {reviewMode !== "edit-accepted" && (
@@ -1622,6 +1731,31 @@ export function CardRequestsSection({
                 />
               </div>
             )}
+          </div>
+
+          <div className="space-y-3 border-t border-white/[0.08] pt-4 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Search className="h-4 w-4 text-cyan-400" />
+                <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-200">
+                  {language === "de" ? "Karten-Suche zum Vergleichen" : "Compare Against Existing Cards"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCatalogLookup((v) => !v)}
+                className="rounded-lg border border-white/10 bg-surface-950 px-3 py-1.5 text-[11px] font-bold text-slate-300 hover:text-white"
+              >
+                {showCatalogLookup
+                  ? language === "de"
+                    ? "Ausblenden"
+                    : "Hide Lookup"
+                  : language === "de"
+                    ? "Karten-Suche öffnen"
+                    : "Show Lookup"}
+              </button>
+            </div>
+            {showCatalogLookup && <HelperCatalogBrowser catalog={catalog} compact />}
           </div>
         </div>
       )}
@@ -1883,6 +2017,19 @@ export function CardRequestsSection({
           catalog={catalog}
           language={language}
           onClose={() => setDeclinedPreview(null)}
+        />
+      )}
+
+      {cropOpen && (baseFileUrl || activeSignedUrl) && (
+        <ImageCropModal
+          imageUrl={baseFileUrl ?? activeSignedUrl ?? ""}
+          language={language}
+          onCancel={() => setCropOpen(false)}
+          onApply={(croppedFile) => {
+            setCropOpen(false);
+            setRawFile(croppedFile);
+            setIsCropped(true);
+          }}
         />
       )}
     </div>

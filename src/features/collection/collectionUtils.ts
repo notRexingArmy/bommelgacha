@@ -32,7 +32,15 @@ export interface StackedCollectionCard {
   copyBadgeText?: string;
 }
 
-export function computeCardDropProbability(card: CardRecord, catalog: CatalogSnapshot): number {
+export interface CardDropBreakdown {
+  isFixedOverride: boolean;
+  rarityTierProb: number;
+  withinRarityProb: number;
+  poolSize: number;
+  cardProb: number;
+}
+
+export function computeCardDropBreakdown(card: CardRecord, catalog: CatalogSnapshot): CardDropBreakdown {
   const activeCards = catalog.cards.filter((c) => c.status === "active");
   const activeRarityIds = new Set(catalog.rarities.filter((r) => r.is_active).map((r) => r.id));
 
@@ -46,12 +54,17 @@ export function computeCardDropProbability(card: CardRecord, catalog: CatalogSna
   const fixedDenom = Math.max(100, fixedTotal);
 
   if (card.custom_drop_rate !== null && card.custom_drop_rate !== undefined) {
-    if (card.custom_drop_rate <= 0 || !activeRarityIds.has(card.rarity_id)) return 0;
-    return card.custom_drop_rate / fixedDenom;
+    if (card.custom_drop_rate <= 0 || !activeRarityIds.has(card.rarity_id)) {
+      return { isFixedOverride: true, rarityTierProb: 0, withinRarityProb: 0, poolSize: 1, cardProb: 0 };
+    }
+    const prob = card.custom_drop_rate / fixedDenom;
+    return { isFixedOverride: true, rarityTierProb: prob, withinRarityProb: 1, poolSize: 1, cardProb: prob };
   }
 
   const cardWeight = card.custom_drop_weight ?? 1;
-  if (cardWeight <= 0) return 0;
+  if (cardWeight <= 0) {
+    return { isFixedOverride: false, rarityTierProb: 0, withinRarityProb: 0, poolSize: 0, cardProb: 0 };
+  }
 
   const normalCards = activeCards.filter(
     (c) => (c.custom_drop_rate === null || c.custom_drop_rate === undefined) && (c.custom_drop_weight ?? 1) > 0,
@@ -61,14 +74,29 @@ export function computeCardDropProbability(card: CardRecord, catalog: CatalogSna
   );
   const totalRarityWeight = eligibleRarities.reduce((sum, r) => sum + r.drop_rate, 0);
   const rarity = eligibleRarities.find((r) => r.id === card.rarity_id);
-  if (!rarity || totalRarityWeight <= 0) return 0;
+  if (!rarity || totalRarityWeight <= 0) {
+    return { isFixedOverride: false, rarityTierProb: 0, withinRarityProb: 0, poolSize: 0, cardProb: 0 };
+  }
 
   const remainingPoolProb = Math.max(0, 1 - fixedTotal / fixedDenom);
-  const rarityProb = remainingPoolProb * (rarity.drop_rate / totalRarityWeight);
+  const rarityTierProb = remainingPoolProb * (rarity.drop_rate / totalRarityWeight);
   const pool = normalCards.filter((c) => c.rarity_id === rarity.id);
   const totalWeight = pool.reduce((sum, c) => sum + (c.custom_drop_weight ?? 1), 0);
-  if (totalWeight <= 0) return 0;
-  return rarityProb * (cardWeight / totalWeight);
+  if (totalWeight <= 0) {
+    return { isFixedOverride: false, rarityTierProb, withinRarityProb: 0, poolSize: pool.length, cardProb: 0 };
+  }
+  const withinRarityProb = cardWeight / totalWeight;
+  return {
+    isFixedOverride: false,
+    rarityTierProb,
+    withinRarityProb,
+    poolSize: pool.length,
+    cardProb: rarityTierProb * withinRarityProb,
+  };
+}
+
+export function computeCardDropProbability(card: CardRecord, catalog: CatalogSnapshot): number {
+  return computeCardDropBreakdown(card, catalog).cardProb;
 }
 
 export function computeFinishProbabilities(finishes: FinishVariantRecord[]): Map<string, number> {
@@ -168,6 +196,7 @@ export function buildCollectionItems(
   showMode: ShowMode,
   variantFilter: string,
   language: AppLanguage,
+  canSeeSecret = true,
 ): StackedCollectionCard[] {
   const rarityMap = new Map(catalog.rarities.map((r) => [r.id, r]));
   const finishMap = new Map(catalog.finishes.map((f) => [f.id, f]));
@@ -195,6 +224,7 @@ export function buildCollectionItems(
       : allCopies;
 
     const isOwned = scopedCopies.length > 0;
+    if (!canSeeSecret && rarity.is_secret && allCopies.length === 0) continue;
     if (!isOwned && allCopies.length === 0 && card.is_hidden) continue;
     if (showMode === "owned" && !isOwned) continue;
     if (showMode === "undiscovered" && isOwned) continue;

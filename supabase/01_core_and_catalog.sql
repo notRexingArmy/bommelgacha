@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   accepting_trades BOOLEAN NOT NULL DEFAULT true,
   trade_banned_until TIMESTAMPTZ,
   profile_edit_banned_until TIMESTAMPTZ,
+  card_request_banned_until TIMESTAMPTZ,
+  is_card_request_permanently_banned BOOLEAN NOT NULL DEFAULT false,
+  bug_report_banned_until TIMESTAMPTZ,
+  is_bug_report_permanently_banned BOOLEAN NOT NULL DEFAULT false,
   leaderboard_banned_until TIMESTAMPTZ,
   is_leaderboard_permanently_banned BOOLEAN NOT NULL DEFAULT false,
   game_banned_until TIMESTAMPTZ,
@@ -54,9 +58,18 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   debug_mode_active BOOLEAN NOT NULL DEFAULT false,
   debug_unlimited_packs BOOLEAN NOT NULL DEFAULT false,
   is_invisible BOOLEAN NOT NULL DEFAULT false,
+  is_leaderboard_invisible BOOLEAN NOT NULL DEFAULT false,
+  has_unlocked_secret BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS card_request_banned_until TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS is_card_request_permanently_banned BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS bug_report_banned_until TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS is_bug_report_permanently_banned BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS has_unlocked_secret BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS public.rarities (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -77,7 +90,8 @@ CREATE TABLE IF NOT EXISTS public.rarities (
       'gradient_vertical',
       'metallic_shine',
       'lightning',
-      'rainbow_animated'
+      'rainbow_animated',
+      'solar_eclipse'
     )
   ),
   style_config JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -85,6 +99,26 @@ CREATE TABLE IF NOT EXISTS public.rarities (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.rarities ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.rarities DROP CONSTRAINT IF EXISTS rarities_border_effect_type_check;
+ALTER TABLE public.rarities ADD CONSTRAINT rarities_border_effect_type_check
+  CHECK (
+    border_effect_type IN (
+      'solid',
+      'gradient_vertical',
+      'metallic_shine',
+      'lightning',
+      'rainbow_animated',
+      'solar_eclipse'
+    )
+  );
+
+UPDATE public.rarities
+SET border_effect_type = 'solar_eclipse',
+    style_config = '{"badgeBg":"#0b0714","badgeText":"#e9d5ff","accent":"#a855f7"}'::jsonb,
+    drop_rate = CASE WHEN drop_rate = 0.01500 THEN 0.02500 ELSE drop_rate END
+WHERE slug = 'secret' OR COALESCE(is_secret, false) = true;
 
 CREATE TABLE IF NOT EXISTS public.finish_variants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -196,6 +230,47 @@ CREATE TABLE IF NOT EXISTS public.user_cards (
 CREATE INDEX IF NOT EXISTS idx_user_cards_user_card ON public.user_cards(user_id, card_id);
 CREATE INDEX IF NOT EXISTS idx_user_cards_card_finish ON public.user_cards(card_id, finish_id);
 CREATE INDEX IF NOT EXISTS idx_user_cards_user_obtained_desc ON public.user_cards(user_id, obtained_at DESC);
+
+CREATE OR REPLACE FUNCTION public.mark_secret_unlocked_on_card()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM public.cards c
+    JOIN public.rarities r ON r.id = c.rarity_id
+    WHERE c.id = NEW.card_id
+      AND COALESCE(r.is_secret, false) = true
+  ) THEN
+    UPDATE public.profiles
+    SET has_unlocked_secret = true
+    WHERE id = NEW.user_id
+      AND NOT has_unlocked_secret;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_mark_secret_unlocked_on_card ON public.user_cards;
+CREATE TRIGGER trg_mark_secret_unlocked_on_card
+  AFTER INSERT OR UPDATE OF user_id ON public.user_cards
+  FOR EACH ROW
+  EXECUTE FUNCTION public.mark_secret_unlocked_on_card();
+
+UPDATE public.profiles p
+SET has_unlocked_secret = true
+WHERE NOT COALESCE(p.has_unlocked_secret, false)
+  AND EXISTS (
+    SELECT 1
+    FROM public.user_cards uc
+    JOIN public.cards c ON c.id = uc.card_id
+    JOIN public.rarities r ON r.id = c.rarity_id
+    WHERE uc.user_id = p.id
+      AND COALESCE(r.is_secret, false) = true
+  );
 
 CREATE TABLE IF NOT EXISTS public.user_stats (
   user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -463,23 +538,33 @@ ON CONFLICT (id) DO NOTHING;
 DROP POLICY IF EXISTS card_images_approved_read ON storage.objects;
 CREATE POLICY card_images_approved_read ON storage.objects
   FOR SELECT TO authenticated
-  USING (bucket_id = 'card-images' AND public.is_approved_user());
+  USING (bucket_id = 'card-images' AND (SELECT public.is_approved_user()));
 
 DROP POLICY IF EXISTS card_images_admin_insert ON storage.objects;
 CREATE POLICY card_images_admin_insert ON storage.objects
   FOR INSERT TO authenticated
-  WITH CHECK (bucket_id = 'card-images' AND public.is_admin_user());
+  WITH CHECK (
+    bucket_id = 'card-images'
+    AND (
+      (SELECT public.is_helper_or_admin())
+      OR (
+        (SELECT public.is_approved_user())
+        AND (storage.foldername(name))[1] = 'card-requests'
+        AND (storage.foldername(name))[2] = (SELECT auth.uid())::TEXT
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS card_images_admin_update ON storage.objects;
 CREATE POLICY card_images_admin_update ON storage.objects
   FOR UPDATE TO authenticated
-  USING (bucket_id = 'card-images' AND public.is_admin_user())
-  WITH CHECK (bucket_id = 'card-images' AND public.is_admin_user());
+  USING (bucket_id = 'card-images' AND (SELECT public.is_admin_user()))
+  WITH CHECK (bucket_id = 'card-images' AND (SELECT public.is_admin_user()));
 
 DROP POLICY IF EXISTS card_images_admin_delete ON storage.objects;
 CREATE POLICY card_images_admin_delete ON storage.objects
   FOR DELETE TO authenticated
-  USING (bucket_id = 'card-images' AND public.is_admin_user());
+  USING (bucket_id = 'card-images' AND (SELECT public.is_helper_or_admin()));
 
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.system_config; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -490,3 +575,51 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.cards; EXCEPTIO
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.card_batches; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_cards; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_stats; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE OR REPLACE FUNCTION public.has_undiscovered_secret_rarity()
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_has_secret_cards BOOLEAN := false;
+  v_has_discovered BOOLEAN := false;
+BEGIN
+  IF (SELECT auth.uid()) IS NULL THEN
+    RETURN false;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.cards c
+    JOIN public.rarities r ON r.id = c.rarity_id
+    WHERE c.status = 'active'
+      AND NOT c.is_hidden
+      AND r.is_active
+      AND COALESCE(r.is_secret, false)
+  )
+  INTO v_has_secret_cards;
+
+  IF NOT v_has_secret_cards THEN
+    RETURN false;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.cards c
+    JOIN public.rarities r ON r.id = c.rarity_id
+    WHERE c.status = 'active'
+      AND NOT c.is_hidden
+      AND r.is_active
+      AND COALESCE(r.is_secret, false)
+      AND c.first_discovered_at IS NOT NULL
+  )
+  INTO v_has_discovered;
+
+  RETURN NOT v_has_discovered;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.has_undiscovered_secret_rarity() TO authenticated;

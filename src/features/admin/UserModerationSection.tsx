@@ -172,6 +172,27 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed", "error"),
   });
 
+  const setLeaderboardInvisibleMutation = useMutation({
+    mutationFn: (vars: { userId: string; hidden: boolean; username: string }) =>
+      adminService.setLeaderboardInvisible(vars.userId, vars.hidden).then(() => vars),
+    onSuccess: (vars) => {
+      pushToast(
+        vars.hidden
+          ? isDe
+            ? `${vars.username} wird auf der Rangliste ausgeblendet`
+            : `${vars.username} is now hidden from Leaderboard`
+          : isDe
+            ? `${vars.username} ist auf der Rangliste wieder sichtbar`
+            : `${vars.username} is now visible on Leaderboard`,
+        "success",
+      );
+      void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Action failed", "error"),
+  });
+
   const users = usersQuery.data ?? [];
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -309,6 +330,11 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                       {u.is_invisible && (
                         <EyeOff className="h-3 w-3 shrink-0 text-fuchsia-300" />
                       )}
+                      {u.is_leaderboard_invisible && (
+                        <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-black text-amber-300">
+                          LB
+                        </span>
+                      )}
                     </div>
                     <span className="font-mono text-[10px] text-slate-500">
                       {u.bommel_coins.toLocaleString()} coins
@@ -435,6 +461,35 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                       <>
                         <Eye className="h-3.5 w-3.5" />
                         {t("admin.invisibleOffBtn")}
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={setLeaderboardInvisibleMutation.isPending}
+                    onClick={() =>
+                      setLeaderboardInvisibleMutation.mutate({
+                        userId: selected.id,
+                        hidden: !selected.is_leaderboard_invisible,
+                        username: selected.username,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-bold transition disabled:opacity-50 ${
+                      selected.is_leaderboard_invisible
+                        ? "border-amber-400/55 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                        : "border-white/15 bg-surface-800 text-slate-200 hover:bg-surface-700"
+                    }`}
+                  >
+                    {selected.is_leaderboard_invisible ? (
+                      <>
+                        <EyeOff className="h-3.5 w-3.5" />
+                        {isDe ? "Rangliste: Versteckt" : "Leaderboard: Hidden"}
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3.5 w-3.5" />
+                        {isDe ? "Auf Rangliste verstecken" : "Hide from Leaderboard"}
                       </>
                     )}
                   </button>
@@ -826,6 +881,25 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                       moderate.mutate({
                         action: "set_bans",
                         payload: {
+                          bug_report_banned_until: permBan ? null : untilIso(),
+                          is_bug_report_permanently_banned: permBan,
+                        },
+                        successMessage: permBan
+                          ? `Permanently bug-report banned ${selected.username}`
+                          : `Bug-report banned ${selected.username} for ${banHours}h`,
+                      })
+                    }
+                    className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-left font-bold text-rose-200 hover:bg-rose-500/25"
+                  >
+                    {isDe ? "Bug-Report-Ban" : "Bug Report Ban"} ({permBan ? "Perm" : `${banHours}h`})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={moderate.isPending}
+                    onClick={() =>
+                      moderate.mutate({
+                        action: "set_bans",
+                        payload: {
                           leaderboard_banned_until: permBan ? null : untilIso(),
                           is_leaderboard_permanently_banned: permBan,
                         },
@@ -868,6 +942,8 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                           profile_edit_banned_until: null,
                           card_request_banned_until: null,
                           is_card_request_permanently_banned: false,
+                          bug_report_banned_until: null,
+                          is_bug_report_permanently_banned: false,
                           leaderboard_banned_until: null,
                           is_leaderboard_permanently_banned: false,
                           game_banned_until: null,

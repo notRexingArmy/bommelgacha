@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CardRecord } from "@/types/domain";
+import { isTauriMobile } from "@/utils/platform";
 import { createThumbnailBytes, LruUrlCache } from "./imageThumbUtils";
 import { getSupabaseClient } from "./supabaseClient";
 
@@ -11,7 +12,7 @@ interface EncryptedCacheInit {
   thumb_files: string[];
 }
 
-const MAX_CONCURRENT = 5;
+const MAX_CONCURRENT = 8;
 const BATCH_WINDOW_MS = 18;
 const MAX_BATCH_PATHS = 60;
 const SIGNED_URL_TTL_SEC = 7200;
@@ -188,17 +189,21 @@ async function resolveInTauri(card: CardRecord, variant: CardImageVariant): Prom
   cachedFullFiles.add(fileName);
   const fullUrl = buildEncryptedUrlSync("full", fileName)!;
   memoryUrlCache.set(fullKey, fullUrl);
-
-  const thumbBytes = await createThumbnailBytes(bytes);
-  if (thumbBytes) {
-    await writeEncryptedImage("thumb", fileName, thumbBytes);
-    cachedThumbFiles.add(fileName);
-    const thumbUrl = buildEncryptedUrlSync("thumb", fileName)!;
-    memoryUrlCache.set(thumbKey, thumbUrl);
-    return variant === "thumb" ? thumbUrl : fullUrl;
-  }
-
   memoryUrlCache.set(thumbKey, fullUrl);
+
+  void (async () => {
+    try {
+      const thumbBytes = await createThumbnailBytes(bytes);
+      if (thumbBytes) {
+        await writeEncryptedImage("thumb", fileName, thumbBytes);
+        cachedThumbFiles.add(fileName);
+        const thumbUrl = buildEncryptedUrlSync("thumb", fileName)!;
+        memoryUrlCache.set(thumbKey, thumbUrl);
+      }
+    } catch {
+    }
+  })();
+
   return fullUrl;
 }
 
@@ -284,13 +289,15 @@ export const storageService = {
     const inflightKey = `${card.id}:${card.image_hash}`;
     let pending = inflightMap.get(inflightKey);
     if (!pending) {
-      pending = (isTauriRuntime()
+      pending = (isTauriRuntime() && !isTauriMobile()
         ? enqueueDownload(() => resolveInTauri(card, variant))
-        : getBatchedSignedUrl(card.image_path).then((signed) => {
-            memoryUrlCache.set(`${inflightKey}:full`, signed);
-            memoryUrlCache.set(`${inflightKey}:thumb`, signed);
-            return signed;
-          })
+        : enqueueDownload(() =>
+            getBatchedSignedUrl(card.image_path).then((signed) => {
+              memoryUrlCache.set(`${inflightKey}:full`, signed);
+              memoryUrlCache.set(`${inflightKey}:thumb`, signed);
+              return signed;
+            }),
+          )
       ).finally(() => {
         inflightMap.delete(inflightKey);
       });

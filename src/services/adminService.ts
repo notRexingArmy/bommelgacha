@@ -5,7 +5,6 @@ import type {
   CardBatchRecord,
   EconomyDashboardData,
   FinishVariantRecord,
-  PackHistoryEntry,
   ProfileRecord,
   RarityRecord,
   RedeemCodeRecord,
@@ -45,6 +44,7 @@ export const adminService = {
     const { data, error } = await getSupabaseClient()
       .from("profiles")
       .select("*")
+      .eq("status", "approved")
       .order("username", { ascending: true });
     if (error) throw error;
     return data;
@@ -227,7 +227,7 @@ export const adminService = {
       .from("trades")
       .select("*")
       .order("updated_at", { ascending: false })
-      .limit(100);
+      .limit(25);
     if (error) throw error;
     if (!trades.length) return [];
 
@@ -269,31 +269,9 @@ export const adminService = {
       .from("admin_audit_logs")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(80);
+      .limit(25);
     if (error) throw error;
     return data.map((row) => ({ ...row, details: (row.details ?? {}) as Record<string, unknown> }));
-  },
-
-  async listPackHistory(): Promise<PackHistoryEntry[]> {
-    const supabase = getSupabaseClient();
-    const { data, error } = await supabase
-      .from("pack_history")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(80);
-    if (error) throw error;
-    const userIds = Array.from(new Set(data.map((r) => r.user_id)));
-    const { data: profiles } = await supabase.from("profiles").select("id, username").in("id", userIds);
-    const nameMap = new Map((profiles ?? []).map((p) => [p.id, p.username]));
-    return data.map((row) => ({
-      id: row.id,
-      user_id: row.user_id,
-      username: nameMap.get(row.user_id) ?? "Player",
-      pack_type_id: row.pack_type_id,
-      pack_count: row.pack_count,
-      pulled_count: Array.isArray(row.pulled_cards) ? row.pulled_cards.length : 0,
-      created_at: row.created_at,
-    }));
   },
 
   async listRedeemCodes(): Promise<RedeemCodeRecord[]> {
@@ -337,7 +315,7 @@ export const adminService = {
 
   async updateBugReport(
     reportId: string,
-    status: "open" | "in_progress" | "resolved" | "closed",
+    status: "open" | "in_progress" | "resolved" | "closed" | "declined",
     adminNote: string | null,
   ): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_update_bug_report", {
@@ -409,5 +387,13 @@ export const adminService = {
     const { data, error } = await getSupabaseClient().rpc("admin_get_economy_dashboard");
     if (error) throw error;
     return data as unknown as EconomyDashboardData;
+  },
+
+  async setLeaderboardInvisible(targetUserId: string, hidden: boolean): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_set_leaderboard_invisible", {
+      p_target_user_id: targetUserId,
+      p_hidden: hidden,
+    });
+    if (error) throw error;
   },
 };

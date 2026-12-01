@@ -131,7 +131,7 @@ export function AvatarDropdown({
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-64 rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl">
+        <div className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl">
           <div className="flex items-center justify-between gap-2 px-2 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {profile.avatar_url ? (
@@ -217,10 +217,10 @@ export function AvatarDropdown({
                 setOpen(false);
                 setRedeemModalOpen(true);
               }}
-              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-amber-400/30 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold leading-tight text-slate-200 transition hover:border-amber-400/30 hover:bg-white/[0.08]"
             >
               <Ticket className="h-4 w-4 text-amber-400" />
-              <span className="line-clamp-1">{t("menu.redeemCode")}</span>
+              <span>{t("menu.redeemCode")}</span>
             </button>
             <button
               type="button"
@@ -228,10 +228,10 @@ export function AvatarDropdown({
                 setOpen(false);
                 setCardRequestModalOpen(true);
               }}
-              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-emerald-400/30 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold leading-tight text-slate-200 transition hover:border-emerald-400/30 hover:bg-white/[0.08]"
             >
               <PlusCircle className="h-4 w-4 text-emerald-400" />
-              <span className="line-clamp-1">{t("menu.requestCard")}</span>
+              <span>{t("menu.requestCard")}</span>
             </button>
             <button
               type="button"
@@ -239,10 +239,10 @@ export function AvatarDropdown({
                 setOpen(false);
                 openUpdates();
               }}
-              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-sky-400/30 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold leading-tight text-slate-200 transition hover:border-sky-400/30 hover:bg-white/[0.08]"
             >
               <Newspaper className="h-4 w-4 text-sky-400" />
-              <span className="line-clamp-1">{t("menu.gameUpdates")}</span>
+              <span>{t("menu.gameUpdates")}</span>
             </button>
             <button
               type="button"
@@ -250,10 +250,10 @@ export function AvatarDropdown({
                 setOpen(false);
                 setBugReportModalOpen(true);
               }}
-              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold text-slate-200 transition hover:border-rose-400/30 hover:bg-white/[0.08]"
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold leading-tight text-slate-200 transition hover:border-rose-400/30 hover:bg-white/[0.08]"
             >
               <Bug className="h-4 w-4 text-rose-400" />
-              <span className="line-clamp-1">{t("menu.reportBug")}</span>
+              <span>{t("menu.reportBug")}</span>
             </button>
           </div>
 

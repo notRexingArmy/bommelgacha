@@ -15,11 +15,12 @@ export function TradingPage({ profile }: { profile: ProfileRecord }) {
   const { userCards, pendingTradeSet } = useCollectionData(profile.id);
   const { trades, players, createTrade, acceptTrade, declineTrade, cancelTrade } = useTradeData(profile.id);
   const partnerId = useTradeDraftStore((s) => s.partnerId);
+  const activeTradeId = useTradeDraftStore((s) => s.activeTradeId);
   const setPartner = useTradeDraftStore((s) => s.setPartner);
+  const setActiveTradeId = useTradeDraftStore((s) => s.setActiveTradeId);
   const loadCounterOffer = useTradeDraftStore((s) => s.loadCounterOffer);
   const resetDraft = useTradeDraftStore((s) => s.reset);
 
-  const [activeTradeId, setActiveTradeId] = useState<string | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -39,6 +40,7 @@ export function TradingPage({ profile }: { profile: ProfileRecord }) {
       <TradeComposer
         catalog={catalog}
         myCards={userCards.data ?? []}
+        myCoins={profile.bommel_coins}
         pendingSet={pendingTradeSet}
         partner={activePartner}
         isSubmitting={createTrade.isPending}
@@ -84,14 +86,18 @@ export function TradingPage({ profile }: { profile: ProfileRecord }) {
         onDecline={(tradeId, reason) => declineTrade.mutate({ tradeId, reason })}
         onCancel={(tradeId) => cancelTrade.mutate(tradeId)}
         onCounter={(trade: TradeDetail) => {
+          const isTradeSender = trade.sender_id === profile.id;
           const myOfferedIds = trade.items
-            .filter((i) => i.owner_side === "receiver" && i.user_card_id)
+            .filter((i) => i.owner_side === (isTradeSender ? "sender" : "receiver") && i.user_card_id)
             .map((i) => i.user_card_id!);
           const theirOfferedIds = trade.items
-            .filter((i) => i.owner_side === "sender" && i.user_card_id)
+            .filter((i) => i.owner_side === (isTradeSender ? "receiver" : "sender") && i.user_card_id)
             .map((i) => i.user_card_id!);
+          const partnerTargetId = isTradeSender ? trade.receiver_id : trade.sender_id;
+          const myCoinsOffer = isTradeSender ? (trade.sender_coins ?? 0) : (trade.receiver_coins ?? 0);
+          const theirCoinsOffer = isTradeSender ? (trade.receiver_coins ?? 0) : (trade.sender_coins ?? 0);
           setActiveTradeId(null);
-          loadCounterOffer(trade.sender_id, trade.id, myOfferedIds, theirOfferedIds);
+          loadCounterOffer(partnerTargetId, trade.id, myOfferedIds, theirOfferedIds, myCoinsOffer, theirCoinsOffer);
         }}
       />
     );

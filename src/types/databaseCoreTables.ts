@@ -53,6 +53,8 @@ type ProfilesRow = {
   profile_edit_banned_until: string | null;
   card_request_banned_until?: string | null;
   is_card_request_permanently_banned?: boolean;
+  bug_report_banned_until?: string | null;
+  is_bug_report_permanently_banned?: boolean;
   leaderboard_banned_until: string | null;
   is_leaderboard_permanently_banned: boolean;
   game_banned_until: string | null;
@@ -73,10 +75,12 @@ type ProfilesRow = {
   debug_mode_active: boolean;
   debug_unlimited_packs: boolean;
   is_invisible: boolean;
+  is_leaderboard_invisible?: boolean;
   profile_section_order?: string[] | null;
   auto_dismantle_enabled?: boolean;
   auto_dismantle_keep_count?: number;
   auto_dismantle_max_rarity_sort?: number;
+  has_unlocked_secret?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -94,7 +98,7 @@ type RaritiesRow = {
   triggers_announcement: boolean;
   triggers_custom_reveal: boolean;
   allow_per_card_border_color: boolean;
-  border_effect_type: "solid" | "gradient_vertical" | "metallic_shine" | "lightning" | "rainbow_animated";
+  border_effect_type: "solid" | "gradient_vertical" | "metallic_shine" | "lightning" | "rainbow_animated" | "solar_eclipse";
   style_config: Json;
   is_active: boolean;
   is_secret?: boolean;

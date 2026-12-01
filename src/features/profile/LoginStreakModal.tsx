@@ -72,11 +72,11 @@ export function LoginStreakModal({ profile }: { profile: ProfileRecord }) {
   return createPortal(
     <div
       onClick={() => setOpen(false)}
-      className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[105] flex items-center justify-center overflow-y-auto bg-black/80 p-3 backdrop-blur-sm sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl rounded-3xl border border-white/10 bg-[#15161d] p-6 shadow-2xl"
+        className="bommel-scroll relative max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/10 bg-[#15161d] p-4 shadow-2xl sm:p-6"
       >
         <button
           type="button"
@@ -174,7 +174,7 @@ export function LoginStreakModal({ profile }: { profile: ProfileRecord }) {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-7">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
             {STREAK_CYCLE_REWARDS.map((item) => {
               const completed = cycleDay >= item.day;
               const isToday = cycleDay === item.day && claimedToday;

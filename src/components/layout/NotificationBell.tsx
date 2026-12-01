@@ -5,6 +5,7 @@ import { ALL_BADGE_TIERS, pickBadgeText } from "@/config/badges";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useNotifications } from "@/hooks/useNotifications";
 import type { NotificationRecord } from "@/services/notificationService";
+import { useTradeDraftStore } from "@/stores/tradeDraftStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { AppLanguage } from "@/types/domain";
 
@@ -44,6 +45,11 @@ function formatNotificationText(
     const found = ALL_BADGE_TIERS.find((b) => b.tier.key === badgeKey);
     const badgeName = found ? pickBadgeText(found.tier.name, lang) : badgeKey;
     return t(notification.title_key, { badge: badgeName, defaultValue: notification.title_key });
+  }
+
+  if (notification.type === "trade_received" || notification.type === "trade_countered") {
+    const from = typeof payload.from === "string" && payload.from.trim() ? payload.from.trim() : "Player";
+    return t(notification.title_key, { ...payload, from, name: from, defaultValue: notification.title_key });
   }
 
   return t(notification.title_key, { ...payload, defaultValue: notification.title_key });
@@ -103,6 +109,10 @@ export function NotificationBell({ userId }: { userId: string }) {
       return;
     }
     if (n.type.startsWith("trade_")) {
+      const tradeId = typeof payload.trade_id === "string" ? payload.trade_id : null;
+      if (tradeId) {
+        useTradeDraftStore.getState().setActiveTradeId(tradeId);
+      }
       setActiveTab("trading");
       setOpen(false);
       return;

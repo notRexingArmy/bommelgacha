@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS public.trades (
   parent_trade_id UUID REFERENCES public.trades(id) ON DELETE SET NULL,
   sender_total_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
   receiver_total_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  sender_coins INTEGER NOT NULL DEFAULT 0 CHECK (sender_coins >= 0),
+  receiver_coins INTEGER NOT NULL DEFAULT 0 CHECK (receiver_coins >= 0),
   completed_at TIMESTAMPTZ,
   reverted_at TIMESTAMPTZ,
   reverted_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
@@ -18,6 +20,10 @@ CREATE TABLE IF NOT EXISTS public.trades (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (sender_id <> receiver_id)
 );
+
+ALTER TABLE public.trades
+  ADD COLUMN IF NOT EXISTS sender_coins INTEGER NOT NULL DEFAULT 0 CHECK (sender_coins >= 0),
+  ADD COLUMN IF NOT EXISTS receiver_coins INTEGER NOT NULL DEFAULT 0 CHECK (receiver_coins >= 0);
 
 CREATE INDEX IF NOT EXISTS idx_trades_receiver_status ON public.trades(receiver_id, status);
 CREATE INDEX IF NOT EXISTS idx_trades_sender_status ON public.trades(sender_id, status);
@@ -182,12 +188,16 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.create_trade(UUID, UUID[], UUID[], UUID, UUID);
+
 CREATE OR REPLACE FUNCTION public.create_trade(
   p_receiver_id UUID,
   p_sender_card_ids UUID[],
   p_receiver_card_ids UUID[],
   p_parent_trade_id UUID DEFAULT NULL,
-  p_idempotency_key UUID DEFAULT gen_random_uuid()
+  p_idempotency_key UUID DEFAULT gen_random_uuid(),
+  p_sender_coins INTEGER DEFAULT 0,
+  p_receiver_coins INTEGER DEFAULT 0
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -204,6 +214,8 @@ DECLARE
   v_all_card_ids UUID[];
   v_sender_count INTEGER;
   v_receiver_count INTEGER;
+  v_sender_coins INTEGER := COALESCE(p_sender_coins, 0);
+  v_receiver_coins INTEGER := COALESCE(p_receiver_coins, 0);
   v_sender_value NUMERIC(14, 2) := 0;
   v_receiver_value NUMERIC(14, 2) := 0;
   v_trade_id UUID;
@@ -216,6 +228,9 @@ BEGIN
   IF p_receiver_id IS NULL OR p_receiver_id = v_uid THEN
     RAISE EXCEPTION 'Invalid trade partner';
   END IF;
+  IF v_sender_coins < 0 OR v_receiver_coins < 0 OR v_sender_coins > 10000000 OR v_receiver_coins > 10000000 THEN
+    RAISE EXCEPTION 'Invalid BommelCoin amount';
+  END IF;
 
   SELECT response INTO v_existing
   FROM public.idempotency_keys
@@ -227,17 +242,25 @@ BEGIN
   v_sender_count := COALESCE(array_length(p_sender_card_ids, 1), 0);
   v_receiver_count := COALESCE(array_length(p_receiver_card_ids, 1), 0);
 
-  IF v_sender_count < 1 OR v_receiver_count < 1 THEN
-    RAISE EXCEPTION 'Both sides must offer at least one card';
+  IF (v_sender_count < 1 AND v_sender_coins < 1) OR (v_receiver_count < 1 AND v_receiver_coins < 1) THEN
+    RAISE EXCEPTION 'Both sides must offer at least one card or BommelCoins';
   END IF;
-  IF (v_sender_count + v_receiver_count) > 20 THEN
-    RAISE EXCEPTION 'Maximum 20 cards allowed per trade';
+  IF (v_sender_count + v_receiver_count) > 25 THEN
+    RAISE EXCEPTION 'Maximum 25 cards allowed per trade';
   END IF;
 
-  SELECT ARRAY(SELECT DISTINCT x FROM unnest(p_sender_card_ids || p_receiver_card_ids) AS x ORDER BY x ASC)
-  INTO v_all_card_ids;
-  IF array_length(v_all_card_ids, 1) <> (v_sender_count + v_receiver_count) THEN
-    RAISE EXCEPTION 'Duplicate card copy in trade request';
+  IF (v_sender_count + v_receiver_count) > 0 THEN
+    SELECT ARRAY(
+      SELECT DISTINCT x
+      FROM unnest(COALESCE(p_sender_card_ids, ARRAY[]::UUID[]) || COALESCE(p_receiver_card_ids, ARRAY[]::UUID[])) AS x
+      ORDER BY x ASC
+    )
+    INTO v_all_card_ids;
+    IF COALESCE(array_length(v_all_card_ids, 1), 0) <> (v_sender_count + v_receiver_count) THEN
+      RAISE EXCEPTION 'Duplicate card copy in trade request';
+    END IF;
+  ELSE
+    v_all_card_ids := ARRAY[]::UUID[];
   END IF;
 
   v_first_uid := LEAST(v_uid, p_receiver_id);
@@ -266,28 +289,43 @@ BEGIN
   IF NOT v_receiver.accepting_trades THEN
     RAISE EXCEPTION 'Partner is not accepting trade offers';
   END IF;
-
-  PERFORM 1 FROM public.user_cards WHERE id = ANY(v_all_card_ids) ORDER BY id ASC FOR UPDATE;
-
-  SELECT COALESCE(SUM(public.compute_trade_card_value(p_receiver_id, uc.card_id, uc.finish_id)), 0), COUNT(*)
-  INTO v_sender_value, v_sender_count
-  FROM public.user_cards uc
-  JOIN public.cards c ON c.id = uc.card_id AND c.status = 'active'
-  WHERE uc.id = ANY(p_sender_card_ids) AND uc.user_id = v_uid;
-
-  IF v_sender_count <> array_length(p_sender_card_ids, 1) THEN
-    RAISE EXCEPTION 'One or more offered cards are invalid or not owned by you';
+  IF v_sender.bommel_coins < v_sender_coins THEN
+    RAISE EXCEPTION 'Insufficient BommelCoins for your offer';
+  END IF;
+  IF v_receiver.bommel_coins < v_receiver_coins THEN
+    RAISE EXCEPTION 'Partner does not have enough BommelCoins';
   END IF;
 
-  SELECT COALESCE(SUM(public.compute_trade_card_value(v_uid, uc.card_id, uc.finish_id)), 0), COUNT(*)
-  INTO v_receiver_value, v_receiver_count
-  FROM public.user_cards uc
-  JOIN public.cards c ON c.id = uc.card_id AND c.status = 'active'
-  WHERE uc.id = ANY(p_receiver_card_ids) AND uc.user_id = p_receiver_id;
-
-  IF v_receiver_count <> array_length(p_receiver_card_ids, 1) THEN
-    RAISE EXCEPTION 'One or more requested cards are invalid or not owned by partner';
+  IF array_length(v_all_card_ids, 1) IS NOT NULL THEN
+    PERFORM 1 FROM public.user_cards WHERE id = ANY(v_all_card_ids) ORDER BY id ASC FOR UPDATE;
   END IF;
+
+  IF v_sender_count > 0 THEN
+    SELECT COALESCE(SUM(public.compute_trade_card_value(p_receiver_id, uc.card_id, uc.finish_id)), 0), COUNT(*)
+    INTO v_sender_value, v_sender_count
+    FROM public.user_cards uc
+    JOIN public.cards c ON c.id = uc.card_id AND c.status = 'active'
+    WHERE uc.id = ANY(p_sender_card_ids) AND uc.user_id = v_uid;
+
+    IF v_sender_count <> COALESCE(array_length(p_sender_card_ids, 1), 0) THEN
+      RAISE EXCEPTION 'One or more offered cards are invalid or not owned by you';
+    END IF;
+  END IF;
+
+  IF v_receiver_count > 0 THEN
+    SELECT COALESCE(SUM(public.compute_trade_card_value(v_uid, uc.card_id, uc.finish_id)), 0), COUNT(*)
+    INTO v_receiver_value, v_receiver_count
+    FROM public.user_cards uc
+    JOIN public.cards c ON c.id = uc.card_id AND c.status = 'active'
+    WHERE uc.id = ANY(p_receiver_card_ids) AND uc.user_id = p_receiver_id;
+
+    IF v_receiver_count <> COALESCE(array_length(p_receiver_card_ids, 1), 0) THEN
+      RAISE EXCEPTION 'One or more requested cards are invalid or not owned by partner';
+    END IF;
+  END IF;
+
+  v_sender_value := v_sender_value + v_sender_coins;
+  v_receiver_value := v_receiver_value + v_receiver_coins;
 
   IF v_sender_value < (v_receiver_value * 0.25) OR v_receiver_value < (v_sender_value * 0.25) THEN
     RAISE EXCEPTION 'Trade violates the 25%% fair value rule';
@@ -299,27 +337,37 @@ BEGIN
     WHERE id = p_parent_trade_id AND status = 'pending' AND receiver_id = v_uid AND sender_id = p_receiver_id;
   END IF;
 
-  INSERT INTO public.trades (sender_id, receiver_id, status, parent_trade_id, sender_total_value, receiver_total_value)
-  VALUES (v_uid, p_receiver_id, 'pending', p_parent_trade_id, v_sender_value, v_receiver_value)
+  INSERT INTO public.trades (
+    sender_id, receiver_id, status, parent_trade_id,
+    sender_total_value, receiver_total_value, sender_coins, receiver_coins
+  )
+  VALUES (
+    v_uid, p_receiver_id, 'pending', p_parent_trade_id,
+    v_sender_value, v_receiver_value, v_sender_coins, v_receiver_coins
+  )
   RETURNING id INTO v_trade_id;
 
-  FOR v_rec IN
-    SELECT uc.id, uc.card_id, uc.finish_id, uc.is_traded,
-           public.compute_trade_card_value(p_receiver_id, uc.card_id, uc.finish_id) AS val
-    FROM public.user_cards uc WHERE uc.id = ANY(p_sender_card_ids)
-  LOOP
-    INSERT INTO public.trade_items (trade_id, user_card_id, card_id, finish_id, owner_side, was_traded_before, snapshot_point_value)
-    VALUES (v_trade_id, v_rec.id, v_rec.card_id, v_rec.finish_id, 'sender', v_rec.is_traded, v_rec.val);
-  END LOOP;
+  IF v_sender_count > 0 THEN
+    FOR v_rec IN
+      SELECT uc.id, uc.card_id, uc.finish_id, uc.is_traded,
+             public.compute_trade_card_value(p_receiver_id, uc.card_id, uc.finish_id) AS val
+      FROM public.user_cards uc WHERE uc.id = ANY(p_sender_card_ids)
+    LOOP
+      INSERT INTO public.trade_items (trade_id, user_card_id, card_id, finish_id, owner_side, was_traded_before, snapshot_point_value)
+      VALUES (v_trade_id, v_rec.id, v_rec.card_id, v_rec.finish_id, 'sender', v_rec.is_traded, v_rec.val);
+    END LOOP;
+  END IF;
 
-  FOR v_rec IN
-    SELECT uc.id, uc.card_id, uc.finish_id, uc.is_traded,
-           public.compute_trade_card_value(v_uid, uc.card_id, uc.finish_id) AS val
-    FROM public.user_cards uc WHERE uc.id = ANY(p_receiver_card_ids)
-  LOOP
-    INSERT INTO public.trade_items (trade_id, user_card_id, card_id, finish_id, owner_side, was_traded_before, snapshot_point_value)
-    VALUES (v_trade_id, v_rec.id, v_rec.card_id, v_rec.finish_id, 'receiver', v_rec.is_traded, v_rec.val);
-  END LOOP;
+  IF v_receiver_count > 0 THEN
+    FOR v_rec IN
+      SELECT uc.id, uc.card_id, uc.finish_id, uc.is_traded,
+             public.compute_trade_card_value(v_uid, uc.card_id, uc.finish_id) AS val
+      FROM public.user_cards uc WHERE uc.id = ANY(p_receiver_card_ids)
+    LOOP
+      INSERT INTO public.trade_items (trade_id, user_card_id, card_id, finish_id, owner_side, was_traded_before, snapshot_point_value)
+      VALUES (v_trade_id, v_rec.id, v_rec.card_id, v_rec.finish_id, 'receiver', v_rec.is_traded, v_rec.val);
+    END LOOP;
+  END IF;
 
   INSERT INTO public.notifications (user_id, type, title_key, payload)
   VALUES (
@@ -336,6 +384,8 @@ BEGIN
   RETURN v_response;
 END;
 $$;
+
+GRANT EXECUTE ON FUNCTION public.create_trade(UUID, UUID[], UUID[], UUID, UUID, INTEGER, INTEGER) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.accept_trade(
   p_trade_id UUID,
@@ -413,6 +463,9 @@ BEGIN
      OR (v_receiver.trade_banned_until IS NOT NULL AND v_receiver.trade_banned_until > now())
      OR public.is_blocked_between(v_trade.sender_id, v_trade.receiver_id) THEN
     v_anomaly_reason := 'account_trade_restricted';
+  ELSIF v_sender.bommel_coins < COALESCE(v_trade.sender_coins, 0)
+     OR v_receiver.bommel_coins < COALESCE(v_trade.receiver_coins, 0) THEN
+    v_anomaly_reason := 'insufficient_coins';
   END IF;
 
   IF v_anomaly_reason IS NULL THEN
@@ -461,10 +514,14 @@ BEGIN
     END LOOP;
   END IF;
 
+  v_sender_value := v_sender_value + COALESCE(v_trade.sender_coins, 0);
+  v_receiver_value := v_receiver_value + COALESCE(v_trade.receiver_coins, 0);
+
   IF v_anomaly_reason IS NULL THEN
-    IF array_length(v_sender_ids, 1) IS NULL OR array_length(v_receiver_ids, 1) IS NULL THEN
+    IF (array_length(v_sender_ids, 1) IS NULL AND COALESCE(v_trade.sender_coins, 0) <= 0)
+       OR (array_length(v_receiver_ids, 1) IS NULL AND COALESCE(v_trade.receiver_coins, 0) <= 0) THEN
       v_anomaly_reason := 'empty_trade_side';
-    ELSIF (array_length(v_sender_ids, 1) + array_length(v_receiver_ids, 1)) > 20 THEN
+    ELSIF (COALESCE(array_length(v_sender_ids, 1), 0) + COALESCE(array_length(v_receiver_ids, 1), 0)) > 25 THEN
       v_anomaly_reason := 'exceeds_max_cards';
     ELSIF v_sender_value < (v_receiver_value * 0.25) OR v_receiver_value < (v_sender_value * 0.25) THEN
       v_anomaly_reason := 'fair_value_violation';
@@ -489,13 +546,29 @@ BEGIN
     RETURN v_response;
   END IF;
 
-  UPDATE public.user_cards
-  SET user_id = v_trade.receiver_id, is_traded = true, is_favorite = false
-  WHERE id = ANY(v_sender_ids);
+  IF array_length(v_sender_ids, 1) IS NOT NULL THEN
+    UPDATE public.user_cards
+    SET user_id = v_trade.receiver_id, is_traded = true, is_favorite = false, is_locked = false, obtained_at = now()
+    WHERE id = ANY(v_sender_ids);
+  END IF;
 
-  UPDATE public.user_cards
-  SET user_id = v_trade.sender_id, is_traded = true, is_favorite = false
-  WHERE id = ANY(v_receiver_ids);
+  IF array_length(v_receiver_ids, 1) IS NOT NULL THEN
+    UPDATE public.user_cards
+    SET user_id = v_trade.sender_id, is_traded = true, is_favorite = false, is_locked = false, obtained_at = now()
+    WHERE id = ANY(v_receiver_ids);
+  END IF;
+
+  IF COALESCE(v_trade.sender_coins, 0) > 0 OR COALESCE(v_trade.receiver_coins, 0) > 0 THEN
+    UPDATE public.profiles
+    SET bommel_coins = bommel_coins - COALESCE(v_trade.sender_coins, 0) + COALESCE(v_trade.receiver_coins, 0),
+        updated_at = now()
+    WHERE id = v_trade.sender_id;
+
+    UPDATE public.profiles
+    SET bommel_coins = bommel_coins - COALESCE(v_trade.receiver_coins, 0) + COALESCE(v_trade.sender_coins, 0),
+        updated_at = now()
+    WHERE id = v_trade.receiver_id;
+  END IF;
 
   UPDATE public.trades
   SET status = 'accepted',
@@ -514,6 +587,7 @@ BEGIN
 
   v_response := jsonb_build_object('trade_id', p_trade_id, 'status', 'accepted', 'aborted', false, 'cancelled_other_trades', v_cancelled_other);
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response) VALUES (p_idempotency_key, v_uid, 'accept_trade', v_response);
+  PERFORM public.prune_old_trades();
   RETURN v_response;
 END;
 $$;
@@ -569,6 +643,7 @@ BEGIN
 
   v_response := jsonb_build_object('trade_id', p_trade_id, 'status', 'declined');
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response) VALUES (p_idempotency_key, v_uid, 'decline_trade', v_response);
+  PERFORM public.prune_old_trades();
   RETURN v_response;
 END;
 $$;
@@ -610,7 +685,48 @@ BEGIN
 
   v_response := jsonb_build_object('trade_id', p_trade_id, 'status', 'cancelled');
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response) VALUES (p_idempotency_key, v_uid, 'cancel_trade', v_response);
+  PERFORM public.prune_old_trades();
   RETURN v_response;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.prune_old_trades()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_deleted INTEGER := 0;
+BEGIN
+  WITH global_keep AS (
+    SELECT id
+    FROM public.trades
+    WHERE status <> 'pending'
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 25
+  ),
+  per_user_keep AS (
+    SELECT id
+    FROM (
+      SELECT
+        u.id,
+        ROW_NUMBER() OVER (PARTITION BY u.uid ORDER BY u.updated_at DESC, u.id DESC) AS rn
+      FROM (
+        SELECT id, sender_id AS uid, updated_at FROM public.trades WHERE status <> 'pending'
+        UNION ALL
+        SELECT id, receiver_id AS uid, updated_at FROM public.trades WHERE status <> 'pending'
+      ) u
+    ) ranked
+    WHERE ranked.rn <= 10
+  )
+  DELETE FROM public.trades t
+  WHERE t.status <> 'pending'
+    AND t.id NOT IN (SELECT id FROM global_keep)
+    AND t.id NOT IN (SELECT id FROM per_user_keep);
+
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
 END;
 $$;
 
@@ -655,3 +771,5 @@ CREATE POLICY trade_items_read ON public.trade_items
   );
 
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.trades; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+SELECT public.prune_old_trades();

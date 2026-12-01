@@ -20,6 +20,14 @@ export const gachaService = {
     return data as unknown as OpenPacksResult;
   },
 
+  async flushPackAnnouncements(announcementId?: string | null): Promise<number> {
+    const { data, error } = await getSupabaseClient().rpc("flush_pack_announcements", {
+      p_announcement_id: announcementId ?? null,
+    });
+    if (error) throw error;
+    return Number(data ?? 0);
+  },
+
   async fetchRarePullsFeed(limit = 20): Promise<RarePullEntry[]> {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase

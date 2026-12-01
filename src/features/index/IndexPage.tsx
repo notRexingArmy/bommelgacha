@@ -15,6 +15,9 @@ import { VirtualizedIndexTable, type IndexRowData } from "./VirtualizedIndexTabl
 export function IndexPage({ profile }: { profile: ProfileRecord }) {
   const { t } = useTranslation();
   const setCardRequestModalOpen = useUiStore((s) => s.setCardRequestModalOpen);
+  const debugSimulateUndiscoveredSecret = useUiStore((s) => s.debugSimulateUndiscoveredSecret);
+  const setDebugSimulateUndiscoveredSecret = useUiStore((s) => s.setDebugSimulateUndiscoveredSecret);
+  const effectiveAdminView = profile.role === "admin" && !debugSimulateUndiscoveredSecret;
   const catalogQuery = useCatalog();
   const { userCards, pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profile.id);
 
@@ -61,7 +64,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
       .map((card) => {
         const rarity = rarityMap.get(card.rarity_id);
         if (!rarity) return null;
-        if (rarity.is_secret && !card.first_discovered_at && profile.role !== "admin") return null;
+        if (rarity.is_secret && (debugSimulateUndiscoveredSecret || (!card.first_discovered_at && !effectiveAdminView))) return null;
         const owned = ownedByCard.get(card.id) ?? { total: 0, byFinish: {} };
         return {
           card,
@@ -104,7 +107,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
         if (filters.sortBy === "name_asc") return a.card.name.localeCompare(b.card.name);
         return a.card.rank - b.card.rank;
       });
-  }, [catalog, userCards.data, filters, globalCollectedSet, profile.role]);
+  }, [catalog, userCards.data, filters, globalCollectedSet, effectiveAdminView, debugSimulateUndiscoveredSecret]);
 
   if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
 
@@ -112,7 +115,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
   const visibleCount = catalog.cards.filter((c) => {
     if (c.is_hidden) return false;
     const rar = rarityById.get(c.rarity_id);
-    if (rar?.is_secret && !c.first_discovered_at && profile.role !== "admin") return false;
+    if (rar?.is_secret && (debugSimulateUndiscoveredSecret || (!c.first_discovered_at && !effectiveAdminView))) return false;
     return true;
   }).length;
 
@@ -135,8 +138,28 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
         </button>
       </div>
 
+      {profile.role === "admin" && debugSimulateUndiscoveredSecret && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-500/40 bg-purple-950/35 px-4 py-2.5 text-xs text-purple-100">
+          <span className="font-semibold">
+            {useUiStore.getState().language === "de"
+              ? "Admin-Vorschau aktiv: „???“-Slot wird vor der Erstentdeckung simuliert."
+              : "Admin Preview Active: Simulating pre-discovery '???' Secret teaser state."}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDebugSimulateUndiscoveredSecret(false)}
+            className="rounded-lg bg-purple-500 px-3 py-1 font-extrabold text-surface-950 hover:bg-purple-400"
+          >
+            {useUiStore.getState().language === "de"
+              ? "Live-Entdeckung simulieren"
+              : "Simulate Live Discovery"}
+          </button>
+        </div>
+      )}
+
       <IndexFilters
         catalog={catalog}
+        isAdmin={profile.role === "admin"}
         state={filters}
         onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
       />

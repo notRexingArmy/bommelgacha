@@ -187,13 +187,20 @@ export function CommunitySplitPanel({
       )}
 
       {showPulls && (
-      <div className="rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
+      <div className="flex flex-col rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
         <h2 className="mb-3.5 text-base font-bold text-white">{t("home.communityRarePulls")}</h2>
 
         {rarePulls.length === 0 ? (
           <p className="py-6 text-center text-xs text-slate-500">{t("home.noRarePulls")}</p>
         ) : (
-          <ul className="bommel-scroll max-h-80 space-y-2 overflow-y-auto pr-1">
+          <div className={showTrades ? "relative min-h-[20rem] flex-1" : "min-h-[20rem]"}>
+          <ul
+            className={
+              showTrades
+                ? "bommel-scroll max-h-[34rem] space-y-2 overflow-y-auto pr-1 lg:absolute lg:inset-0 lg:max-h-none"
+                : "bommel-scroll max-h-[34rem] space-y-2 overflow-y-auto pr-1"
+            }
+          >
             {rarePulls.map((entry) => {
               const card = cardMap.get(entry.card_id);
               const rarity = rarityMap.get(entry.rarity_id);
@@ -372,6 +379,7 @@ export function CommunitySplitPanel({
               );
             })}
           </ul>
+          </div>
         )}
       </div>
       )}

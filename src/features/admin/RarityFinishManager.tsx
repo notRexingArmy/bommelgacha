@@ -11,6 +11,7 @@ import type { CatalogSnapshot, FinishVariantRecord, RarityRecord } from "@/types
 
 function rarityBarColor(r: RarityRecord): string {
   const cfg = (r.style_config ?? {}) as Record<string, string | undefined>;
+  if (r.border_effect_type === "solar_eclipse") return "#a855f7";
   if (r.border_effect_type === "rainbow_animated") return "#f472b6";
   if (r.border_effect_type === "lightning") return cfg.defaultColor ?? "#38bdf8";
   if (r.border_effect_type === "gradient_vertical") return cfg.topColor ?? "#fb923c";
@@ -480,6 +481,7 @@ export function RarityFinishManager({ catalog }: { catalog: CatalogSnapshot }) {
                 <option value="metallic_shine">metallic_shine</option>
                 <option value="lightning">lightning</option>
                 <option value="rainbow_animated">rainbow_animated</option>
+                <option value="solar_eclipse">solar_eclipse</option>
               </select>
             </label>
             <label className="space-y-1">

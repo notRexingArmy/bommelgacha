@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Clock, Flame, Sparkles, Zap } from "lucide-react";
+import { useCatalog } from "@/hooks/useCatalog";
 import { liveEventService } from "@/services/liveEventService";
 import { useUiStore } from "@/stores/uiStore";
 import type { LiveEventAccent } from "@/types/domain";
@@ -45,14 +46,16 @@ function formatRemaining(endsIso: string, lang: "de" | "en"): string {
 
 export function ActiveEventBanner() {
   const language = useUiStore((s) => s.language);
+  const catalogQuery = useCatalog();
   const eventsQuery = useQuery({
     queryKey: ["live-events"],
     queryFn: () => liveEventService.listActiveEvents(),
-    staleTime: 1000 * 60 * 3,
+    staleTime: 1000 * 30,
   });
 
   const events = eventsQuery.data ?? [];
   if (events.length === 0) return null;
+  const rarityById = new Map((catalogQuery.data?.rarities ?? []).map((r) => [r.id, r]));
 
   return (
     <div className="space-y-2.5">
@@ -61,6 +64,14 @@ export function ActiveEventBanner() {
         const badges: string[] = [];
         if (Number(ev.holo_multiplier) > 1) badges.push(`${Number(ev.holo_multiplier)}× HOLO`);
         if (Number(ev.bommel_multiplier) > 1) badges.push(`${Number(ev.bommel_multiplier)}× BOMMEL`);
+        if (ev.boost_rarity_id && Number(ev.boost_rarity_multiplier ?? 1) > 1) {
+          const boostR = rarityById.get(ev.boost_rarity_id);
+          if (boostR) {
+            badges.push(
+              `${Number(ev.boost_rarity_multiplier)}× ${language === "de" ? boostR.name_de : boostR.name_en}`,
+            );
+          }
+        }
         if (Number(ev.dismantle_multiplier) > 1) {
           const pct = Math.round((Number(ev.dismantle_multiplier) - 1) * 100);
           badges.push(language === "de" ? `+${pct}% Zerlege-Coins` : `+${pct}% Dismantle Coins`);

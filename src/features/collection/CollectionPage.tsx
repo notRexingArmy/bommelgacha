@@ -55,6 +55,18 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const catalog = catalogQuery.data;
+  const targetProfile = isOwn ? profile : viewedProfileQuery.data;
+
+  const canSeeSecret = useMemo(() => {
+    if (profile.role === "admin" || targetProfile?.has_unlocked_secret) return true;
+    if (!catalog || !userCards.data) return false;
+    const rarById = new Map(catalog.rarities.map((r) => [r.id, r]));
+    const cardById = new Map(catalog.cards.map((c) => [c.id, c]));
+    return userCards.data.some((uc) => {
+      const c = cardById.get(uc.card_id);
+      return Boolean(c && rarById.get(c.rarity_id)?.is_secret);
+    });
+  }, [profile.role, targetProfile?.has_unlocked_secret, catalog, userCards.data]);
 
   const items = useMemo(() => {
     if (!catalog || !userCards.data) return [];
@@ -65,6 +77,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
       filters.showMode,
       filters.variantFilter,
       language,
+      canSeeSecret,
     );
 
     const q = filters.search.trim().toLowerCase();
@@ -92,7 +105,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
     });
 
     return sortCollectionItems(filtered, filters.sortBy);
-  }, [catalog, userCards.data, pendingTradeSet, filters, language]);
+  }, [catalog, userCards.data, pendingTradeSet, filters, language, canSeeSecret]);
 
   if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
 
@@ -137,6 +150,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
 
       <CollectionFilters
         catalog={catalog}
+        canSeeSecret={canSeeSecret}
         state={filters}
         onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
       />

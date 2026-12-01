@@ -124,6 +124,9 @@ jobs:
       - name: Initialize Tauri Android project
         run: npx tauri android init --ci
 
+      - name: Apply Android app icons
+        run: cp -rf src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
+
       - name: Configure portrait orientation and deep link in AndroidManifest
         shell: bash
         run: |

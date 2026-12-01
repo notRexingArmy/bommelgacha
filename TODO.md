@@ -2,12 +2,25 @@
 
 ## FIXED STUFF / CHANGED STUFF (FOR CHANGELOG)
 
-- (v1.2.0 changelog written in `src/config/changelog.ts`)
+
 
 ## KNOWN BUGS / CHANGES NEEDED
 
 
 - move the storage for card images to cloudflare r2
+
+  - create a github action cron worklow so it does a single GET request to the Supabase REST API so it counts as activity to prevent the 7-day inactivity from supabase
+
+
+
+- nerf the daily quest rewards
+- rework the dupe image detector completely, flags so many false cards and even the actual dupes he doesnt find
+
+- [ ] More Mobile Support (iOS?)
+
+- when using a larger menu width, the profile background is not accounted for properly and looks different to other widths
+
+- add an admin panel option to change a quest specific reward or add new quests/delete quests
 
 
 ## Roadmap
@@ -19,22 +32,7 @@
 - [ ] Add automated shop rotation schedule / admin rotation editor for `shop_items`.
 
 
-### v1.2 — Cosmetics, Fusion & Bounty Board
-- [x] Bounty Board:
-  - [x] Allow players to post bounties (e.g. 300 BommelCoin + 1 Mythical) for a specific card so other players can fulfill the trade.
-- [x] Daily/Weekly Quests
-- [x] Live events (e.g. 2× HOLO weekend) with an active event banner on the Home screen.
-- [x] Rare Pulls webhook for discord
-
-
 ### v1.3 — Minigames & Community Submissions
-- [ ] Daily **"Guess the Card"**:
-  - [ ] Once per day, shows a zoomed-in, pixelated card from the Index.
-  - [ ] 5 tries total; each wrong guess zooms out and sharpens the image.
-  - [ ] Autocomplete text input supporting rank lookup (so players don't need to recall full names from memory).
-  - [ ] Trivia streak badge.
-- [ ] **"Higher or Lower"** minigame (no-reward casual mode guessing if the next card is ranked higher or lower than the previous one).
-- [ ] More Mobile Support (iOS?), Push notifications as well
 - Shop
   - [ ] Replace synthesized Web Audio placeholder tones in `src/services/soundService.ts` with custom `.ogg`/`.wav` sound effects (pack tear, card flip, rare pull, Mythical+ spotlight fanfare, UI click, trade accepted).
   - [ ] Add optional per-card audio clips (`cards.audio_path`) playback in `CardDetailModal`.
@@ -66,13 +64,11 @@
 - [ ] **Wonder Pick**: Spend BommelCoins or a daily token to pick 1 random face-down card from a recent pack another player just opened.
 - [ ] **Global Community Goals**: Server-wide weekly milestones (e.g. "Open 5,000 packs together" or "Complete 200 trades") with a live Home screen progress bar that unlocks rewards for everyone.
 - [ ] **Profile Guestbook / Reactions**: Let friends leave preset stickers or short reactions on profiles and showcase cards.
-- [ ] **Card Voting / Community Polls**: Let players vote on submitted cards, event themes, or "Card of the Week" (winner gets a Home spotlight).
 - [ ] **Gifting**: Send a free pack or card directly to a friend (pairs well with Birthday rewards).
 - [ ] **Clubs / Squads**: Small friend groups with a shared squad leaderboard, squad badge, and group pull feed.
 
 ### Events & Retention
 - [ ] **Limited-Time / Seasonal Cards & Event Packs**: Cards only pullable during a specific window (Halloween, Christmas, April Fools, anniversaries) with a seasonal tag.
-- [ ] **Happy Hour / Flash Drops**: Short 1–2 hour boosts (2× pack regen, +50% dismantle coins, boosted Holo/Bommel odds) announced via Home banner + Discord webhook.
 - [ ] **Weekly Spotlight / Featured Card**: One rotating card per week with slightly boosted odds and a Home banner preview.
 - [ ] **Daily Spin Wheel**: Free daily spin for small bonuses (extra pack, coins, temporary luck boost, or mystery ticket).
 

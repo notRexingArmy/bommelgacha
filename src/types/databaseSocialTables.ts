@@ -39,6 +39,8 @@ type TradesRow = {
   parent_trade_id: string | null;
   sender_total_value: number;
   receiver_total_value: number;
+  sender_coins: number;
+  receiver_coins: number;
   completed_at: string | null;
   reverted_at: string | null;
   reverted_by: string | null;
@@ -105,7 +107,7 @@ type BugReportsRow = {
   user_id: string;
   title: string;
   description: string;
-  status: "open" | "in_progress" | "resolved" | "closed";
+  status: "open" | "in_progress" | "resolved" | "closed" | "declined";
   admin_note: string | null;
   created_at: string;
   updated_at: string;

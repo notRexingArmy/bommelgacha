@@ -9,6 +9,7 @@ import { UpdateBanner } from "@/components/layout/UpdateBanner";
 import { UpdateSplashScreen } from "@/components/layout/UpdateSplashScreen";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { CHANGELOG_ENTRIES } from "@/config/changelog";
+import { GAME_CONFIG } from "@/config/gameConfig";
 import { BannedScreen } from "@/features/auth/BannedScreen";
 import { LoginScreen } from "@/features/auth/LoginScreen";
 import { PendingApprovalScreen } from "@/features/auth/PendingApprovalScreen";
@@ -23,12 +24,16 @@ import { useAuth } from "@/hooks/useAuth";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { accountSwitcherService } from "@/services/accountSwitcherService";
+import { gachaService } from "@/services/gachaService";
+import { mobileNotificationService } from "@/services/mobileNotificationService";
 import { sessionService } from "@/services/sessionService";
 import { soundService } from "@/services/soundService";
 import { getBerlinDateKey, getMsUntilNextBerlinMidnight, streakService } from "@/services/streakService";
 import { useToastStore } from "@/stores/toastStore";
-import { useUiStore } from "@/stores/uiStore";
+import { LAYOUT_WIDTH_CLASS, useUiStore } from "@/stores/uiStore";
 import type { LoginStreakClaimResult } from "@/types/domain";
+import { isMobilePlatform, isTauriDesktop } from "@/utils/platform";
+import { updateTaskbarPackBadge } from "@/utils/taskbarBadge";
 import { ReconnectOverlay } from "./ReconnectOverlay";
 
 const AdminPage = lazy(() => import("@/features/admin/AdminPage").then((m) => ({ default: m.AdminPage })));
@@ -61,11 +66,16 @@ export function App() {
   const viewingFriends = useUiStore((s) => s.viewingFriends);
   const viewingSettings = useUiStore((s) => s.viewingSettings);
   const viewingUpdates = useUiStore((s) => s.viewingUpdates);
+  const layoutWidth = useUiStore((s) => s.layoutWidth);
+  const language = useUiStore((s) => s.language);
+  const showTaskbarPackBadge = useUiStore((s) => s.showTaskbarPackBadge);
+  const mobilePushPacksFull = useUiStore((s) => s.mobilePushPacksFull);
   const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
   const setDebugExitModalOpen = useUiStore((s) => s.setDebugExitModalOpen);
   const claimedForUserRef = useRef<string | null>(null);
   const hydratedPrefsRef = useRef<string | null>(null);
   const checkedVersionForUserRef = useRef<string | null>(null);
+  const prevPacksStoredRef = useRef<number | null>(null);
   const [berlinDayKey, setBerlinDayKey] = useState<string>(() => getBerlinDateKey());
   const [streakSyncSeq, setStreakSyncSeq] = useState(0);
   const [streakClaimPopup, setStreakClaimPopup] = useState<LoginStreakClaimResult | null>(null);
@@ -77,6 +87,67 @@ export function App() {
 
   const isReviewer = Boolean(profile && (profile.role === "admin" || profile.role === "helper"));
   useRealtimeSync(profile?.id, isApprovedActive, isReviewer);
+
+  const taskbarPackStatusQuery = useQuery({
+    queryKey: ["pack-status", profile?.id],
+    queryFn: () => gachaService.getPackStatus(),
+    enabled: Boolean(
+      isApprovedActive &&
+        ((isTauriDesktop() && showTaskbarPackBadge) || (isMobilePlatform() && mobilePushPacksFull)),
+    ),
+    staleTime: 1000 * 60,
+  });
+
+  useEffect(() => {
+    if (!isApprovedActive || !isTauriDesktop() || !showTaskbarPackBadge) {
+      void updateTaskbarPackBadge(null);
+      return;
+    }
+    void updateTaskbarPackBadge(taskbarPackStatusQuery.data?.packs_stored ?? 0);
+  }, [isApprovedActive, showTaskbarPackBadge, taskbarPackStatusQuery.data?.packs_stored]);
+
+  useEffect(() => {
+    if (!isApprovedActive || !isMobilePlatform() || !mobilePushPacksFull) {
+      prevPacksStoredRef.current = null;
+      void mobileNotificationService.cancelPacksFullNotification();
+      return;
+    }
+
+    void mobileNotificationService.ensurePermission();
+    const status = taskbarPackStatusQuery.data;
+    if (!status) return;
+
+    const prev = prevPacksStoredRef.current;
+    prevPacksStoredRef.current = status.packs_stored;
+
+    if (status.packs_stored >= status.pack_cap) {
+      void mobileNotificationService.cancelPacksFullNotification();
+      if (prev !== null && prev < status.pack_cap) {
+        void mobileNotificationService.sendMobileNotification({
+          id: 41001,
+          title: language === "de" ? "Bommel Gacha — Packs voll!" : "Bommel Gacha — Packs Full!",
+          body:
+            language === "de"
+              ? `Alle ${status.pack_cap}/${status.pack_cap} kostenlosen Packs sind wieder bereit zum Öffnen!`
+              : `All ${status.pack_cap}/${status.pack_cap} free packs are full and ready to open!`,
+        });
+      }
+      return;
+    }
+
+    const remainingPacks = Math.max(0, status.pack_cap - status.packs_stored - 1);
+    const totalSeconds =
+      Math.max(1, status.next_pack_in_seconds) + remainingPacks * GAME_CONFIG.PACK_REGEN_SECONDS;
+    const fullAt = new Date(Date.now() + totalSeconds * 1000);
+    void mobileNotificationService.schedulePacksFullNotification(fullAt, status.pack_cap, language);
+  }, [
+    isApprovedActive,
+    mobilePushPacksFull,
+    language,
+    taskbarPackStatusQuery.data?.packs_stored,
+    taskbarPackStatusQuery.data?.pack_cap,
+    taskbarPackStatusQuery.data?.next_pack_in_seconds,
+  ]);
 
   const { equipped: ownEquipped } = useEquippedCosmetics(isApprovedActive ? profile?.id : undefined);
 
@@ -382,7 +453,7 @@ export function App() {
         onInstall={() => void updater.installPendingUpdate()}
       />
       <TopNav profile={profile} onSignedOut={() => void refetch()} />
-      <main className="mx-auto w-full max-w-[1440px] pb-24 md:pb-0">
+      <main className={`mx-auto w-full ${LAYOUT_WIDTH_CLASS[layoutWidth]} pb-24 md:pb-0`}>
         <Suspense fallback={<p className="p-6 text-sm text-slate-400">Loading...</p>}>
           {renderMain()}
         </Suspense>
@@ -393,7 +464,7 @@ export function App() {
         <LoginStreakModal profile={profile} />
         <RedeemCodeModal userId={profile.id} />
         <CardRequestModal profile={profile} />
-        <BugReportModal userId={profile.id} />
+        <BugReportModal profile={profile} />
         <RecapModal profile={profile} />
         <QuestsModal profile={profile} />
       </Suspense>
