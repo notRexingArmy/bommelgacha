@@ -4,6 +4,22 @@
 
 :root {
   color-scheme: dark;
+  --mobile-top-offset: 0px;
+  --mobile-top-pad: 0px;
+  --mobile-top-shrink: 0px;
+  --mobile-bottom-offset: 0px;
+  --mobile-bottom-pad: 0px;
+  --mobile-bottom-shrink: 0px;
+}
+
+html.bommel-scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+html.bommel-scroll-locked main {
+  touch-action: none;
+  pointer-events: none;
 }
 
 html,
@@ -20,6 +36,96 @@ body {
   body {
     overscroll-behavior-y: none;
   }
+}
+
+.bommel-scroll {
+  overscroll-behavior: contain;
+}
+
+.bommel-scroll.overflow-x-auto:not(.overflow-y-auto) {
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+
+@keyframes rare-pull-sheen-slide {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(360px, 0, 0);
+  }
+}
+
+.rare-pull-holo-layer,
+.rare-pull-bommel-layer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rare-pull-holo-layer::before {
+  content: "";
+  position: absolute;
+  left: -360px;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 77, 166, 0.24) 0%,
+    rgba(255, 224, 102, 0.22) 12.5%,
+    rgba(102, 255, 194, 0.24) 25%,
+    rgba(102, 194, 255, 0.24) 37.5%,
+    rgba(255, 77, 166, 0.24) 50%,
+    rgba(255, 224, 102, 0.22) 62.5%,
+    rgba(102, 255, 194, 0.24) 75%,
+    rgba(102, 194, 255, 0.24) 87.5%,
+    rgba(255, 77, 166, 0.24) 100%
+  );
+  background-size: 360px 360px;
+  background-repeat: repeat;
+  animation: rare-pull-sheen-slide 5.5s linear infinite;
+  will-change: transform;
+}
+
+.rare-pull-bommel-layer::before {
+  content: "";
+  position: absolute;
+  left: -360px;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 0, 85, 0.28) 0%,
+    rgba(180, 0, 255, 0.22) 16.6%,
+    rgba(0, 240, 255, 0.28) 33.3%,
+    rgba(255, 0, 85, 0.28) 50%,
+    rgba(180, 0, 255, 0.22) 66.6%,
+    rgba(0, 240, 255, 0.28) 83.3%,
+    rgba(255, 0, 85, 0.28) 100%
+  );
+  background-size: 360px 360px;
+  background-repeat: repeat;
+  animation: rare-pull-sheen-slide 4.2s linear infinite;
+  will-change: transform;
+}
+
+.rare-pull-bommel-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.04) 0px,
+    rgba(255, 255, 255, 0.04) 1px,
+    transparent 1px,
+    transparent 4px
+  );
 }
 
 .bommel-scroll::-webkit-scrollbar {
@@ -114,4 +220,50 @@ body {
 .rarity-filter-secret {
   background: radial-gradient(circle at 25% 50%, rgba(139, 92, 246, 0.22), #09060e 72%);
   animation: rarityFilterEclipse 2.5s ease-in-out infinite;
+}
+
+@media (max-width: 767px) {
+  .mobile-top-bar {
+    padding-top: calc(env(safe-area-inset-top, 0px) + var(--mobile-top-pad, 0px));
+  }
+
+  .mobile-top-bar-inner {
+    min-height: calc(48px + var(--mobile-top-shrink, 0px));
+    padding-top: max(2px, calc(8px + var(--mobile-top-shrink, 0px) / 2));
+    padding-bottom: max(2px, calc(8px + var(--mobile-top-shrink, 0px) / 2));
+  }
+
+  .mobile-update-banner {
+    padding-top: calc(env(safe-area-inset-top, 0px) + var(--mobile-top-pad, 0px) + 0.65rem);
+  }
+
+  .mobile-bottom-bar-nav {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--mobile-bottom-pad, 0px));
+  }
+
+  .mobile-bottom-bar-btn {
+    min-height: calc(48px + var(--mobile-bottom-shrink, 0px));
+  }
+
+  .mobile-main-bottom-pad {
+    padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px) + var(--mobile-bottom-pad, 0px));
+  }
+
+  .mobile-toast-container {
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px) + var(--mobile-bottom-offset, 0px));
+    left: 0.75rem;
+    right: 0.75rem;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .mobile-trade-dock {
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px) + var(--mobile-bottom-offset, 0px));
+  }
+}
+
+@media (max-width: 639px) {
+  .mobile-notif-popover {
+    top: calc(3.5rem + env(safe-area-inset-top, 0px) + var(--mobile-top-pad, 0px));
+  }
 }

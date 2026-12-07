@@ -86,8 +86,10 @@ export const liveEventService = {
     return data as unknown as DiscordWebhookConfig;
   },
 
-  async adminTestDiscordWebhook(): Promise<void> {
-    const { error } = await getSupabaseClient().rpc("admin_test_discord_webhook");
+  async adminTestDiscordWebhook(kind: "rare_pull" | "event" = "rare_pull"): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_test_discord_webhook", {
+      p_kind: kind,
+    });
     if (error) throw new Error(error.message);
   },
 

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Shield, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { getMintBadgeClass } from "@/components/card/mintUtils";
 import { isTradeBanned } from "@/features/profile/banUtils";
 import { EquippedBadgeIcon } from "@/features/profile/EquippedBadgeIcon";
 import { getUsernameStyle } from "@/features/profile/nameStyleUtils";
@@ -70,21 +71,28 @@ export function OwnersModal({ card, catalog, currentUserId, onClose }: OwnersMod
   const allOwners = ownersQuery.data ?? [];
   const selfTradeBanned = isTradeBanned(currentProfileQuery.data);
 
-  const filtered = useMemo(() => {
-    const activeSlugs = Object.entries(requiredFinishes)
-      .filter(([, checked]) => checked)
-      .map(([slug]) => slug);
+  const activeFilterSlugs = useMemo(
+    () =>
+      Object.entries(requiredFinishes)
+        .filter(([, checked]) => checked)
+        .map(([slug]) => slug),
+    [requiredFinishes],
+  );
 
+  const filtered = useMemo(() => {
     return allOwners
       .filter((entry) => {
         if (onlyDuplicates && entry.totalCopies < 2) return false;
-        if (activeSlugs.length > 0 && !activeSlugs.some((slug) => (entry.finishCounts[slug] ?? 0) > 0)) {
+        if (
+          activeFilterSlugs.length > 0 &&
+          !activeFilterSlugs.some((slug) => (entry.finishCounts[slug] ?? 0) > 0)
+        ) {
           return false;
         }
         return true;
       })
       .slice(0, 500);
-  }, [allOwners, onlyDuplicates, requiredFinishes]);
+  }, [allOwners, onlyDuplicates, activeFilterSlugs]);
 
   return createPortal(
     <div
@@ -208,6 +216,26 @@ export function OwnersModal({ card, catalog, currentUserId, onClose }: OwnersMod
                       )}
 
                       <span className="font-mono text-xs text-slate-400">{entry.totalCopies}×</span>
+
+                      {Array.from(
+                        new Set(
+                          (entry.topMints ?? [])
+                            .filter(
+                              (m) =>
+                                activeFilterSlugs.length === 0 || activeFilterSlugs.includes(m.finishSlug),
+                            )
+                            .map((m) => m.mint),
+                        ),
+                      )
+                        .sort((a, b) => a - b)
+                        .map((mintNum) => (
+                          <span
+                            key={mintNum}
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-black ${getMintBadgeClass(mintNum)}`}
+                          >
+                            Mint #{mintNum}
+                          </span>
+                        ))}
 
                       {specialFinishes.map((f) => {
                         const cnt = entry.finishCounts[f.slug] ?? 0;

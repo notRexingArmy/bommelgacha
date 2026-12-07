@@ -10,7 +10,7 @@ import { storageService } from "@/services/storageService";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, StagedImportCard } from "@/types/domain";
 import { DuplicateCardsBanner } from "./DuplicateCardsBanner";
-import { findUploadDuplicates, VISUAL_DUPLICATE_MAX_DISTANCE } from "./duplicateCheckUtils";
+import { DUPLICATE_DETECTOR_ENABLED, findUploadDuplicates, VISUAL_DUPLICATE_MAX_DISTANCE } from "./duplicateCheckUtils";
 import {
   detectRecommendedFitMode,
   filenameToCardName,
@@ -306,6 +306,7 @@ export function BulkImporterSection({ catalog }: { catalog: CatalogSnapshot }) {
 
   const stagedDuplicateMap = useMemo(() => {
     const map = new Map<string, string>();
+    if (!DUPLICATE_DETECTOR_ENABLED) return map;
     for (let i = 0; i < staged.length; i += 1) {
       const item = staged[i];
       const catalogMatches = findUploadDuplicates(

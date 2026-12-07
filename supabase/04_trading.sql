@@ -218,6 +218,7 @@ DECLARE
   v_receiver_coins INTEGER := COALESCE(p_receiver_coins, 0);
   v_sender_value NUMERIC(14, 2) := 0;
   v_receiver_value NUMERIC(14, 2) := 0;
+  v_min_ratio NUMERIC(5, 4) := 0.25;
   v_trade_id UUID;
   v_rec RECORD;
   v_response JSONB;
@@ -238,6 +239,8 @@ BEGIN
   IF FOUND THEN
     RETURN v_existing;
   END IF;
+
+  PERFORM public.enforce_rpc_rate_limit('create_trade', 5, v_uid);
 
   v_sender_count := COALESCE(array_length(p_sender_card_ids, 1), 0);
   v_receiver_count := COALESCE(array_length(p_receiver_card_ids, 1), 0);
@@ -327,8 +330,13 @@ BEGIN
   v_sender_value := v_sender_value + v_sender_coins;
   v_receiver_value := v_receiver_value + v_receiver_coins;
 
-  IF v_sender_value < (v_receiver_value * 0.25) OR v_receiver_value < (v_sender_value * 0.25) THEN
-    RAISE EXCEPTION 'Trade violates the 25%% fair value rule';
+  SELECT COALESCE(trade_min_value_ratio, 0.25)
+  INTO v_min_ratio
+  FROM public.system_config
+  WHERE id = 1;
+
+  IF v_min_ratio > 0 AND (v_sender_value < (v_receiver_value * v_min_ratio) OR v_receiver_value < (v_sender_value * v_min_ratio)) THEN
+    RAISE EXCEPTION 'Trade violates the % fair value rule', ROUND(v_min_ratio * 100)::TEXT || '%';
   END IF;
 
   IF p_parent_trade_id IS NOT NULL THEN
@@ -410,6 +418,7 @@ DECLARE
   v_anomaly_reason TEXT := NULL;
   v_sender_value NUMERIC(14, 2) := 0;
   v_receiver_value NUMERIC(14, 2) := 0;
+  v_min_ratio NUMERIC(5, 4) := 0.25;
   v_sender_ids UUID[] := ARRAY[]::UUID[];
   v_receiver_ids UUID[] := ARRAY[]::UUID[];
   v_cancelled_other INTEGER := 0;
@@ -517,13 +526,18 @@ BEGIN
   v_sender_value := v_sender_value + COALESCE(v_trade.sender_coins, 0);
   v_receiver_value := v_receiver_value + COALESCE(v_trade.receiver_coins, 0);
 
+  SELECT COALESCE(trade_min_value_ratio, 0.25)
+  INTO v_min_ratio
+  FROM public.system_config
+  WHERE id = 1;
+
   IF v_anomaly_reason IS NULL THEN
     IF (array_length(v_sender_ids, 1) IS NULL AND COALESCE(v_trade.sender_coins, 0) <= 0)
        OR (array_length(v_receiver_ids, 1) IS NULL AND COALESCE(v_trade.receiver_coins, 0) <= 0) THEN
       v_anomaly_reason := 'empty_trade_side';
     ELSIF (COALESCE(array_length(v_sender_ids, 1), 0) + COALESCE(array_length(v_receiver_ids, 1), 0)) > 25 THEN
       v_anomaly_reason := 'exceeds_max_cards';
-    ELSIF v_sender_value < (v_receiver_value * 0.25) OR v_receiver_value < (v_sender_value * 0.25) THEN
+    ELSIF v_min_ratio > 0 AND (v_sender_value < (v_receiver_value * v_min_ratio) OR v_receiver_value < (v_sender_value * v_min_ratio)) THEN
       v_anomaly_reason := 'fair_value_violation';
     END IF;
   END IF;
@@ -587,7 +601,11 @@ BEGIN
 
   v_response := jsonb_build_object('trade_id', p_trade_id, 'status', 'accepted', 'aborted', false, 'cancelled_other_trades', v_cancelled_other);
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response) VALUES (p_idempotency_key, v_uid, 'accept_trade', v_response);
-  PERFORM public.prune_old_trades();
+  BEGIN
+    PERFORM public.prune_old_trades();
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
   RETURN v_response;
 END;
 $$;
@@ -643,7 +661,11 @@ BEGIN
 
   v_response := jsonb_build_object('trade_id', p_trade_id, 'status', 'declined');
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response) VALUES (p_idempotency_key, v_uid, 'decline_trade', v_response);
-  PERFORM public.prune_old_trades();
+  BEGIN
+    PERFORM public.prune_old_trades();
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
   RETURN v_response;
 END;
 $$;
@@ -685,7 +707,11 @@ BEGIN
 
   v_response := jsonb_build_object('trade_id', p_trade_id, 'status', 'cancelled');
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response) VALUES (p_idempotency_key, v_uid, 'cancel_trade', v_response);
-  PERFORM public.prune_old_trades();
+  BEGIN
+    PERFORM public.prune_old_trades();
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
   RETURN v_response;
 END;
 $$;

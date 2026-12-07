@@ -149,6 +149,8 @@ type DatabaseFunctions = {
       p_style_config: Json;
       p_is_active: boolean;
       p_is_secret?: boolean;
+      p_choice_enabled?: boolean;
+      p_choice_chance?: number;
     };
     Returns: string;
   };
@@ -254,6 +256,14 @@ type DatabaseFunctions = {
     Args: { p_target_user_id: string; p_badge_key: string; p_grant: boolean };
     Returns: undefined;
   };
+  admin_upsert_custom_badge: {
+    Args: { p_badge: Json; p_evaluate_all?: boolean };
+    Returns: Json;
+  };
+  admin_delete_custom_badge: {
+    Args: { p_badge_id: string; p_remove_earned?: boolean };
+    Returns: undefined;
+  };
   claim_daily_login_streak: {
     Args: Record<string, never>;
     Returns: Json;
@@ -279,7 +289,20 @@ type DatabaseFunctions = {
     Returns: Json;
   };
   admin_enter_debug_mode: {
-    Args: { p_unlimited_packs?: boolean };
+    Args: { p_unlimited_packs?: boolean; p_unlimited_coins?: boolean; p_unlock_all_shop?: boolean };
+    Returns: Json;
+  };
+  admin_set_debug_local_event: {
+    Args: { p_event?: Json | null };
+    Returns: Json;
+  };
+  admin_update_pack_shop_config: {
+    Args: {
+      p_pack_type_id: string;
+      p_daily_purchase_limit: number;
+      p_purchase_cooldown_hours: number;
+      p_coin_price?: number | null;
+    };
     Returns: Json;
   };
   admin_exit_debug_mode: {
@@ -401,6 +424,14 @@ type DatabaseFunctions = {
   announce_app_update: {
     Args: { p_version: string };
     Returns: number;
+  };
+  admin_update_feature_request: {
+    Args: {
+      p_request_id: string;
+      p_status: string;
+      p_admin_note?: string | null;
+    };
+    Returns: undefined;
   };
   dismiss_my_card_request: {
     Args: { p_request_id: string };
@@ -527,8 +558,16 @@ type DatabaseFunctions = {
     Returns: Json;
   };
   admin_test_discord_webhook: {
-    Args: Record<string, never>;
+    Args: { p_kind?: string };
     Returns: undefined;
+  };
+  get_my_pending_pack_choices: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  resolve_pack_choice: {
+    Args: { p_choice_id: string; p_chosen_card_id: string };
+    Returns: Json;
   };
   admin_set_leaderboard_invisible: {
     Args: { p_target_user_id: string; p_hidden: boolean };
@@ -546,6 +585,14 @@ type DatabaseFunctions = {
     Args: { p_overrides: Json };
     Returns: Json;
   };
+  admin_upsert_custom_quest: {
+    Args: { p_quest: Json };
+    Returns: Json;
+  };
+  admin_delete_quest: {
+    Args: { p_quest_key: string; p_restore?: boolean };
+    Returns: Json;
+  };
   has_undiscovered_secret_rarity: {
     Args: Record<string, never>;
     Returns: boolean;
@@ -555,6 +602,18 @@ type DatabaseFunctions = {
       p_period_type: string;
       p_quest_key: string;
     };
+    Returns: Json;
+  };
+  claim_all_quest_rewards: {
+    Args: { p_period_type?: string };
+    Returns: Json;
+  };
+  admin_check_and_recompact_mints: {
+    Args: { p_apply?: boolean };
+    Returns: Json;
+  };
+  admin_update_system_rules: {
+    Args: { p_max_extra_packs?: number | null; p_trade_min_value_ratio?: number | null };
     Returns: Json;
   };
   list_bounties: {
@@ -582,6 +641,58 @@ type DatabaseFunctions = {
       p_user_card_id: string;
       p_idempotency_key: string;
     };
+    Returns: Json;
+  };
+  admin_list_card_events: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  admin_upsert_card_event: {
+    Args: { p_payload: Json };
+    Returns: Json;
+  };
+  admin_assign_cards_to_event: {
+    Args: {
+      p_event_id: string;
+      p_card_ids: string[];
+      p_hide_while_inactive?: boolean;
+    };
+    Returns: Json;
+  };
+  admin_delete_card_event: {
+    Args: { p_event_id: string };
+    Returns: undefined;
+  };
+  list_card_sets: {
+    Args: Record<string, never>;
+    Returns: Json;
+  };
+  list_set_achievers: {
+    Args: { p_set_id: string };
+    Returns: Json;
+  };
+  list_user_completed_sets: {
+    Args: { p_user_id: string };
+    Returns: Json;
+  };
+  admin_upsert_card_set: {
+    Args: { p_payload: Json };
+    Returns: Json;
+  };
+  admin_delete_card_set: {
+    Args: { p_set_id: string };
+    Returns: undefined;
+  };
+  get_catalog_bundle: {
+    Args: { p_cached_version?: number | null };
+    Returns: Json;
+  };
+  get_rare_pulls_feed: {
+    Args: { p_limit?: number };
+    Returns: Json;
+  };
+  get_my_recent_trades: {
+    Args: { p_limit?: number };
     Returns: Json;
   };
 };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authService, formatAuthError } from "@/services/authService";
+import { catalogService } from "@/services/catalogService";
 import { getSupabaseClient, hasSupabaseEnv } from "@/services/supabaseClient";
 import type { ProfileRecord } from "@/types/domain";
 
@@ -21,7 +22,8 @@ export function useAuth() {
     let cancelled = false;
     let disposeCallbacks: (() => void) | undefined;
 
-    const { data: authListener } = getSupabaseClient().auth.onAuthStateChange(() => {
+    const { data: authListener } = getSupabaseClient().auth.onAuthStateChange((event) => {
+      if (event === "INITIAL_SESSION") return;
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
     });
 
@@ -64,7 +66,19 @@ export function useAuth() {
 
   const query = useQuery<ProfileRecord | null>({
     queryKey: ["auth-profile"],
-    queryFn: () => authService.getCurrentProfile(),
+    queryFn: async () => {
+      if (hasSupabaseEnv()) {
+        const { data: sessionData } = await getSupabaseClient().auth.getSession();
+        if (sessionData.session?.user.id) {
+          void queryClient.prefetchQuery({
+            queryKey: ["catalog"],
+            queryFn: () => catalogService.fetchCatalog(),
+            staleTime: 1000 * 60 * 5,
+          });
+        }
+      }
+      return authService.getCurrentProfile();
+    },
     staleTime: 1000 * 60,
     retry: false,
   });

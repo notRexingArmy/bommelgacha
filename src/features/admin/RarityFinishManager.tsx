@@ -303,6 +303,11 @@ export function RarityFinishManager({ catalog }: { catalog: CatalogSnapshot }) {
                         <span className="font-mono text-[10px] text-slate-500">
                           ({cardCount})
                         </span>
+                        {r.choice_enabled && Number(r.choice_chance ?? 0) > 0 && (
+                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-300">
+                            1/2 · {Number(r.choice_chance)}%
+                          </span>
+                        )}
                       </button>
                     </td>
 
@@ -517,6 +522,55 @@ export function RarityFinishManager({ catalog }: { catalog: CatalogSnapshot }) {
               Secret / Easter Egg Rarity (Admin-only, hidden from Index until First Discovery)
             </span>
           </label>
+
+          <div className="space-y-2 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-amber-100">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={Boolean(editRarity.choice_enabled)}
+                onChange={(e) =>
+                  setEditRarity({
+                    ...editRarity,
+                    choice_enabled: e.target.checked,
+                    choice_chance:
+                      e.target.checked && (!editRarity.choice_chance || Number(editRarity.choice_chance) <= 0)
+                        ? 25
+                        : editRarity.choice_chance,
+                  })
+                }
+                className="h-4 w-4 accent-amber-500"
+              />
+              <span className="font-bold">
+                {language === "de"
+                  ? "2-Karten-Auswahl beim Ziehen aktivieren"
+                  : "Enable Pick-1-of-2 Choice Trigger on Pull"}
+              </span>
+            </label>
+            {Boolean(editRarity.choice_enabled) && (
+              <label className="flex items-center justify-between gap-3 pt-1">
+                <span className="text-[11px] text-amber-200/90">
+                  {language === "de" ? "Auslöse-Wahrscheinlichkeit (%)" : "Trigger Chance (%)"}
+                </span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="1"
+                    value={Number(editRarity.choice_chance ?? 0)}
+                    onChange={(e) =>
+                      setEditRarity({
+                        ...editRarity,
+                        choice_chance: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="w-20 rounded-lg border border-amber-400/35 bg-surface-950 px-2 py-1 font-mono text-white"
+                  />
+                  <span className="font-mono text-amber-300">%</span>
+                </div>
+              </label>
+            )}
+          </div>
 
           <button
             type="button"

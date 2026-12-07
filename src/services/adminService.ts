@@ -78,6 +78,8 @@ export const adminService = {
       p_style_config: r.style_config as Json,
       p_is_active: r.is_active,
       p_is_secret: Boolean(r.is_secret),
+      p_choice_enabled: Boolean(r.choice_enabled),
+      p_choice_chance: Number.isFinite(Number(r.choice_chance)) ? Number(r.choice_chance) : 0,
     });
     if (error) throw error;
   },
@@ -326,6 +328,28 @@ export const adminService = {
     if (error) throw error;
   },
 
+  async listAllFeatureRequests() {
+    const { data, error } = await getSupabaseClient()
+      .from("feature_requests")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return data;
+  },
+
+  async updateFeatureRequest(
+    requestId: string,
+    status: "open" | "planned" | "in_progress" | "done" | "declined",
+    adminNote: string | null,
+  ): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_update_feature_request", {
+      p_request_id: requestId,
+      p_status: status,
+      p_admin_note: adminNote,
+    });
+    if (error) throw error;
+  },
+
   async deleteRedeemCode(codeId: string): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_delete_redeem_code", {
       p_code_id: codeId,
@@ -333,9 +357,26 @@ export const adminService = {
     if (error) throw error;
   },
 
-  async enterDebugMode(unlimitedPacks: boolean): Promise<void> {
+  async enterDebugMode(unlimitedPacks: boolean, unlimitedCoins = false, unlockAllShop = false): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_enter_debug_mode", {
       p_unlimited_packs: unlimitedPacks,
+      p_unlimited_coins: unlimitedCoins,
+      p_unlock_all_shop: unlockAllShop,
+    });
+    if (error) throw error;
+  },
+
+  async updatePackShopConfig(input: {
+    packTypeId: string;
+    dailyPurchaseLimit: number;
+    purchaseCooldownHours: number;
+    coinPrice: number;
+  }): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_update_pack_shop_config", {
+      p_pack_type_id: input.packTypeId,
+      p_daily_purchase_limit: input.dailyPurchaseLimit,
+      p_purchase_cooldown_hours: input.purchaseCooldownHours,
+      p_coin_price: input.coinPrice,
     });
     if (error) throw error;
   },
@@ -343,6 +384,13 @@ export const adminService = {
   async exitDebugMode(keepChanges: boolean): Promise<void> {
     const { error } = await getSupabaseClient().rpc("admin_exit_debug_mode", {
       p_keep_changes: keepChanges,
+    });
+    if (error) throw error;
+  },
+
+  async setDebugLocalEvent(event: Record<string, unknown> | null): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_set_debug_local_event", {
+      p_event: (event as Json) ?? null,
     });
     if (error) throw error;
   },
@@ -395,5 +443,25 @@ export const adminService = {
       p_hidden: hidden,
     });
     if (error) throw error;
+  },
+
+  async checkAndRecompactMints(apply = false) {
+    const { data, error } = await getSupabaseClient().rpc("admin_check_and_recompact_mints", {
+      p_apply: apply,
+    });
+    if (error) throw error;
+    return data as unknown as import("@/types/domain").AdminMintCheckResult;
+  },
+
+  async updateSystemRules(input: {
+    maxExtraPacks: number;
+    tradeMinValueRatio: number;
+  }): Promise<{ max_extra_packs: number; trade_min_value_ratio: number }> {
+    const { data, error } = await getSupabaseClient().rpc("admin_update_system_rules", {
+      p_max_extra_packs: input.maxExtraPacks,
+      p_trade_min_value_ratio: input.tradeMinValueRatio,
+    });
+    if (error) throw error;
+    return data as unknown as { max_extra_packs: number; trade_min_value_ratio: number };
   },
 };

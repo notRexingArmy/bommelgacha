@@ -1,6 +1,7 @@
 import type { CardRecord } from "@/types/domain";
 import { hammingDistanceHex64 } from "./imagePipeline";
 
+export const DUPLICATE_DETECTOR_ENABLED = false;
 export const VISUAL_DUPLICATE_MAX_DISTANCE = 10;
 
 const IGNORED_PAIRS_KEY = "bommel_ignored_dupe_pairs_v1";
@@ -123,6 +124,7 @@ export function findUploadDuplicates(
   catalogCards: CardRecord[],
   ignoredPairs?: Set<string>,
 ): UploadDuplicateMatch[] {
+  if (!DUPLICATE_DETECTOR_ENABLED) return [];
   const ignored = ignoredPairs ?? getIgnoredDuplicatePairs();
   const matches: UploadDuplicateMatch[] = [];
   const seenIds = new Set<string>();
@@ -170,6 +172,7 @@ export function findExistingCatalogDuplicates(
   catalogCards: CardRecord[],
   ignoredPairs?: Set<string>,
 ): ExistingDuplicatePair[] {
+  if (!DUPLICATE_DETECTOR_ENABLED) return [];
   const ignored = ignoredPairs ?? getIgnoredDuplicatePairs();
   const active = catalogCards
     .filter((c) => c.status === "active")

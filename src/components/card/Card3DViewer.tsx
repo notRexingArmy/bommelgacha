@@ -4,13 +4,20 @@ import { useTranslation } from "react-i18next";
 import { useUiStore } from "@/stores/uiStore";
 import { CardFace, type CardFaceProps } from "./CardFace";
 
-interface Card3DViewerProps extends Omit<CardFaceProps, "onClick"> {}
+interface Card3DViewerProps extends Omit<CardFaceProps, "onClick"> {
+  cardBackSkin?: {
+    gradient: string;
+    border: string;
+    accent: string;
+    emblem: string;
+  };
+}
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 2.6;
 const ZOOM_STEP = 0.3;
 
-export function Card3DViewer(props: Card3DViewerProps) {
+export function Card3DViewer({ cardBackSkin, ...cardFaceProps }: Card3DViewerProps) {
   const { t } = useTranslation();
   const reducedMotion = useUiStore((s) => s.reducedMotion);
   const [rotX, setRotX] = useState(0);
@@ -189,17 +196,35 @@ export function Card3DViewer(props: Card3DViewerProps) {
           }}
         >
           <div style={{ backfaceVisibility: "hidden" }}>
-            <CardFace {...props} />
+            <CardFace {...cardFaceProps} />
           </div>
           <div
-            className="absolute inset-0 flex flex-col items-center justify-center rounded-[15px] border-2 border-amber-400/45 bg-gradient-to-br from-[#1b1d24] via-[#13141a] to-[#0b0c10] p-6 shadow-2xl"
-            style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}
+            className="absolute inset-0 flex flex-col items-center justify-center rounded-[15px] border-2 p-6 shadow-2xl"
+            style={{
+              backfaceVisibility: "hidden",
+              transform: "rotateY(180deg)",
+              background:
+                cardBackSkin?.gradient ??
+                "linear-gradient(135deg, #1b1d24 0%, #13141a 50%, #0b0c10 100%)",
+              borderColor: cardBackSkin?.border ?? "rgba(251, 191, 36, 0.45)",
+            }}
           >
-            <span className="text-xs font-bold uppercase tracking-[0.25em] text-amber-400">
+            {cardBackSkin?.emblem && (
+              <span
+                className="mb-2 text-4xl font-black drop-shadow"
+                style={{ color: cardBackSkin.accent }}
+              >
+                {cardBackSkin.emblem}
+              </span>
+            )}
+            <span
+              className="text-xs font-bold uppercase tracking-[0.25em]"
+              style={{ color: cardBackSkin?.accent ?? "#fbbf24" }}
+            >
               Bommel Gacha
             </span>
-            <span className="mt-2 font-mono text-2xl font-black text-white">#{props.card.rank}</span>
-            <span className="mt-3 text-center text-xs text-slate-400">{props.card.name}</span>
+            <span className="mt-2 font-mono text-2xl font-black text-white">#{cardFaceProps.card.rank}</span>
+            <span className="mt-3 text-center text-xs text-slate-300">{cardFaceProps.card.name}</span>
           </div>
         </div>
       </div>

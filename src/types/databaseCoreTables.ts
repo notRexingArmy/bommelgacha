@@ -21,6 +21,8 @@ type SystemConfigRow = {
   catalog_version: number;
   pack_cap: number;
   pack_regen_seconds: number;
+  max_extra_packs?: number;
+  trade_min_value_ratio?: number;
   maintenance_mode: boolean;
   shop_enabled: boolean;
   latest_app_version?: string | null;
@@ -74,6 +76,9 @@ type ProfilesRow = {
   dry_streak_no_rare: number;
   debug_mode_active: boolean;
   debug_unlimited_packs: boolean;
+  debug_unlimited_coins?: boolean;
+  debug_unlock_all_shop?: boolean;
+  debug_local_event?: Json | null;
   is_invisible: boolean;
   is_leaderboard_invisible?: boolean;
   profile_section_order?: string[] | null;
@@ -102,6 +107,8 @@ type RaritiesRow = {
   style_config: Json;
   is_active: boolean;
   is_secret?: boolean;
+  choice_enabled?: boolean;
+  choice_chance?: number;
   created_at: string;
   updated_at: string;
 };
@@ -133,6 +140,8 @@ type PackTypesRow = {
   name_en: string;
   cards_per_pack: number;
   coin_price: number;
+  daily_purchase_limit?: number;
+  purchase_cooldown_hours?: number;
   is_active: boolean;
   metadata: Json;
   created_at: string;
@@ -168,6 +177,10 @@ type CardsRow = {
   status: "staged" | "active" | "reverted";
   batch_id: string | null;
   set_id: string | null;
+  event_id?: string | null;
+  seasonal_tag?: string | null;
+  available_from?: string | null;
+  available_until?: string | null;
   audio_path: string | null;
   metadata: Json;
   mint_counter: number;
@@ -204,6 +217,7 @@ type UserCardsRow = {
 type UserStatsRow = {
   user_id: string;
   total_points: number;
+  set_bonus_points?: number;
   unique_cards: number;
   total_cards: number;
   finish_counts: Record<string, number>;
@@ -237,6 +251,57 @@ type CardRequestsRow = {
   updated_at: string;
 };
 
+type CardEventsRow = {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  description_de: string;
+  description_en: string;
+  season_tag: string;
+  accent_color: string;
+  badge_icon: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  is_active: boolean;
+  show_in_index: boolean;
+  pull_mode: "event_pack_only" | "classic_and_event" | "classic_only";
+  event_pack_price: number;
+  event_pack_limit: number;
+  event_pack_cooldown_hours: number;
+  event_pack_guaranteed_event_cards: number;
+  drop_weight_multiplier: number;
+  banner_image_url: string | null;
+  pack_skin_image_url: string | null;
+  metadata: Json;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type CardSetsRow = {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  description_de: string;
+  description_en: string;
+  rarity_id: string | null;
+  accent_color: string;
+  card_ids: string[];
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type UserCompletedSetsRow = {
+  user_id: string;
+  set_id: string;
+  bonus_points: number;
+  completed_at: string;
+};
+
 export type DatabaseCoreTables = {
   system_config: TableDef<SystemConfigRow, Partial<SystemConfigRow> & { id: number }>;
   profiles: TableDef<ProfilesRow, Partial<ProfilesRow> & { id: string; username: string }>;
@@ -244,6 +309,9 @@ export type DatabaseCoreTables = {
   finish_variants: TableDef<FinishVariantsRow, Partial<FinishVariantsRow> & { slug: string; name_de: string; name_en: string; tier_order: number; upgrade_chance: number }>;
   pack_types: TableDef<PackTypesRow, Partial<PackTypesRow> & { slug: string; name_de: string; name_en: string }>;
   card_batches: TableDef<CardBatchesRow, Partial<CardBatchesRow> & { label: string }>;
+  card_events: TableDef<CardEventsRow, Partial<CardEventsRow> & { slug: string; name_de: string; name_en: string }>;
+  card_sets: TableDef<CardSetsRow, Partial<CardSetsRow> & { slug: string; name_de: string; name_en: string }>;
+  user_completed_sets: TableDef<UserCompletedSetsRow, Partial<UserCompletedSetsRow> & { user_id: string; set_id: string }>;
   cards: TableDef<CardsRow, Partial<CardsRow> & { rank: number; name: string; rarity_id: string; image_path: string }>;
   card_requests: TableDef<CardRequestsRow, Partial<CardRequestsRow> & { requester_id: string; name: string; suggested_rarity_id: string; image_path: string }>;
   card_rank_history: TableDef<CardRankHistoryRow, Partial<CardRankHistoryRow> & { card_id: string; old_rank: number; new_rank: number }>;

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { canAccessShop, FEATURE_FLAGS } from "@/config/featureFlags";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
@@ -35,7 +36,7 @@ import { ShopConfirmBuyModal, type PendingPurchaseTarget } from "./ShopConfirmBu
 import { getShopItemTier, SHOP_TIER_LIST, SHOP_TIERS, type ShopTierId } from "./shopTiers";
 import { ShopTryOnModal } from "./ShopTryOnModal";
 
-type ShopItemCategory = ShopItemRecord["category"];
+type ShopItemCategory = Exclude<ShopItemRecord["category"], "title">;
 
 type ShopSidebarTab =
   | "packs"
@@ -43,7 +44,6 @@ type ShopSidebarTab =
   | "card_back"
   | "profile_frame"
   | "name_style"
-  | "title"
   | "sound_pack"
   | "owned";
 
@@ -53,7 +53,6 @@ const SIDEBAR_STORE_TABS: Exclude<ShopSidebarTab, "owned">[] = [
   "card_back",
   "profile_frame",
   "name_style",
-  "title",
   "sound_pack",
 ];
 
@@ -62,7 +61,6 @@ const COSMETIC_SLOTS: ShopItemCategory[] = [
   "card_back",
   "profile_frame",
   "name_style",
-  "title",
   "sound_pack",
 ];
 
@@ -94,23 +92,57 @@ function TilePreview({
   const cfg = (item.asset_config ?? {}) as Record<string, string | undefined>;
 
   if (item.category === "pack_wrapper") {
+    const flapGradient = cfg.gradient ?? "#262328";
+    const flapBorder = cfg.border ?? "rgba(255,255,255,0.22)";
+    const flapAccent = cfg.accent ?? "#fbbf24";
+    const packBgSize = tall ? "100% 176px" : "100% 96px";
+    const packBodyPos = tall ? "0 -16px" : "0 -10px";
     return (
-      <div
-        className={`mx-auto flex flex-col items-center justify-between rounded-lg border shadow-xl ${
-          tall ? "h-44 w-32 p-3" : "h-24 w-[70px] p-1.5"
-        }`}
-        style={{
-          background: cfg.gradient ?? "#262328",
-          borderColor: cfg.border ?? "rgba(255,255,255,0.22)",
-        }}
-      >
-        <span className={`${tall ? "text-[9px]" : "text-[6px]"} font-bold uppercase tracking-widest text-slate-300`}>
-          {cfg.label ?? "PACK"}
-        </span>
-        <Sparkles className={tall ? "h-9 w-9" : "h-5 w-5"} style={{ color: cfg.accent ?? "#fbbf24" }} />
-        <span className={`font-mono ${tall ? "text-[10px]" : "text-[7px]"} font-bold text-slate-200`}>
-          3 CARDS
-        </span>
+      <div className={`mx-auto flex flex-col shadow-xl ${tall ? "h-44 w-32" : "h-24 w-[70px]"}`}>
+        <div
+          className={`flex items-center justify-between rounded-t-lg border border-b-0 ${tall ? "h-4 px-1.5" : "h-2.5 px-1"}`}
+          style={{
+            backgroundImage: flapGradient,
+            backgroundSize: packBgSize,
+            backgroundPosition: "0 0",
+            backgroundRepeat: "no-repeat",
+            borderColor: flapBorder,
+          }}
+        >
+          <span className="block h-[1px] w-full border-t border-dashed opacity-70" style={{ borderColor: flapAccent }} />
+        </div>
+        <div
+          className={`flex flex-1 flex-col items-center justify-between rounded-b-lg border border-t-0 ${
+            tall ? "p-3 pt-2" : "p-1.5 pt-1"
+          }`}
+          style={{
+            backgroundImage: flapGradient,
+            backgroundSize: packBgSize,
+            backgroundPosition: packBodyPos,
+            backgroundRepeat: "no-repeat",
+            borderColor: flapBorder,
+          }}
+        >
+          <span className={`${tall ? "text-[9px]" : "text-[6px]"} font-bold uppercase tracking-widest text-slate-300`}>
+            {cfg.label ?? "PACK"}
+          </span>
+          <div
+            className={`flex items-center justify-center rounded-lg border p-0.5 ${
+              tall ? "h-10 w-10" : "h-5 w-5"
+            }`}
+            style={{ background: `${flapAccent}22`, borderColor: `${flapAccent}88` }}
+          >
+            <img
+              src="/app-icon.png"
+              alt="Bommel Gacha"
+              draggable={false}
+              className="h-full w-full rounded-md object-contain drop-shadow"
+            />
+          </div>
+          <span className={`font-mono ${tall ? "text-[10px]" : "text-[7px]"} font-bold text-slate-200`}>
+            3 CARDS
+          </span>
+        </div>
       </div>
     );
   }
@@ -213,9 +245,10 @@ function TilePreview({
   return null;
 }
 
-function formatResetCountdown(resetsAt: string | undefined, nowMs: number, language: "de" | "en"): string | null {
+function formatResetCountdown(resetsAt: string | null | undefined, nowMs: number, language: "de" | "en"): string | null {
   if (!resetsAt) return null;
-  const diffMs = Math.max(0, new Date(resetsAt).getTime() - nowMs);
+  const diffMs = new Date(resetsAt).getTime() - nowMs;
+  if (diffMs <= 0) return null;
   const totalMins = Math.ceil(diffMs / 60_000);
   const hours = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
@@ -252,12 +285,14 @@ function ClassicPackTile({
   const { t } = useTranslation();
   const freeSlots = Math.max(0, packCap - packsStored);
   const isFull = freeSlots <= 0;
-  const dailyLimit = dailyStatus?.daily_limit ?? 10;
+  const dailyLimit = dailyStatus?.daily_limit ?? pack.daily_purchase_limit ?? 5;
+  const cooldownHours = dailyStatus?.cooldown_hours ?? pack.purchase_cooldown_hours ?? 24;
   const dailyRemaining = dailyStatus?.remaining_today ?? dailyLimit;
   const isSoldOut = dailyRemaining <= 0;
-  const exceedsDaily = !isSoldOut && quantity > dailyRemaining;
-  const exceedsSpace = !isFull && !isSoldOut && !exceedsDaily && quantity > freeSlots;
-  const totalCost = pack.coin_price * quantity;
+  const clampedQuantity = Math.max(1, Math.min(dailyLimit, quantity));
+  const exceedsDaily = !isSoldOut && clampedQuantity > dailyRemaining;
+  const exceedsSpace = !isFull && !isSoldOut && !exceedsDaily && clampedQuantity > freeSlots;
+  const totalCost = pack.coin_price * clampedQuantity;
   const canAfford = userCoins >= totalCost;
   const packName = language === "de" ? pack.name_de : pack.name_en;
   const resetText = formatResetCountdown(dailyStatus?.resets_at, nowMs, language);
@@ -282,7 +317,7 @@ function ClassicPackTile({
           </div>
           <div className="flex items-center justify-between bg-black/35 px-3 py-1 text-[10px] font-bold">
             <span className={isSoldOut ? "text-rose-300" : "text-amber-200"}>
-              {t("shop.dailyStock", { remaining: dailyRemaining, limit: dailyLimit })}
+              {dailyRemaining}/{dailyLimit} · {cooldownHours}h
             </span>
             {resetText && (
               <span className="inline-flex items-center gap-1 font-mono text-slate-300">
@@ -312,7 +347,18 @@ function ClassicPackTile({
           <span className={`${tall ? "text-[9px]" : "text-[6px]"} font-bold uppercase tracking-widest text-slate-300`}>
             CLASSIC
           </span>
-          <Sparkles className={`${tall ? "h-9 w-9" : "h-5 w-5"} text-amber-300`} />
+          <div
+            className={`flex items-center justify-center rounded-lg border border-amber-400/55 bg-amber-500/20 p-0.5 ${
+              tall ? "h-11 w-11" : "h-6 w-6"
+            }`}
+          >
+            <img
+              src="/app-icon.png"
+              alt="Bommel Gacha"
+              draggable={false}
+              className="h-full w-full rounded-md object-contain drop-shadow"
+            />
+          </div>
           <span className={`font-mono ${tall ? "text-[10px]" : "text-[7px]"} font-bold text-slate-200`}>
             {pack.cards_per_pack} CARDS
           </span>
@@ -366,18 +412,18 @@ function ClassicPackTile({
               type="number"
               min={1}
               max={dailyLimit}
-              value={quantity}
+              value={clampedQuantity}
               onChange={(e) => {
                 const parsed = Number.parseInt(e.target.value, 10);
-                if (Number.isFinite(parsed)) onQuantityChange(parsed);
+                if (Number.isFinite(parsed)) onQuantityChange(Math.max(1, Math.min(dailyLimit, parsed)));
               }}
               className="w-10 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
             <button
               type="button"
               aria-label="Increase quantity"
-              disabled={quantity >= dailyLimit}
-              onClick={() => onQuantityChange(quantity + 1)}
+              disabled={clampedQuantity >= dailyLimit}
+              onClick={() => onQuantityChange(Math.min(dailyLimit, clampedQuantity + 1))}
               className="px-2 py-1.5 font-mono text-xs font-black text-amber-200 hover:bg-white/10 disabled:opacity-30"
             >
               +
@@ -461,15 +507,18 @@ function CosmeticShopTile({
         <div className="flex items-start justify-between gap-1.5">
           <div className="min-w-0">
             <p className="truncate text-xs font-black uppercase tracking-wide text-white">{itemName}</p>
-            <div className="mt-0.5 flex items-center gap-1">
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <span className="rounded bg-white/[0.08] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-300">
+                {t(`shop.cat.${item.category}`)}
+              </span>
               <span
-                className="rounded px-1.5 py-0.2 text-[9px] font-extrabold uppercase"
+                className="rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase"
                 style={{ backgroundColor: tier.badgeBg, color: tier.badgeText }}
               >
                 {t(`shop.tier.${tier.id}`)}
               </span>
               {isEquipped && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/25 px-1.5 text-[9px] font-extrabold text-emerald-200">
+                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-200">
                   <Check className="h-2.5 w-2.5" /> {t("shop.equippedBadge")}
                 </span>
               )}
@@ -547,6 +596,7 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
   const setShopPackBuyQty = useUiStore((s) => s.setShopPackBuyQty);
 
   const [tab, setTab] = useState<ShopSidebarTab>("packs");
+  const [wardrobeFilter, setWardrobeFilter] = useState<ShopItemCategory | "all">("all");
   const [tierFilter, setTierFilter] = useState<ShopTierId | "all">("all");
   const [hideOwned, setHideOwned] = useState(false);
   const [canAffordOnly, setCanAffordOnly] = useState(false);
@@ -650,14 +700,37 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
     );
   }
 
+  if (shopAccessible && (catalogQuery.error || (catalogQuery.isLoading && !catalogQuery.data))) {
+    return (
+      <PageLoadState
+        context="SHOP_LOAD"
+        error={catalogQuery.error}
+        onRetry={() => void catalogQuery.refetch()}
+      />
+    );
+  }
+
   const classicPack =
     catalogQuery.data?.packTypes.find((p) => p.slug === "classic") ?? catalogQuery.data?.packTypes[0];
   const packsStored = packStatusQuery.data?.packs_stored ?? profile.packs_stored;
   const packCap = packStatusQuery.data?.pack_cap ?? 10;
+  const maxExtraPacks = catalogQuery.data?.maxExtraPacks ?? 20;
+  const maxTotalPacks = packCap + maxExtraPacks;
+  const baseDisplayPacks = Math.min(packsStored, packCap);
+  const extraDisplayPacks = Math.max(0, packsStored - packCap);
+  const unlimitedCoins = Boolean(
+    profile.role === "admin" && profile.debug_mode_active && profile.debug_unlimited_coins,
+  );
+  const allShopUnlocked = Boolean(
+    profile.role === "admin" && profile.debug_mode_active && profile.debug_unlock_all_shop,
+  );
+  const effectiveCoins = unlimitedCoins ? Number.MAX_SAFE_INTEGER : profile.bommel_coins;
   const nowMs = Date.now();
+  const isItemOwned = (itemId: string) => ownedMap.has(itemId) || allShopUnlocked;
 
   const activeRotationItems = shopItems.filter((item) => {
-    const owned = ownedMap.has(item.id);
+    if (item.category === "title") return false;
+    const owned = isItemOwned(item.id);
     if (owned) return true;
     if (item.rotation_start && new Date(item.rotation_start).getTime() > nowMs) return false;
     if (item.rotation_end && new Date(item.rotation_end).getTime() <= nowMs) return false;
@@ -667,7 +740,7 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
   const countsByCategory = new Map<ShopItemCategory, { owned: number; total: number }>();
   for (const cat of COSMETIC_SLOTS) {
     const items = activeRotationItems.filter((i) => i.category === cat);
-    const ownedCount = items.filter((i) => ownedMap.has(i.id)).length;
+    const ownedCount = items.filter((i) => isItemOwned(i.id)).length;
     countsByCategory.set(cat, { owned: ownedCount, total: items.length });
   }
 
@@ -675,15 +748,23 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
   for (const uc of userCosmetics) {
     if (!uc.is_equipped) continue;
     const item = shopItems.find((i) => i.id === uc.shop_item_id);
-    if (item) equippedByCategory.set(item.category, item);
+    if (item && item.category !== "title") {
+      equippedByCategory.set(item.category as ShopItemCategory, item);
+    }
   }
 
+  const totalOwnedWardrobeCount = activeRotationItems.filter((i) => isItemOwned(i.id)).length;
+
   const filteredCosmetics = activeRotationItems.filter((item) => {
-    const owned = ownedMap.has(item.id);
-    if (tab === "owned") return owned;
+    const owned = isItemOwned(item.id);
+    if (tab === "owned") {
+      if (!owned) return false;
+      if (wardrobeFilter !== "all" && item.category !== wardrobeFilter) return false;
+      return true;
+    }
     if (tab !== "packs" && item.category !== tab) return false;
     if (hideOwned && owned) return false;
-    if (canAffordOnly && !owned && profile.bommel_coins < item.coin_price) return false;
+    if (canAffordOnly && !owned && effectiveCoins < item.coin_price) return false;
     if (tierFilter !== "all" && getShopItemTier(item.coin_price).id !== tierFilter) return false;
     return true;
   });
@@ -748,7 +829,10 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
         <div className="flex items-center gap-2 text-xs font-bold text-slate-400">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-surface-900 px-3 py-1 font-mono text-slate-200">
             <Package className="h-3.5 w-3.5 text-orange-400" />
-            {packsStored} / {packCap}
+            {baseDisplayPacks} / {packCap}
+            {extraDisplayPacks > 0 && (
+              <span className="text-emerald-300">+{extraDisplayPacks}</span>
+            )}
           </span>
         </div>
 
@@ -762,7 +846,7 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-4 py-1.5 font-mono text-sm font-black text-emerald-300 shadow">
             <Coins className="h-4 w-4 text-amber-300" />
-            {profile.bommel_coins.toLocaleString()}
+            {unlimitedCoins ? "∞" : profile.bommel_coins.toLocaleString()}
           </span>
         </div>
       </div>
@@ -895,9 +979,14 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
                     pack={classicPack}
                     language={language}
                     packsStored={packsStored}
-                    packCap={packCap}
-                    userCoins={profile.bommel_coins}
-                    quantity={shopPackBuyQty}
+                    packCap={maxTotalPacks}
+                    userCoins={effectiveCoins}
+                    quantity={Math.min(
+                      shopPackBuyQty,
+                      dailyPackShopQuery.data?.find((s) => s.pack_type_id === classicPack.id)?.daily_limit ??
+                        classicPack.daily_purchase_limit ??
+                        5,
+                    )}
                     dailyStatus={(dailyPackShopQuery.data ?? []).find(
                       (s) => s.pack_type_id === classicPack.id,
                     )}
@@ -905,7 +994,18 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
                     onQuantityChange={setShopPackBuyQty}
                     isPending={isBusy}
                     tall
-                    onBuy={() => requestBuyPack(classicPack, shopPackBuyQty)}
+                    onBuy={() =>
+                      requestBuyPack(
+                        classicPack,
+                        Math.min(
+                          shopPackBuyQty,
+                          dailyPackShopQuery.data?.find((s) => s.pack_type_id === classicPack.id)
+                            ?.daily_limit ??
+                            classicPack.daily_purchase_limit ??
+                            5,
+                        ),
+                      )
+                    }
                   />
                 </div>
               ) : (
@@ -915,32 +1015,64 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
           ) : tab === "owned" ? (
             <div className="space-y-5">
               <div>
-                <h2 className="mb-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                  {t("shop.equippedLoadoutTitle")}
-                </h2>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                    {t("shop.equippedLoadoutTitle")}
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-slate-500">
+                      {language === "de" ? "Typ anklicken zum Filtern" : "Click a slot to filter"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWardrobeFilter("all")}
+                      className={`rounded-lg border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider transition ${
+                        wardrobeFilter === "all"
+                          ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                          : "border-white/10 bg-surface-950 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {t("shop.cat.all")} ({totalOwnedWardrobeCount})
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
                   {COSMETIC_SLOTS.map((slot) => {
                     const activeItem = equippedByCategory.get(slot);
+                    const isFilterActive = wardrobeFilter === slot;
+                    const slotCount = countsByCategory.get(slot)?.owned ?? 0;
                     return (
                       <div
                         key={slot}
-                        className={`flex flex-col justify-between rounded-xl border p-2.5 ${
-                          activeItem
-                            ? "border-emerald-400/45 bg-emerald-950/20"
-                            : "border-white/[0.07] bg-surface-950/70"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setWardrobeFilter((prev) => (prev === slot ? "all" : slot))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setWardrobeFilter((prev) => (prev === slot ? "all" : slot));
+                          }
+                        }}
+                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-2.5 text-left transition ${
+                          isFilterActive
+                            ? "border-amber-400/80 bg-amber-500/15 ring-1 ring-amber-400/40"
+                            : activeItem
+                              ? "border-emerald-400/45 bg-emerald-950/20 hover:border-emerald-300/70"
+                              : "border-white/[0.07] bg-surface-950/70 hover:border-white/20"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            {t(`shop.cat.${slot}`)}
+                            {t(`shop.cat.${slot}`)} ({slotCount})
                           </span>
                           {activeItem && (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() =>
-                                equipMutation.mutate({ shopItemId: activeItem.id, equip: false })
-                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                equipMutation.mutate({ shopItemId: activeItem.id, equip: false });
+                              }}
                               title={t("shop.unequipBtn")}
                               className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-rose-300"
                             >
@@ -968,17 +1100,17 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
               ) : (
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
                   {filteredCosmetics.map((item) => {
-                    const owned = ownedMap.get(item.id);
-                    const isEquipped = Boolean(owned?.is_equipped);
+                    const owned = isItemOwned(item.id);
+                    const isEquipped = Boolean(ownedMap.get(item.id)?.is_equipped);
                     return (
                       <CosmeticShopTile
                         key={item.id}
                         item={item}
                         profile={profile}
-                        owned={Boolean(owned)}
+                        owned={owned}
                         isEquipped={isEquipped}
                         language={language}
-                        canAfford={profile.bommel_coins >= item.coin_price}
+                        canAfford={effectiveCoins >= item.coin_price}
                         isBusy={isBusy}
                         onTryOn={() => setTryOnItem(item)}
                         onBuy={() => requestBuyCosmetic(item)}
@@ -1031,16 +1163,17 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
                   if (spotlightItem && regularCosmetics.length >= 2) {
                     for (let i = 0; i < 2; i += 1) {
                       const item = regularCosmetics[i];
-                      const owned = ownedMap.get(item.id);
+                      const owned = isItemOwned(item.id);
+                      const isEquipped = Boolean(ownedMap.get(item.id)?.is_equipped);
                       firstColCards.push(
                         <CosmeticShopTile
                           key={item.id}
                           item={item}
                           profile={profile}
-                          owned={Boolean(owned)}
-                          isEquipped={Boolean(owned?.is_equipped)}
+                          owned={owned}
+                          isEquipped={isEquipped}
                           language={language}
-                          canAfford={profile.bommel_coins >= item.coin_price}
+                          canAfford={effectiveCoins >= item.coin_price}
                           isBusy={isBusy}
                           onTryOn={() => setTryOnItem(item)}
                           onBuy={() => requestBuyCosmetic(item)}
@@ -1064,10 +1197,10 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
                           key={`spotlight-${spotlightItem.id}`}
                           item={spotlightItem}
                           profile={profile}
-                          owned={ownedMap.has(spotlightItem.id)}
+                          owned={isItemOwned(spotlightItem.id)}
                           isEquipped={Boolean(ownedMap.get(spotlightItem.id)?.is_equipped)}
                           language={language}
-                          canAfford={profile.bommel_coins >= spotlightItem.coin_price}
+                          canAfford={effectiveCoins >= spotlightItem.coin_price}
                           isBusy={isBusy}
                           spotlight
                           onTryOn={() => setTryOnItem(spotlightItem)}
@@ -1079,16 +1212,17 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
                       )}
 
                       {remainingItems.map((item) => {
-                        const owned = ownedMap.get(item.id);
+                        const owned = isItemOwned(item.id);
+                        const isEquipped = Boolean(ownedMap.get(item.id)?.is_equipped);
                         return (
                           <CosmeticShopTile
                             key={item.id}
                             item={item}
                             profile={profile}
-                            owned={Boolean(owned)}
-                            isEquipped={Boolean(owned?.is_equipped)}
+                            owned={owned}
+                            isEquipped={isEquipped}
                             language={language}
-                            canAfford={profile.bommel_coins >= item.coin_price}
+                            canAfford={effectiveCoins >= item.coin_price}
                             isBusy={isBusy}
                             onTryOn={() => setTryOnItem(item)}
                             onBuy={() => requestBuyCosmetic(item)}
@@ -1111,10 +1245,10 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
         item={tryOnItem}
         profile={profile}
         equipped={equipped}
-        owned={tryOnItem ? ownedMap.has(tryOnItem.id) : false}
+        owned={tryOnItem ? isItemOwned(tryOnItem.id) : false}
         isEquipped={tryOnItem ? Boolean(ownedMap.get(tryOnItem.id)?.is_equipped) : false}
         language={language}
-        canAfford={tryOnItem ? profile.bommel_coins >= tryOnItem.coin_price : false}
+        canAfford={tryOnItem ? effectiveCoins >= tryOnItem.coin_price : false}
         isBusy={isBusy}
         onClose={() => setTryOnItem(null)}
         onBuy={(item) => requestBuyCosmetic(item)}
@@ -1123,7 +1257,7 @@ export function ShopPage({ profile }: { profile: ProfileRecord }) {
 
       <ShopConfirmBuyModal
         target={pendingPurchase}
-        currentCoins={profile.bommel_coins}
+        currentCoins={effectiveCoins}
         language={language}
         isPending={buyPackMutation.isPending || buyCosmeticMutation.isPending}
         onCancel={() => setPendingPurchase(null)}

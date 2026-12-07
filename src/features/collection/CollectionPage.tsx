@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { ProgressStrip } from "@/features/home/ProgressStrip";
 import { OwnersModal } from "@/features/index/OwnersModal";
 import { useCatalog } from "@/hooks/useCatalog";
@@ -107,13 +108,24 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
     return sortCollectionItems(filtered, filters.sortBy);
   }, [catalog, userCards.data, pendingTradeSet, filters, language, canSeeSecret]);
 
-  if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
+  if (catalogQuery.error || userCards.error || !catalog) {
+    return (
+      <PageLoadState
+        context="COLLECTION_LOAD"
+        error={catalogQuery.error ?? userCards.error}
+        onRetry={() => {
+          void catalogQuery.refetch();
+          void userCards.refetch();
+        }}
+      />
+    );
+  }
 
   const selectedCard = selectedCardId ? catalog.cards.find((c) => c.id === selectedCardId) ?? null : null;
   const selectedCopies = selectedCard ? (userCards.data ?? []).filter((uc) => uc.card_id === selectedCard.id) : [];
 
   return (
-    <div className="w-full space-y-5 px-6 py-5">
+    <div className="w-full space-y-4 px-2.5 py-4 sm:space-y-5 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {!isOwn && (
@@ -183,6 +195,7 @@ export function CollectionPage({ profile }: { profile: ProfileRecord }) {
           pendingTradeSet={pendingTradeSet}
           isOwnCollection={isOwn}
           currentUserId={profile.id}
+          ownerUserId={targetUserId}
           isMutating={toggleFavorite.isPending || dismantleCard.isPending}
           onClose={() => setSelectedCardId(null)}
           onToggleFavorite={(copy) =>

@@ -5,10 +5,20 @@ CREATE TABLE IF NOT EXISTS public.system_config (
   catalog_version INTEGER NOT NULL DEFAULT 1,
   pack_cap INTEGER NOT NULL DEFAULT 10,
   pack_regen_seconds INTEGER NOT NULL DEFAULT 600,
+  max_extra_packs INTEGER NOT NULL DEFAULT 20 CHECK (max_extra_packs >= 0 AND max_extra_packs <= 500),
+  trade_min_value_ratio NUMERIC(5, 4) NOT NULL DEFAULT 0.25 CHECK (trade_min_value_ratio >= 0 AND trade_min_value_ratio <= 1),
   maintenance_mode BOOLEAN NOT NULL DEFAULT false,
-  shop_enabled BOOLEAN NOT NULL DEFAULT false,
+  shop_enabled BOOLEAN NOT NULL DEFAULT true,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.system_config
+  ADD COLUMN IF NOT EXISTS max_extra_packs INTEGER NOT NULL DEFAULT 20,
+  ADD COLUMN IF NOT EXISTS trade_min_value_ratio NUMERIC(5, 4) NOT NULL DEFAULT 0.25;
+
+UPDATE public.system_config
+SET shop_enabled = true
+WHERE id = 1 AND COALESCE(shop_enabled, false) = false;
 
 CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -25,7 +35,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   banner_gradient_from TEXT,
   banner_gradient_to TEXT,
   banner_position_y INTEGER NOT NULL DEFAULT 50 CHECK (banner_position_y >= 0 AND banner_position_y <= 100),
-  banner_zoom INTEGER NOT NULL DEFAULT 100 CHECK (banner_zoom >= 100 AND banner_zoom <= 250),
+  banner_zoom INTEGER NOT NULL DEFAULT 100 CHECK (banner_zoom >= 50 AND banner_zoom <= 250),
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'helper', 'admin')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   bommel_coins INTEGER NOT NULL DEFAULT 0 CHECK (bommel_coins >= 0),
@@ -57,6 +67,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   dry_streak_no_rare INTEGER NOT NULL DEFAULT 0,
   debug_mode_active BOOLEAN NOT NULL DEFAULT false,
   debug_unlimited_packs BOOLEAN NOT NULL DEFAULT false,
+  debug_unlimited_coins BOOLEAN NOT NULL DEFAULT false,
+  debug_unlock_all_shop BOOLEAN NOT NULL DEFAULT false,
+  debug_local_event JSONB DEFAULT NULL,
   is_invisible BOOLEAN NOT NULL DEFAULT false,
   is_leaderboard_invisible BOOLEAN NOT NULL DEFAULT false,
   has_unlocked_secret BOOLEAN NOT NULL DEFAULT false,
@@ -69,7 +82,10 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS is_card_request_permanently_banned BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS bug_report_banned_until TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS is_bug_report_permanently_banned BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS has_unlocked_secret BOOLEAN NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS has_unlocked_secret BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS debug_unlimited_coins BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS debug_unlock_all_shop BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS debug_local_event JSONB DEFAULT NULL;
 
 CREATE TABLE IF NOT EXISTS public.rarities (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -96,9 +112,17 @@ CREATE TABLE IF NOT EXISTS public.rarities (
   ),
   style_config JSONB NOT NULL DEFAULT '{}'::jsonb,
   is_active BOOLEAN NOT NULL DEFAULT true,
+  is_secret BOOLEAN NOT NULL DEFAULT false,
+  choice_enabled BOOLEAN NOT NULL DEFAULT false,
+  choice_chance NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (choice_chance >= 0 AND choice_chance <= 100),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.rarities
+  ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS choice_enabled BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS choice_chance NUMERIC(5, 2) NOT NULL DEFAULT 0;
 
 ALTER TABLE public.rarities ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE public.rarities DROP CONSTRAINT IF EXISTS rarities_border_effect_type_check;
@@ -614,3 +638,110 @@ AS $$
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_globally_collected_card_ids(UUID) TO authenticated;
+
+ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS profiles_banner_zoom_check;
+ALTER TABLE public.profiles ADD CONSTRAINT profiles_banner_zoom_check
+  CHECK (banner_zoom >= 50 AND banner_zoom <= 250);
+
+CREATE TABLE IF NOT EXISTS public.card_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug TEXT NOT NULL UNIQUE,
+  name_de TEXT NOT NULL,
+  name_en TEXT NOT NULL,
+  description_de TEXT NOT NULL DEFAULT '',
+  description_en TEXT NOT NULL DEFAULT '',
+  season_tag TEXT NOT NULL DEFAULT 'seasonal',
+  accent_color TEXT NOT NULL DEFAULT '#f59e0b',
+  badge_icon TEXT NOT NULL DEFAULT 'sparkles',
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT false,
+  show_in_index BOOLEAN NOT NULL DEFAULT false,
+  pull_mode TEXT NOT NULL DEFAULT 'event_pack_only' CHECK (
+    pull_mode IN ('event_pack_only', 'classic_and_event', 'classic_only')
+  ),
+  event_pack_price INTEGER NOT NULL DEFAULT 150 CHECK (event_pack_price >= 0),
+  event_pack_limit INTEGER NOT NULL DEFAULT 10 CHECK (event_pack_limit >= 0),
+  event_pack_cooldown_hours INTEGER NOT NULL DEFAULT 0 CHECK (event_pack_cooldown_hours >= 0),
+  event_pack_guaranteed_event_cards INTEGER NOT NULL DEFAULT 1 CHECK (event_pack_guaranteed_event_cards >= 0),
+  drop_weight_multiplier NUMERIC(6, 2) NOT NULL DEFAULT 1.00 CHECK (drop_weight_multiplier > 0),
+  banner_image_url TEXT,
+  pack_skin_image_url TEXT,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.cards
+  ADD COLUMN IF NOT EXISTS event_id UUID REFERENCES public.card_events(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS seasonal_tag TEXT,
+  ADD COLUMN IF NOT EXISTS available_from TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS available_until TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_cards_event_id ON public.cards(event_id);
+
+ALTER TABLE public.card_events ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS card_events_read ON public.card_events;
+CREATE POLICY card_events_read ON public.card_events
+  FOR SELECT TO authenticated
+  USING ((public.is_approved_user() AND is_active = true) OR public.is_admin_user());
+
+DROP POLICY IF EXISTS card_events_admin_write ON public.card_events;
+CREATE POLICY card_events_admin_write ON public.card_events
+  FOR ALL TO authenticated
+  USING (public.is_admin_user())
+  WITH CHECK (public.is_admin_user());
+
+CREATE TABLE IF NOT EXISTS public.rpc_rate_limits (
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  last_called_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, action)
+);
+
+ALTER TABLE public.rpc_rate_limits ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.enforce_rpc_rate_limit(
+  p_action TEXT,
+  p_cooldown_seconds INTEGER,
+  p_user_id UUID DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := COALESCE(p_user_id, (SELECT auth.uid()));
+  v_ok_at TIMESTAMPTZ;
+  v_last_at TIMESTAMPTZ;
+  v_wait INTEGER;
+BEGIN
+  IF v_uid IS NULL OR COALESCE(p_cooldown_seconds, 0) <= 0 THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.rpc_rate_limits (user_id, action, last_called_at)
+  VALUES (v_uid, p_action, now())
+  ON CONFLICT (user_id, action) DO UPDATE
+    SET last_called_at = now()
+    WHERE public.rpc_rate_limits.last_called_at <= now() - make_interval(secs => p_cooldown_seconds)
+  RETURNING last_called_at INTO v_ok_at;
+
+  IF v_ok_at IS NULL THEN
+    SELECT last_called_at INTO v_last_at
+    FROM public.rpc_rate_limits
+    WHERE user_id = v_uid AND action = p_action;
+
+    v_wait := GREATEST(
+      1,
+      CEIL(EXTRACT(EPOCH FROM (COALESCE(v_last_at, now()) + make_interval(secs => p_cooldown_seconds) - now())))::INTEGER
+    );
+    RAISE EXCEPTION 'Too fast! Please wait %s before trying again.', v_wait;
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enforce_rpc_rate_limit(TEXT, INTEGER, UUID) FROM PUBLIC, anon, authenticated;

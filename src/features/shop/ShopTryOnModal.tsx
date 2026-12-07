@@ -54,19 +54,9 @@ export function ShopTryOnModal({
       ? (cfg.className ?? "")
       : (equipped.nameStyle?.className ?? "");
 
-  const previewTitle =
-    item.category === "title"
-      ? {
-          title_de: cfg.title_de ?? item.name_de,
-          title_en: cfg.title_en ?? item.name_en,
-          color: cfg.color ?? "#fbbf24",
-        }
-      : equipped.title;
-
   const isProfileCosmetic =
     item.category === "profile_frame" ||
-    item.category === "name_style" ||
-    item.category === "title";
+    item.category === "name_style";
 
   return createPortal(
     <div
@@ -134,18 +124,6 @@ export function ShopTryOnModal({
                     >
                       {profile.username}
                     </span>
-                    {previewTitle && (
-                      <span
-                        className="rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
-                        style={{
-                          borderColor: `${previewTitle.color}66`,
-                          backgroundColor: `${previewTitle.color}1f`,
-                          color: previewTitle.color,
-                        }}
-                      >
-                        {language === "de" ? previewTitle.title_de : previewTitle.title_en}
-                      </span>
-                    )}
                     {profile.role === "admin" && (
                       <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                         <Shield className="h-3 w-3" /> ADMIN
@@ -181,10 +159,18 @@ export function ShopTryOnModal({
                 </span>
                 <div className="flex flex-col items-center text-center">
                   <div
-                    className="flex h-12 w-12 items-center justify-center rounded-xl text-surface-950 shadow-lg"
-                    style={{ background: cfg.accent ?? "#fbbf24" }}
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border p-1 shadow-lg"
+                    style={{
+                      background: `${cfg.accent ?? "#fbbf24"}22`,
+                      borderColor: `${cfg.accent ?? "#fbbf24"}88`,
+                    }}
                   >
-                    <Sparkles className="h-6 w-6" />
+                    <img
+                      src="/app-icon.png"
+                      alt="Bommel Gacha"
+                      draggable={false}
+                      className="h-full w-full rounded-lg object-contain drop-shadow"
+                    />
                   </div>
                   <span
                     className="mt-3 text-xs font-extrabold uppercase tracking-[0.22em]"

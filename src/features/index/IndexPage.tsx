@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useCollectionData } from "@/hooks/useCollectionData";
@@ -119,7 +120,15 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
       });
   }, [catalog, userCards.data, filters, globalCollectedSet, effectiveAdminView, debugSimulateUndiscoveredSecret]);
 
-  if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
+  if (catalogQuery.error || !catalog) {
+    return (
+      <PageLoadState
+        context="INDEX_LOAD"
+        error={catalogQuery.error}
+        onRetry={() => void catalogQuery.refetch()}
+      />
+    );
+  }
 
   const rarityById = new Map(catalog.rarities.map((r) => [r.id, r]));
   const visibleCount = catalog.cards.filter((c) => {
@@ -190,6 +199,7 @@ export function IndexPage({ profile }: { profile: ProfileRecord }) {
           pendingTradeSet={pendingTradeSet}
           isOwnCollection
           currentUserId={profile.id}
+          ownerUserId={profile.id}
           isMutating={toggleFavorite.isPending || dismantleCard.isPending}
           onClose={() => setDetailCard(null)}
           onToggleFavorite={(copy) =>

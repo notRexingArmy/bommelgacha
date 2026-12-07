@@ -20,7 +20,15 @@ export function useHomeData(userId: string, loadUserCards = false) {
         }
       })
       .catch(() => {});
-  }, [userId, queryClient]);
+    void gachaService
+      .getPendingPackChoices()
+      .then((choices) => {
+        if (choices.length > 0 && !usePackSessionStore.getState().isOpen) {
+          startSession("single", 1, [], [], [], null, choices);
+        }
+      })
+      .catch(() => {});
+  }, [userId, queryClient, startSession]);
 
   const packStatus = useQuery({
     queryKey: ["pack-status", userId],
@@ -164,6 +172,7 @@ export function useHomeData(userId: string, loadUserCards = false) {
         newCardIds,
         newVariantKeys,
         result.pending_announcement_id ?? null,
+        result.pending_choices ?? [],
       );
 
       if (result.pulls.some((p) => p.is_first_discovery)) {

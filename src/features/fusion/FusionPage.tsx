@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   Lock,
   Minus,
@@ -17,9 +19,12 @@ import {
 } from "lucide-react";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import { CardFace } from "@/components/card/CardFace";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { getMintBadgeClass } from "@/components/card/mintUtils";
+import { SetLossWarningBox, getBrokenSetsIfRemoved, useActiveCardSets } from "@/features/sets/cardSetLossUtils";
 import { useCardImage } from "@/hooks/useCardImage";
 import { useCatalog } from "@/hooks/useCatalog";
+import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { collectionService } from "@/services/collectionService";
 import { fusionService } from "@/services/fusionService";
 import { soundService } from "@/services/soundService";
@@ -37,6 +42,7 @@ import type {
 const MIN_CARDS = 5;
 const MAX_CARDS = 9;
 const MAX_CHANCE_PCT = 90;
+const FUSION_PAGE_SIZE = 50;
 
 interface FusionRecipe {
   sourceRarity: RarityRecord;
@@ -137,6 +143,7 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
   const isDe = language === "de";
 
   const catalogQuery = useCatalog();
+  const { equipped } = useEquippedCosmetics(profile.id);
   const userCardsQuery = useQuery({
     queryKey: ["user-cards", profile.id],
     queryFn: () => collectionService.fetchUserCards(profile.id),
@@ -151,7 +158,12 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
   const [selectedCopyIds, setSelectedCopyIds] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [duplicatesOnly, setDuplicatesOnly] = useState(false);
+  const [page, setPage] = useState(0);
   const [confirmFuseOpen, setConfirmFuseOpen] = useState(false);
+
+  useEffect(() => {
+    setPage(0);
+  }, [selectedSourceRarityId, selectedFinishId, search, duplicatesOnly]);
   const [resultModal, setResultModal] = useState<{
     result: FuseCardsResult;
     wasNewCard: boolean;
@@ -349,6 +361,13 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
     return entries;
   }, [matchingCopies, cardMap, totalOwnedByCardId, duplicatesOnly, search]);
 
+  const totalPages = Math.max(1, Math.ceil(groupedEntries.length / FUSION_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedEntries = groupedEntries.slice(
+    safePage * FUSION_PAGE_SIZE,
+    (safePage + 1) * FUSION_PAGE_SIZE,
+  );
+
   const selectedCopies = useMemo(
     () =>
       selectedCopyIds
@@ -486,11 +505,20 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
       void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["rare-pulls"] });
       void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["completed-sets"] });
+      void queryClient.invalidateQueries({ queryKey: ["card-set-achievers"] });
     },
     onError: (err) => {
       pushToast(err instanceof Error ? err.message : isDe ? "Fusion fehlgeschlagen" : "Fusion failed", "error");
     },
   });
+
+  const activeSetsQuery = useActiveCardSets();
+  const brokenSets = useMemo(
+    () => getBrokenSetsIfRemoved(selectedCopyIds, userCards, activeSetsQuery.data ?? []),
+    [selectedCopyIds, userCards, activeSetsQuery.data],
+  );
 
   const flaggedCopiesForConfirm = useMemo(() => {
     return selectedCopies.filter((c) => {
@@ -502,18 +530,24 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
 
   const handleRequestFuse = () => {
     if (selectedCount < MIN_CARDS || fuseMutation.isPending) return;
-    if (flaggedCopiesForConfirm.length > 0) {
+    if (flaggedCopiesForConfirm.length > 0 || brokenSets.length > 0) {
       setConfirmFuseOpen(true);
       return;
     }
     fuseMutation.mutate(selectedCopyIds);
   };
 
-  if (catalogQuery.isLoading || userCardsQuery.isLoading) {
+  if (catalogQuery.error || userCardsQuery.error || catalogQuery.isLoading || userCardsQuery.isLoading) {
     return (
-      <div className="mx-auto max-w-[1440px] px-6 py-10 text-center text-sm text-slate-400">
-        {isDe ? "Lade Fusions-Labor..." : "Loading Fusion Lab..."}
-      </div>
+      <PageLoadState
+        context="FUSION_LOAD"
+        label={isDe ? "Lade Fusions-Labor..." : "Loading Fusion Lab..."}
+        error={catalogQuery.error ?? userCardsQuery.error}
+        onRetry={() => {
+          void catalogQuery.refetch();
+          void userCardsQuery.refetch();
+        }}
+      />
     );
   }
 
@@ -759,6 +793,8 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
           })}
         </div>
 
+        {brokenSets.length > 0 && <SetLossWarningBox brokenSets={brokenSets} language={language} />}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <AlertTriangle className="h-4 w-4 text-rose-400" />
@@ -870,7 +906,7 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-            {groupedEntries.map((entry) => {
+            {pagedEntries.map((entry) => {
               const selectedOfCard = entry.copies.filter((c) => selectedSet.has(c.id)).length;
               const remaining = entry.copies.length - selectedOfCard;
               const canAdd = remaining > 0 && selectedCount < MAX_CARDS;
@@ -947,6 +983,39 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
             })}
           </div>
         )}
+
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-surface-900/75 px-3.5 py-2.5 text-xs">
+            <span className="text-slate-400">
+              {isDe
+                ? `Zeige ${safePage * FUSION_PAGE_SIZE + 1}–${Math.min(groupedEntries.length, (safePage + 1) * FUSION_PAGE_SIZE)} von ${groupedEntries.length}`
+                : `Showing ${safePage * FUSION_PAGE_SIZE + 1}–${Math.min(groupedEntries.length, (safePage + 1) * FUSION_PAGE_SIZE)} of ${groupedEntries.length}`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                disabled={safePage === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                {isDe ? "Zurück" : "Prev"}
+              </button>
+              <span className="px-2 font-mono font-bold text-slate-300">
+                {safePage + 1} / {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                disabled={safePage >= totalPages - 1}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+              >
+                {isDe ? "Weiter" : "Next"}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {confirmFuseOpen &&
@@ -965,41 +1034,53 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
                 </span>
                 <div className="space-y-1">
                   <h3 className="text-sm font-black text-white">
-                    {isDe ? "Geschützte / Top-3-Mint-Karten fusionieren?" : "Fuse protected / Top 3 mint cards?"}
+                    {flaggedCopiesForConfirm.length > 0
+                      ? isDe
+                        ? "Geschützte / Top-3-Mint-Karten fusionieren?"
+                        : "Fuse protected / Top 3 mint cards?"
+                      : isDe
+                        ? "Karten-Set-Warnung bestätigen?"
+                        : "Confirm Card Set Risk?"}
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    {isDe
-                      ? "Folgende ausgewählte Karten sind gesperrt oder gehören zu den Top 3 Mints (#1–#3) und werden dauerhaft verbraucht:"
-                      : "The following selected cards are locked or Top 3 mints (#1–#3) and will be permanently consumed:"}
-                  </p>
+                  {flaggedCopiesForConfirm.length > 0 && (
+                    <p className="text-xs text-slate-400">
+                      {isDe
+                        ? "Folgende ausgewählte Karten sind gesperrt oder gehören zu den Top 3 Mints (#1–#3) und werden dauerhaft verbraucht:"
+                        : "The following selected cards are locked or Top 3 mints (#1–#3) and will be permanently consumed:"}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <ul className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-white/[0.06] bg-surface-950/75 p-2.5 text-xs">
-                {flaggedCopiesForConfirm.map((uc) => {
-                  const card = cardMap.get(uc.card_id);
-                  return (
-                    <li key={uc.id} className="flex items-center justify-between gap-2">
-                      <span className="truncate font-bold text-white">
-                        #{card?.rank ?? "?"} {card?.name ?? uc.card_id}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {uc.is_locked && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
-                            <Lock className="h-2.5 w-2.5" />
-                            {isDe ? "Gesperrt" : "Locked"}
-                          </span>
-                        )}
-                        <span
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-black ${getMintBadgeClass(uc.mint_number)}`}
-                        >
-                          Mint #{uc.mint_number}
+              <SetLossWarningBox brokenSets={brokenSets} language={language} />
+
+              {flaggedCopiesForConfirm.length > 0 && (
+                <ul className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-white/[0.06] bg-surface-950/75 p-2.5 text-xs">
+                  {flaggedCopiesForConfirm.map((uc) => {
+                    const card = cardMap.get(uc.card_id);
+                    return (
+                      <li key={uc.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate font-bold text-white">
+                          #{card?.rank ?? "?"} {card?.name ?? uc.card_id}
                         </span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {uc.is_locked && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                              <Lock className="h-2.5 w-2.5" />
+                              {isDe ? "Gesperrt" : "Locked"}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-black ${getMintBadgeClass(uc.mint_number)}`}
+                          >
+                            Mint #{uc.mint_number}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
 
               {confirmTop3MintFusion && flaggedCopiesForConfirm.some((c) => c.mint_number <= 3) && (
                 <p className="text-[11px] text-slate-500">
@@ -1083,6 +1164,7 @@ export function FusionPage({ profile }: { profile: ProfileRecord }) {
                       rarity={resultRarityObj}
                       finish={resultFinishObj}
                       mintNumber={resultModal.result.result_card?.mint_number}
+                      cardBackSkin={equipped.cardBack}
                     />
                   </div>
 

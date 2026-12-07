@@ -137,7 +137,7 @@ export function HomeCarousels({ catalog, userCards, onInspect }: HomeCarouselsPr
           {t("home.emptyCarousel")}
         </div>
       ) : (
-        <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-4">
+        <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto overflow-y-hidden px-4 py-4">
           {items.map((item) => (
             <div key={item.key} className="w-[215px] shrink-0">
               <CardFace

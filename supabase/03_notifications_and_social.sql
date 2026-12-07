@@ -48,6 +48,20 @@ ALTER TABLE public.bug_reports DROP CONSTRAINT IF EXISTS bug_reports_status_chec
 ALTER TABLE public.bug_reports ADD CONSTRAINT bug_reports_status_check
   CHECK (status IN ('open', 'in_progress', 'resolved', 'closed', 'declined'));
 
+CREATE TABLE IF NOT EXISTS public.feature_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  category TEXT NOT NULL DEFAULT 'gameplay',
+  title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+  description TEXT NOT NULL CHECK (char_length(description) BETWEEN 1 AND 4000),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'planned', 'in_progress', 'done', 'declined')),
+  admin_note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_feature_requests_user ON public.feature_requests (user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS public.user_wishlists (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -406,10 +420,49 @@ CREATE TRIGGER trg_bug_report_rate_limit
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_bug_report_rate_limit();
 
+CREATE OR REPLACE FUNCTION public.enforce_feature_request_rate_limit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_recent INTEGER;
+  v_banned_until TIMESTAMPTZ;
+  v_perm_banned BOOLEAN := false;
+BEGIN
+  SELECT bug_report_banned_until, COALESCE(is_bug_report_permanently_banned, false)
+  INTO v_banned_until, v_perm_banned
+  FROM public.profiles
+  WHERE id = NEW.user_id;
+
+  IF v_perm_banned OR (v_banned_until IS NOT NULL AND v_banned_until > now()) THEN
+    RAISE EXCEPTION 'You are restricted from submitting feedback.';
+  END IF;
+
+  SELECT COUNT(*)::INTEGER INTO v_recent
+  FROM public.feature_requests
+  WHERE user_id = NEW.user_id
+    AND created_at > (now() - interval '1 hour');
+
+  IF v_recent >= 5 THEN
+    RAISE EXCEPTION 'Too many feature suggestions submitted recently. Please wait a bit.';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_feature_request_rate_limit ON public.feature_requests;
+CREATE TRIGGER trg_feature_request_rate_limit
+  BEFORE INSERT ON public.feature_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_feature_request_rate_limit();
+
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_blocks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bug_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.feature_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_wishlists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rare_pulls_feed ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rare_pull_reactions ENABLE ROW LEVEL SECURITY;
@@ -502,6 +555,19 @@ CREATE POLICY bug_reports_insert_own ON public.bug_reports
   FOR INSERT TO authenticated
   WITH CHECK (user_id = (SELECT auth.uid()) AND public.is_approved_user());
 
+DROP POLICY IF EXISTS feature_requests_read_own_or_admin ON public.feature_requests;
+CREATE POLICY feature_requests_read_own_or_admin ON public.feature_requests
+  FOR SELECT TO authenticated
+  USING (
+    (user_id = (SELECT auth.uid()) AND public.is_approved_user())
+    OR public.is_admin_user()
+  );
+
+DROP POLICY IF EXISTS feature_requests_insert_own ON public.feature_requests;
+CREATE POLICY feature_requests_insert_own ON public.feature_requests
+  FOR INSERT TO authenticated
+  WITH CHECK (user_id = (SELECT auth.uid()) AND public.is_approved_user());
+
 DROP POLICY IF EXISTS user_wishlists_read ON public.user_wishlists;
 CREATE POLICY user_wishlists_read ON public.user_wishlists
   FOR SELECT TO authenticated
@@ -570,3 +636,39 @@ WHERE id IN (
   ) ranked
   WHERE ranked.rn > 10
 );
+
+CREATE OR REPLACE FUNCTION public.rate_limit_bug_report_insert()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM public.enforce_rpc_rate_limit('bug_report', 30, NEW.user_id);
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_rate_limit_bug_reports ON public.bug_reports;
+CREATE TRIGGER trg_rate_limit_bug_reports
+  BEFORE INSERT ON public.bug_reports
+  FOR EACH ROW
+  EXECUTE FUNCTION public.rate_limit_bug_report_insert();
+
+CREATE OR REPLACE FUNCTION public.rate_limit_feature_request_insert()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM public.enforce_rpc_rate_limit('feature_request', 30, NEW.user_id);
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_rate_limit_feature_requests ON public.feature_requests;
+CREATE TRIGGER trg_rate_limit_feature_requests
+  BEFORE INSERT ON public.feature_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION public.rate_limit_feature_request_insert();

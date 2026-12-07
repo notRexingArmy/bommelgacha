@@ -1,9 +1,13 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { EquippedBadgeIcon } from "@/features/profile/EquippedBadgeIcon";
+import { getUsernameStyle } from "@/features/profile/nameStyleUtils";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useEconomyData } from "@/hooks/useEconomyData";
+import { shopService } from "@/services/shopService";
 import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
 
@@ -39,6 +43,15 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const visibleUserIds = pageItems.map((e) => e.profile.id);
+
+  const socialCosmeticsQuery = useQuery({
+    queryKey: ["equipped-social-cosmetics", visibleUserIds.join(",")],
+    queryFn: () => shopService.fetchEquippedSocialCosmetics(visibleUserIds),
+    enabled: visibleUserIds.length > 0,
+    staleTime: 60_000,
+  });
+  const socialCosmeticsMap = socialCosmeticsQuery.data ?? {};
 
   const trackedFinishes = (catalog?.finishes ?? []).filter((f) => f.show_in_stats);
   const visibleCatalogTotal = (catalog?.cards ?? []).filter((c) => !c.is_hidden).length || 1;
@@ -56,6 +69,19 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
       .join(", ");
     return t("leaderboard.scoringPrefix", { rarities: raritiesStr, finishes: finishesStr });
   }, [catalog, language, t]);
+
+  if (leaderboard.error || catalogQuery.error || (leaderboard.isLoading && !leaderboard.data)) {
+    return (
+      <PageLoadState
+        context="LEADERBOARD_LOAD"
+        error={leaderboard.error ?? catalogQuery.error}
+        onRetry={() => {
+          void leaderboard.refetch();
+          void catalogQuery.refetch();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="w-full space-y-5 px-6 py-5">
@@ -142,6 +168,7 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
           <div className="space-y-1.5">
             {pageItems.map((entry) => {
               const styled = rowStyle(entry.rank);
+              const cos = socialCosmeticsMap[entry.profile.id];
               return (
                 <div
                   key={entry.profile.id}
@@ -153,9 +180,15 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
                       {entry.rank}
                     </span>
                     {entry.profile.avatar_url ? (
-                      <img src={entry.profile.avatar_url} alt="" className="h-9 w-9 rounded-lg object-cover ring-1 ring-white/10" />
+                      <img
+                        src={entry.profile.avatar_url}
+                        alt=""
+                        className={`h-9 w-9 rounded-lg object-cover ring-1 ring-white/10 ${cos?.frameClass ?? ""}`}
+                      />
                     ) : (
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-800 text-xs font-extrabold text-white ring-1 ring-white/10">
+                      <span
+                        className={`flex h-9 w-9 items-center justify-center rounded-lg bg-surface-800 text-xs font-extrabold text-white ring-1 ring-white/10 ${cos?.frameClass ?? ""}`}
+                      >
                         {entry.profile.username.slice(0, 2).toUpperCase()}
                       </span>
                     )}
@@ -166,7 +199,10 @@ export function LeaderboardPage({ profile }: { profile: ProfileRecord }) {
                         size={22}
                         stopPropagation
                       />
-                      <span className="text-sm font-extrabold" style={{ color: entry.profile.name_color ?? "#f8fafc" }}>
+                      <span
+                        className={`text-sm font-extrabold ${cos?.nameClass ?? ""}`}
+                        style={cos?.nameClass ? undefined : getUsernameStyle(entry.profile)}
+                      >
                         {entry.profile.username}
                       </span>
                       {entry.profile.role === "admin" && (

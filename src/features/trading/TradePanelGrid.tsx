@@ -54,6 +54,7 @@ export function TradePanelGrid({
 }: TradePanelGridProps) {
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
+  const debugSimulateUndiscoveredSecret = useUiStore((s) => s.debugSimulateUndiscoveredSecret);
 
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"rank_asc" | "rank_desc" | "name_asc">("rank_asc");
@@ -67,6 +68,21 @@ export function TradePanelGrid({
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
   const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
+  const panelRarityIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const uc of panelCards) {
+      const card = cardMap.get(uc.card_id);
+      if (card) ids.add(card.rarity_id);
+    }
+    return ids;
+  }, [panelCards, cardMap]);
+  const visibleRarities = useMemo(
+    () =>
+      catalog.rarities.filter(
+        (r) => !r.is_secret || (!debugSimulateUndiscoveredSecret && panelRarityIds.has(r.id)),
+      ),
+    [catalog.rarities, debugSimulateUndiscoveredSecret, panelRarityIds],
+  );
   const selectedSet = new Set(selectedIds);
   const recipientCards = side === "give" ? partnerCards : myCards;
 
@@ -189,7 +205,7 @@ export function TradePanelGrid({
             className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-2 text-slate-200"
           >
             <option value="all">{t("trading.allRarities")}</option>
-            {catalog.rarities.map((r) => (
+            {visibleRarities.map((r) => (
               <option key={r.id} value={r.id}>
                 {language === "de" ? r.name_de : r.name_en}
               </option>

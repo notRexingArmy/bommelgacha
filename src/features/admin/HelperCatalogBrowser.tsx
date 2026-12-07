@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { resolveRarityBorder } from "@/config/effectRegistries";
 import { useCardImage } from "@/hooks/useCardImage";
 import { useInView } from "@/hooks/useInView";
@@ -140,16 +140,32 @@ export function HelperCatalogBrowser({ catalog, compact = false }: { catalog: Ca
   const [rarityFilter, setRarityFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"rank_asc" | "rank_desc" | "name_asc" | "newest">("rank_asc");
   const [inspectCard, setInspectCard] = useState<CardRecord | null>(null);
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    setPage(0);
+  }, [search, rarityFilter, sortBy]);
 
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
+  const secretRarityIds = useMemo(
+    () => new Set(catalog.rarities.filter((r) => Boolean(r.is_secret)).map((r) => r.id)),
+    [catalog.rarities],
+  );
+  const visibleCatalogCards = useMemo(
+    () => catalog.cards.filter((c) => !secretRarityIds.has(c.rarity_id)),
+    [catalog.cards, secretRarityIds],
+  );
   const sortedRarities = useMemo(
-    () => [...catalog.rarities].sort((a, b) => a.sort_order - b.sort_order),
+    () =>
+      [...catalog.rarities]
+        .filter((r) => !r.is_secret)
+        .sort((a, b) => a.sort_order - b.sort_order),
     [catalog.rarities],
   );
 
   const filteredCards = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = catalog.cards.filter((c) => {
+    const list = visibleCatalogCards.filter((c) => {
       if (rarityFilter !== "all" && c.rarity_id !== rarityFilter) return false;
       if (!q) return true;
       return (
@@ -165,7 +181,12 @@ export function HelperCatalogBrowser({ catalog, compact = false }: { catalog: Ca
       if (sortBy === "newest") return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       return a.rank - b.rank;
     });
-  }, [catalog.cards, search, rarityFilter, sortBy]);
+  }, [visibleCatalogCards, search, rarityFilter, sortBy]);
+
+  const pageSize = 50;
+  const totalPages = Math.max(1, Math.ceil(filteredCards.length / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedCards = filteredCards.slice(safePage * pageSize, (safePage + 1) * pageSize);
 
   return (
     <section
@@ -189,7 +210,7 @@ export function HelperCatalogBrowser({ catalog, compact = false }: { catalog: Ca
           )}
         </div>
         <span className="rounded-lg border border-white/10 bg-surface-950 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-300">
-          {filteredCards.length} / {catalog.cards.length}
+          {filteredCards.length} / {visibleCatalogCards.length}
         </span>
       </div>
 
@@ -246,7 +267,7 @@ export function HelperCatalogBrowser({ catalog, compact = false }: { catalog: Ca
               : "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
           }
         >
-          {filteredCards.map((card) => (
+          {pagedCards.map((card) => (
             <CatalogLookupTile
               key={card.id}
               card={card}
@@ -255,6 +276,39 @@ export function HelperCatalogBrowser({ catalog, compact = false }: { catalog: Ca
               onSelect={() => setInspectCard(card)}
             />
           ))}
+        </div>
+      )}
+
+      {totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-surface-950/70 px-3 py-2 text-[11px]">
+          <span className="text-slate-400">
+            {language === "de"
+              ? `Zeige ${safePage * pageSize + 1}–${Math.min(filteredCards.length, (safePage + 1) * pageSize)} von ${filteredCards.length}`
+              : `Showing ${safePage * pageSize + 1}–${Math.min(filteredCards.length, (safePage + 1) * pageSize)} of ${filteredCards.length}`}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={safePage === 0}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              {language === "de" ? "Zurück" : "Prev"}
+            </button>
+            <span className="px-2 font-mono font-bold text-slate-300">
+              {safePage + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              disabled={safePage >= totalPages - 1}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+            >
+              {language === "de" ? "Weiter" : "Next"}
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 

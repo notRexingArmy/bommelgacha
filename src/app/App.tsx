@@ -4,12 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bug } from "lucide-react";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { TopNav } from "@/components/layout/TopNav";
 import { UpdateBanner } from "@/components/layout/UpdateBanner";
 import { UpdateSplashScreen } from "@/components/layout/UpdateSplashScreen";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { CHANGELOG_ENTRIES } from "@/config/changelog";
 import { GAME_CONFIG } from "@/config/gameConfig";
+import { canAccessSets } from "@/config/featureFlags";
 import { BannedScreen } from "@/features/auth/BannedScreen";
 import { LoginScreen } from "@/features/auth/LoginScreen";
 import { PendingApprovalScreen } from "@/features/auth/PendingApprovalScreen";
@@ -24,6 +26,7 @@ import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { accountSwitcherService } from "@/services/accountSwitcherService";
 import { gachaService } from "@/services/gachaService";
+import { liveEventService } from "@/services/liveEventService";
 import { mobileNotificationService } from "@/services/mobileNotificationService";
 import { soundService } from "@/services/soundService";
 import { getBerlinDateKey, getMsUntilNextBerlinMidnight, streakService } from "@/services/streakService";
@@ -39,6 +42,8 @@ const CollectionPage = lazy(() => import("@/features/collection/CollectionPage")
 const FusionPage = lazy(() => import("@/features/fusion/FusionPage").then((m) => ({ default: m.FusionPage })));
 const IndexPage = lazy(() => import("@/features/index/IndexPage").then((m) => ({ default: m.IndexPage })));
 const LeaderboardPage = lazy(() => import("@/features/leaderboard/LeaderboardPage").then((m) => ({ default: m.LeaderboardPage })));
+const EconomyPage = lazy(() => import("@/features/economy/EconomyPage").then((m) => ({ default: m.EconomyPage })));
+const SetsPage = lazy(() => import("@/features/sets/SetsPage").then((m) => ({ default: m.SetsPage })));
 const BugReportModal = lazy(() => import("@/features/profile/BugReportModal").then((m) => ({ default: m.BugReportModal })));
 const CardRequestModal = lazy(() => import("@/features/profile/CardRequestModal").then((m) => ({ default: m.CardRequestModal })));
 const FriendsPage = lazy(() => import("@/features/profile/FriendsPage").then((m) => ({ default: m.FriendsPage })));
@@ -64,6 +69,7 @@ export function App() {
   const viewingFriends = useUiStore((s) => s.viewingFriends);
   const viewingSettings = useUiStore((s) => s.viewingSettings);
   const viewingUpdates = useUiStore((s) => s.viewingUpdates);
+  const viewingEconomy = useUiStore((s) => s.viewingEconomy);
   const layoutWidth = useUiStore((s) => s.layoutWidth);
   const language = useUiStore((s) => s.language);
   const showTaskbarPackBadge = useUiStore((s) => s.showTaskbarPackBadge);
@@ -73,7 +79,6 @@ export function App() {
   const claimedForUserRef = useRef<string | null>(null);
   const hydratedPrefsRef = useRef<string | null>(null);
   const checkedVersionForUserRef = useRef<string | null>(null);
-  const prevPacksStoredRef = useRef<number | null>(null);
   const [berlinDayKey, setBerlinDayKey] = useState<string>(() => getBerlinDateKey());
   const [streakSyncSeq, setStreakSyncSeq] = useState(0);
   const [streakClaimPopup, setStreakClaimPopup] = useState<LoginStreakClaimResult | null>(null);
@@ -85,6 +90,25 @@ export function App() {
 
   const isReviewer = Boolean(profile && (profile.role === "admin" || profile.role === "helper"));
   useRealtimeSync(profile?.id, isApprovedActive, isReviewer);
+
+  useEffect(() => {
+    const syncScrollLock = () => {
+      const locked = Boolean(document.querySelector(".fixed.inset-0, [data-scroll-lock='true']"));
+      document.documentElement.classList.toggle("bommel-scroll-locked", locked);
+    };
+    syncScrollLock();
+    const observer = new MutationObserver(syncScrollLock);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-scroll-lock"],
+    });
+    return () => {
+      observer.disconnect();
+      document.documentElement.classList.remove("bommel-scroll-locked");
+    };
+  }, []);
 
   const taskbarPackStatusQuery = useQuery({
     queryKey: ["pack-status", profile?.id],
@@ -104,47 +128,59 @@ export function App() {
     void updateTaskbarPackBadge(taskbarPackStatusQuery.data?.packs_stored ?? 0);
   }, [isApprovedActive, showTaskbarPackBadge, taskbarPackStatusQuery.data?.packs_stored]);
 
+  const liveEventsForPushQuery = useQuery({
+    queryKey: ["live-events"],
+    queryFn: () => liveEventService.listActiveEvents(),
+    enabled: Boolean(isApprovedActive && isMobilePlatform() && mobilePushPacksFull),
+    staleTime: 1000 * 30,
+  });
+
   useEffect(() => {
-    if (!isApprovedActive || !isMobilePlatform() || !mobilePushPacksFull) {
-      prevPacksStoredRef.current = null;
+    if (!isApprovedActive || !isMobilePlatform() || !mobilePushPacksFull || profile?.debug_mode_active) {
       void mobileNotificationService.cancelPacksFullNotification();
       return;
     }
 
     void mobileNotificationService.ensurePermission();
     const status = taskbarPackStatusQuery.data;
-    if (!status) return;
-
-    const prev = prevPacksStoredRef.current;
-    prevPacksStoredRef.current = status.packs_stored;
+    if (!status || taskbarPackStatusQuery.isFetching) return;
 
     if (status.packs_stored >= status.pack_cap) {
       void mobileNotificationService.cancelPacksFullNotification();
-      if (prev !== null && prev < status.pack_cap) {
-        void mobileNotificationService.sendMobileNotification({
-          id: 41001,
-          title: language === "de" ? "Bommel Gacha — Packs voll!" : "Bommel Gacha — Packs Full!",
-          body:
-            language === "de"
-              ? `Alle ${status.pack_cap}/${status.pack_cap} kostenlosen Packs sind wieder bereit zum Öffnen!`
-              : `All ${status.pack_cap}/${status.pack_cap} free packs are full and ready to open!`,
-        });
-      }
       return;
     }
 
-    const remainingPacks = Math.max(0, status.pack_cap - status.packs_stored - 1);
-    const totalSeconds =
-      Math.max(1, status.next_pack_in_seconds) + remainingPacks * GAME_CONFIG.PACK_REGEN_SECONDS;
-    const fullAt = new Date(Date.now() + totalSeconds * 1000);
+    const nowMs = Date.now();
+    const activeEvents = (liveEventsForPushQuery.data ?? []).filter(
+      (ev) => new Date(ev.ends_at).getTime() > nowMs,
+    );
+    const regenMult = activeEvents.reduce(
+      (max, ev) => Math.max(max, Number(ev.pack_regen_multiplier) || 1),
+      1,
+    );
+    const effectiveRegenSeconds = Math.max(10, Math.round(GAME_CONFIG.PACK_REGEN_SECONDS / regenMult));
+    const fetchedAt = taskbarPackStatusQuery.dataUpdatedAt || nowMs;
+    const elapsedSinceFetch = Math.max(0, Math.floor((nowMs - fetchedAt) / 1000));
+    const firstPackRem = Math.max(0, status.next_pack_in_seconds - elapsedSinceFetch);
+    const remainingAfterFirst = Math.max(0, status.pack_cap - status.packs_stored - 1);
+    const totalSeconds = firstPackRem + remainingAfterFirst * effectiveRegenSeconds;
+    if (totalSeconds < 15) {
+      void mobileNotificationService.cancelPacksFullNotification();
+      return;
+    }
+    const fullAt = new Date(nowMs + totalSeconds * 1000);
     void mobileNotificationService.schedulePacksFullNotification(fullAt, status.pack_cap, language);
   }, [
     isApprovedActive,
     mobilePushPacksFull,
+    profile?.debug_mode_active,
     language,
+    taskbarPackStatusQuery.isFetching,
+    taskbarPackStatusQuery.dataUpdatedAt,
     taskbarPackStatusQuery.data?.packs_stored,
     taskbarPackStatusQuery.data?.pack_cap,
     taskbarPackStatusQuery.data?.next_pack_in_seconds,
+    liveEventsForPushQuery.data,
   ]);
 
   const { equipped: ownEquipped } = useEquippedCosmetics(isApprovedActive ? profile?.id : undefined);
@@ -314,6 +350,7 @@ export function App() {
           void queryClient.invalidateQueries({ queryKey: ["daily-pack-shop-status", profile.id] });
           void queryClient.invalidateQueries({ queryKey: ["user-badges", profile.id] });
           void queryClient.invalidateQueries({ queryKey: ["user-badge-progress", profile.id] });
+          void queryClient.invalidateQueries({ queryKey: ["my-quests", profile.id] });
         }
       })
       .catch(() => {
@@ -343,9 +380,13 @@ export function App() {
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface-950 text-sm text-slate-400">
-        Loading Bommel Gacha...
-      </div>
+      <PageLoadState
+        fullScreen
+        context="BOOT_AUTH"
+        label={language === "de" ? "Lade Bommel Gacha..." : "Loading Bommel Gacha..."}
+        error={authError}
+        onRetry={() => void refetch()}
+      />
     );
   }
 
@@ -382,11 +423,13 @@ export function App() {
   const renderMain = () => {
     if (viewingSettings) return <SettingsPage profile={profile} onSignedOut={() => void refetch()} />;
     if (viewingUpdates) return <GameUpdatesPage />;
+    if (viewingEconomy) return <EconomyPage />;
     if (viewingFriends) return <FriendsPage userId={profile.id} currentProfile={profile} />;
     if (viewingProfileId) return <ProfilePage currentProfile={profile} profileId={viewingProfileId} />;
     if (activeTab === "home") return <HomePage profile={profile} />;
     if (activeTab === "collection") return <CollectionPage profile={profile} />;
     if (activeTab === "fusion") return <FusionPage profile={profile} />;
+    if (activeTab === "sets" && canAccessSets(profile)) return <SetsPage profile={profile} />;
     if (activeTab === "index") return <IndexPage profile={profile} />;
     if (activeTab === "leaderboard") return <LeaderboardPage profile={profile} />;
     if (activeTab === "trading") {
@@ -414,6 +457,26 @@ export function App() {
                 {t("admin.debugUnlimitedBadge")}
               </span>
             )}
+            {profile.debug_unlimited_coins && (
+              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-200 ring-1 ring-amber-400/40">
+                {language === "de" ? "Unendlich Coins" : "Unlimited Coins"}
+              </span>
+            )}
+            {profile.debug_unlock_all_shop && (
+              <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] font-extrabold text-cyan-200 ring-1 ring-cyan-400/40">
+                {language === "de" ? "Alle Shop-Items" : "All Shop Items"}
+              </span>
+            )}
+            {(() => {
+              const localEv = profile.debug_local_event as { ends_at?: string } | null | undefined;
+              const isLocalActive = Boolean(localEv?.ends_at && new Date(localEv.ends_at).getTime() > Date.now());
+              if (!isLocalActive) return null;
+              return (
+                <span className="rounded-full bg-fuchsia-500/30 px-2 py-0.5 text-[10px] font-extrabold text-fuchsia-100 ring-1 ring-fuchsia-300/50">
+                  {language === "de" ? "Lokales Event" : "Local Event"}
+                </span>
+              );
+            })()}
           </span>
           <button
             type="button"
@@ -429,8 +492,8 @@ export function App() {
         onInstall={() => void updater.installPendingUpdate()}
       />
       <TopNav profile={profile} onSignedOut={() => void refetch()} />
-      <main className={`mx-auto w-full ${LAYOUT_WIDTH_CLASS[layoutWidth]} pb-24 md:pb-0`}>
-        <Suspense fallback={<p className="p-6 text-sm text-slate-400">Loading...</p>}>
+      <main className={`mobile-main-bottom-pad mx-auto w-full ${LAYOUT_WIDTH_CLASS[layoutWidth]} pb-24 md:pb-0`}>
+        <Suspense fallback={<PageLoadState context="PAGE_CHUNK" />}>
           {renderMain()}
         </Suspense>
       </main>

@@ -22,7 +22,7 @@ import { mobileNotificationService } from "@/services/mobileNotificationService"
 import { soundService } from "@/services/soundService";
 import { storageService } from "@/services/storageService";
 import { useToastStore } from "@/stores/toastStore";
-import { useUiStore, type HomeSectionKey, type LayoutWidthMode } from "@/stores/uiStore";
+import { useUiStore, type HomeSectionKey, type LayoutWidthMode, type NavVisibilityKey } from "@/stores/uiStore";
 import type { CollectionLayout, ProfileRecord } from "@/types/domain";
 import { isMobilePlatform, isTauriDesktop } from "@/utils/platform";
 
@@ -49,6 +49,11 @@ export function SettingsPage({
     setDefaultCollectionLayout,
     layoutWidth,
     setLayoutWidth,
+    mobileTopBarOffset,
+    setMobileTopBarOffset,
+    mobileBottomBarOffset,
+    setMobileBottomBarOffset,
+    resetMobileBarOffsets,
     showStreakPopup,
     setShowStreakPopup,
     showTaskbarPackBadge,
@@ -59,6 +64,8 @@ export function SettingsPage({
     setMobilePushEvents,
     mobilePushRarePulls,
     setMobilePushRarePulls,
+    mobilePushTradeRequests,
+    setMobilePushTradeRequests,
     confirmShopPurchase,
     setConfirmShopPurchase,
     confirmTop3MintFusion,
@@ -67,8 +74,13 @@ export function SettingsPage({
     setConfirmTradeAccept,
     tradeDockHoverExpand,
     setTradeDockHoverExpand,
+    csgoPackAnimation,
+    setCsgoPackAnimation,
     homeSections,
     setHomeSectionVisible,
+    navVisibility,
+    setNavItemVisible,
+    resetNavVisibility,
     setAcceptingTrades,
   } = useUiStore();
 
@@ -221,6 +233,7 @@ export function SettingsPage({
       void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["user-stats", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", profile.id] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : t("settings.saveFailed"), "error"),
   });
@@ -652,6 +665,29 @@ export function SettingsPage({
                   />
                   <span>{t("settings.showStreakPopup")}</span>
                 </label>
+
+                {!isMobilePlatform() && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-400/20 bg-surface-950/75 p-3 text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={csgoPackAnimation}
+                      onChange={(e) => setCsgoPackAnimation(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-amber-500"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block font-bold text-white">
+                        {language === "de"
+                          ? "CS:GO Case-Opening-Animation für Einzel-Packs (Nur PC)"
+                          : "CS:GO Case Opening Animation for Single Packs (PC Only)"}
+                      </span>
+                      <span className="block text-[11px] text-slate-400">
+                        {language === "de"
+                          ? "Nur auf PC verfügbar (auf Mobile deaktiviert & ausgeblendet). Zeigt beim Öffnen eines einzelnen Packs 3 Case-Reels von oben nach unten mit seltenen Beinahe-Treffern neben Legendary-/Mythical-Karten."
+                          : "Available on PC only (hidden and disabled on mobile). Opening a single pack plays 3 CS:GO-style horizontal reels stacked top-to-bottom with rare near-misses next to Legendary/Mythical cards."}
+                      </span>
+                    </span>
+                  </label>
+                )}
               </section>
             </>
           )}
@@ -753,6 +789,161 @@ export function SettingsPage({
                   </div>
                 </div>
 
+                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-surface-950/75 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-extrabold text-white">
+                        {language === "de" ? "Navigationsleiste & Top-Leiste anpassen" : "Customize Top Bar & Navigation"}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {language === "de"
+                          ? "Blende einzelne Menüpunkte aus, die du nicht brauchst. Startseite, Benachrichtigungen und Profil bleiben immer erreichbar."
+                          : "Hide navigation items or top-bar indicators you do not use. Home, notifications, and profile always stay visible."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={resetNavVisibility}
+                      className="rounded-lg border border-white/10 bg-surface-800 px-3 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-surface-700"
+                    >
+                      {language === "de" ? "Alle einblenden" : "Show All"}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {(
+                      [
+                        { key: "collection", label: t("nav.collection") },
+                        { key: "index", label: t("nav.index") },
+                        { key: "fusion", label: t("nav.fusion") },
+                        { key: "trading", label: t("nav.trading") },
+                        { key: "bounties", label: language === "de" ? "Kopfgeld-Tafel" : "Bounty Board" },
+                        { key: "shop", label: t("nav.shop") },
+                        { key: "leaderboard", label: t("nav.leaderboard") },
+                        { key: "friends", label: t("nav.friends") },
+                        { key: "quests", label: "Quests" },
+                        { key: "eventPill", label: language === "de" ? "Live-Event Timer" : "Live Event Timer" },
+                        { key: "coinsPill", label: "BommelCoins" },
+                        { key: "packsPill", label: language === "de" ? "Pack-Zähler" : "Pack Counter" },
+                      ] as Array<{ key: NavVisibilityKey; label: string }>
+                    ).map((item) => (
+                      <label
+                        key={item.key}
+                        className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.06] bg-surface-900/70 px-3 py-2 text-slate-200 hover:border-white/15"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={navVisibility[item.key]}
+                          onChange={(e) => setNavItemVisible(item.key, e.target.checked)}
+                          className="h-4 w-4 accent-amber-500"
+                        />
+                        <span className="truncate font-semibold">{item.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {isMobilePlatform() && (
+                  <div className="space-y-3 rounded-xl border border-white/[0.08] bg-surface-950/75 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-extrabold text-white">
+                        {language === "de" ? "Mobile Leisten-Höhe (Oben & Unten)" : "Mobile Bar Height (Top & Bottom)"}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {language === "de"
+                          ? "Passe Abstand & Höhe der oberen und unteren Mobile-Leiste an dein Handy an."
+                          : "Adjust top and bottom mobile navigation bar height and edge clearance for your phone."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={mobileTopBarOffset === 0 && mobileBottomBarOffset === 0}
+                      onClick={resetMobileBarOffsets}
+                      className="rounded-lg border border-white/10 bg-surface-800 px-3 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-surface-700 disabled:opacity-40"
+                    >
+                      {language === "de" ? "Standard zurücksetzen" : "Reset to Default"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300">
+                        {language === "de" ? "Obere Leiste" : "Top Bar"}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setMobileTopBarOffset(mobileTopBarOffset - 4)}
+                          className="rounded-md border border-white/10 bg-surface-900 px-2 py-0.5 font-mono font-bold text-slate-200 hover:bg-surface-800"
+                        >
+                          -
+                        </button>
+                        <span className="min-w-[68px] text-center font-mono font-bold text-amber-300">
+                          {mobileTopBarOffset === 0
+                            ? "0px"
+                            : `${mobileTopBarOffset > 0 ? "+" : ""}${mobileTopBarOffset}px`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMobileTopBarOffset(mobileTopBarOffset + 4)}
+                          className="rounded-md border border-white/10 bg-surface-900 px-2 py-0.5 font-mono font-bold text-slate-200 hover:bg-surface-800"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={-12}
+                      max={64}
+                      step={2}
+                      value={mobileTopBarOffset}
+                      onChange={(e) => setMobileTopBarOffset(Number(e.target.value))}
+                      className="w-full accent-amber-500"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300">
+                        {language === "de" ? "Untere Leiste" : "Bottom Bar"}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setMobileBottomBarOffset(mobileBottomBarOffset - 4)}
+                          className="rounded-md border border-white/10 bg-surface-900 px-2 py-0.5 font-mono font-bold text-slate-200 hover:bg-surface-800"
+                        >
+                          -
+                        </button>
+                        <span className="min-w-[68px] text-center font-mono font-bold text-amber-300">
+                          {mobileBottomBarOffset === 0
+                            ? "0px"
+                            : `${mobileBottomBarOffset > 0 ? "+" : ""}${mobileBottomBarOffset}px`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMobileBottomBarOffset(mobileBottomBarOffset + 4)}
+                          className="rounded-md border border-white/10 bg-surface-900 px-2 py-0.5 font-mono font-bold text-slate-200 hover:bg-surface-800"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={-12}
+                      max={64}
+                      step={2}
+                      value={mobileBottomBarOffset}
+                      onChange={(e) => setMobileBottomBarOffset(Number(e.target.value))}
+                      className="w-full accent-amber-500"
+                    />
+                  </div>
+                </div>
+                )}
+
                 {isTauriDesktop() && (
                   <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
                     <input
@@ -838,6 +1029,26 @@ export function SettingsPage({
                         {language === "de"
                           ? "Seltene Community-Pulls anzeigen"
                           : "Show Rare Pulls"}
+                      </span>
+                    </label>
+
+                    <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={mobilePushTradeRequests}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setMobilePushTradeRequests(enabled);
+                          if (enabled) {
+                            void mobileNotificationService.ensurePermission();
+                          }
+                        }}
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                      <span>
+                        {language === "de"
+                          ? "Bei neuen Tauschanfragen benachrichtigen"
+                          : "Notify when receiving a trade request"}
                       </span>
                     </label>
                   </div>

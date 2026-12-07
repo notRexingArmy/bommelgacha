@@ -6,6 +6,7 @@ import { storageService } from "@/services/storageService";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot, RarityRecord } from "@/types/domain";
 import {
+  DUPLICATE_DETECTOR_ENABLED,
   clearIgnoredDuplicatePairs,
   findExistingCatalogDuplicates,
   getCardDHash,
@@ -83,6 +84,7 @@ export function DuplicateCardsBanner({
   onEditCard?: (card: CardRecord) => void;
   onHashesUpdated?: (version: number) => void;
 }) {
+  if (!DUPLICATE_DETECTOR_ENABLED) return null;
   const { t } = useTranslation();
   const language = useUiStore((s) => s.language);
   const [expanded, setExpanded] = useState(false);

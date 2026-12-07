@@ -45,6 +45,7 @@ import type {
   RarityRecord,
 } from "@/types/domain";
 import {
+  DUPLICATE_DETECTOR_ENABLED,
   clearScannedVisualHashes,
   findUploadDuplicates,
   getCardDHash,
@@ -749,7 +750,7 @@ export function CardRequestsSection({
 
   useEffect(() => {
     setLiveRequestDHash(null);
-    if (!activeRequest || !activeSignedUrl || reviewMode === "edit-accepted") return;
+    if (!DUPLICATE_DETECTOR_ENABLED || !activeRequest || !activeSignedUrl || reviewMode === "edit-accepted") return;
     let active = true;
     void computeDHashFromImageUrl(activeSignedUrl).then((dhash) => {
       if (active && dhash) setLiveRequestDHash(dhash);
@@ -828,7 +829,7 @@ export function CardRequestsSection({
   );
 
   useEffect(() => {
-    if (!activeRequest || reviewMode === "edit-accepted") return;
+    if (!DUPLICATE_DETECTOR_ENABLED || !activeRequest || reviewMode === "edit-accepted") return;
     if (missingVisualCount > 0 && !scanRunningRef.current) {
       void handleScanVisualCatalog(false);
     }
@@ -902,7 +903,7 @@ export function CardRequestsSection({
   }, [activeRequest, normalized, effectiveRequestDHash, editName, catalog.cards, visualHashesVersion]);
 
   const activePendingDupes = useMemo(() => {
-    if (!activeRequest) return [];
+    if (!DUPLICATE_DETECTOR_ENABLED || !activeRequest) return [];
     const curHash = normalized?.hash ?? activeRequest.image_hash;
     const curDHash = effectiveRequestDHash;
     const curName = (editName.trim() || activeRequest.name).toLowerCase();
@@ -922,6 +923,7 @@ export function CardRequestsSection({
 
   const pendingDupesById = useMemo(() => {
     const map = new Map<string, number>();
+    if (!DUPLICATE_DETECTOR_ENABLED) return map;
     for (const req of pendingList) {
       const matches = findUploadDuplicates(
         {
@@ -1024,13 +1026,16 @@ export function CardRequestsSection({
     : null;
 
   const rarityDistribution = useMemo(() => {
-    const activeCards = catalog.cards.filter((c) => c.status === "active");
+    const secretIds = new Set(catalog.rarities.filter((r) => Boolean(r.is_secret)).map((r) => r.id));
+    const activeCards = catalog.cards.filter(
+      (c) => c.status === "active" && (isAdmin || !secretIds.has(c.rarity_id)),
+    );
     const countByRarity = new Map<string, number>();
     for (const c of activeCards) {
       countByRarity.set(c.rarity_id, (countByRarity.get(c.rarity_id) ?? 0) + 1);
     }
     const sortedRarities = [...catalog.rarities]
-      .filter((r) => r.is_active)
+      .filter((r) => r.is_active && (isAdmin || !r.is_secret))
       .sort((a, b) => a.sort_order - b.sort_order);
 
     const resolveColor = (r: RarityRecord): string => {
@@ -1221,7 +1226,7 @@ export function CardRequestsSection({
               </button>
             </div>
 
-            {reviewMode !== "edit-accepted" && (
+            {DUPLICATE_DETECTOR_ENABLED && reviewMode !== "edit-accepted" && (
               <div
                 className={`space-y-2.5 rounded-xl border p-3 ${
                   activeDupes.length > 0 || activePendingDupes.length > 0
@@ -1571,7 +1576,7 @@ export function CardRequestsSection({
               </label>
             )}
 
-            {reviewMode !== "edit-accepted" && (
+            {DUPLICATE_DETECTOR_ENABLED && reviewMode !== "edit-accepted" && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-surface-950 p-3.5">
                 <div className="flex flex-wrap items-center gap-2">
                   {isAdmin && (
@@ -1615,7 +1620,7 @@ export function CardRequestsSection({
               </div>
             )}
 
-            {reviewMode !== "edit-accepted" && (
+            {DUPLICATE_DETECTOR_ENABLED && reviewMode !== "edit-accepted" && (
               <label className="block space-y-1">
                 <span className="text-slate-400">
                   {language === "de" ? "Notiz für Spieler / Log (optional)" : "Review Note / Reason (optional)"}

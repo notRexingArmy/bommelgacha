@@ -15,6 +15,13 @@ const MOBILE_CHANNEL_ID = "bommel-alerts";
 
 let channelReady = false;
 let fallbackTimerId: number | null = null;
+let packsFullSeq = 0;
+let packsFullChain: Promise<void> = Promise.resolve();
+
+function enqueuePacksFullOp(op: () => Promise<void>): Promise<void> {
+  packsFullChain = packsFullChain.then(op, op);
+  return packsFullChain;
+}
 
 async function ensureAndroidChannel(): Promise<void> {
   if (channelReady || !isTauriMobile()) return;
@@ -29,6 +36,19 @@ async function ensureAndroidChannel(): Promise<void> {
     });
     channelReady = true;
   } catch {
+  }
+}
+
+async function clearPendingPacksFullNative(): Promise<void> {
+  if (fallbackTimerId !== null) {
+    window.clearTimeout(fallbackTimerId);
+    fallbackTimerId = null;
+  }
+  if (isTauriRuntime()) {
+    try {
+      await cancel([PACKS_FULL_NOTIFICATION_ID]);
+    } catch {
+    }
   }
 }
 
@@ -94,50 +114,49 @@ export const mobileNotificationService = {
     packCap: number,
     language: "en" | "de",
   ): Promise<void> {
-    await this.cancelPacksFullNotification();
-    if (fullAt.getTime() <= Date.now() + 2000) return;
+    const seq = ++packsFullSeq;
+    return enqueuePacksFullOp(async () => {
+      await clearPendingPacksFullNative();
+      if (seq !== packsFullSeq) return;
+      if (fullAt.getTime() - Date.now() < 15_000) return;
 
-    const granted = await this.ensurePermission();
-    if (!granted) return;
+      const granted = await this.ensurePermission();
+      if (!granted || seq !== packsFullSeq) return;
 
-    const title = language === "de" ? "Bommel Gacha — Packs voll!" : "Bommel Gacha — Packs Full!";
-    const body =
-      language === "de"
-        ? `Alle ${packCap}/${packCap} kostenlosen Packs sind wieder bereit zum Öffnen!`
-        : `All ${packCap}/${packCap} free packs are full and ready to open!`;
+      const title = language === "de" ? "Bommel Gacha — Packs voll!" : "Bommel Gacha — Packs Full!";
+      const body =
+        language === "de"
+          ? `Alle ${packCap}/${packCap} kostenlosen Packs sind wieder bereit zum Öffnen!`
+          : `All ${packCap}/${packCap} free packs are full and ready to open!`;
 
-    if (isTauriMobile()) {
-      try {
-        sendNotification({
-          id: PACKS_FULL_NOTIFICATION_ID,
-          channelId: MOBILE_CHANNEL_ID,
-          title,
-          body,
-          autoCancel: true,
-          schedule: Schedule.at(fullAt, false, true),
-        });
-        return;
-      } catch {
+      if (isTauriMobile()) {
+        try {
+          sendNotification({
+            id: PACKS_FULL_NOTIFICATION_ID,
+            channelId: MOBILE_CHANNEL_ID,
+            title,
+            body,
+            autoCancel: true,
+            schedule: Schedule.at(fullAt, false, true),
+          });
+          return;
+        } catch {
+        }
       }
-    }
 
-    const delayMs = Math.min(2_147_000_000, Math.max(1000, fullAt.getTime() - Date.now()));
-    fallbackTimerId = window.setTimeout(() => {
-      fallbackTimerId = null;
-      void this.sendMobileNotification({ id: PACKS_FULL_NOTIFICATION_ID, title, body });
-    }, delayMs);
+      const delayMs = Math.min(2_147_000_000, Math.max(15_000, fullAt.getTime() - Date.now()));
+      fallbackTimerId = window.setTimeout(() => {
+        fallbackTimerId = null;
+        if (seq !== packsFullSeq) return;
+        void this.sendMobileNotification({ id: PACKS_FULL_NOTIFICATION_ID, title, body });
+      }, delayMs);
+    });
   },
 
   async cancelPacksFullNotification(): Promise<void> {
-    if (fallbackTimerId !== null) {
-      window.clearTimeout(fallbackTimerId);
-      fallbackTimerId = null;
-    }
-    if (isTauriRuntime()) {
-      try {
-        await cancel([PACKS_FULL_NOTIFICATION_ID]);
-      } catch {
-      }
-    }
+    packsFullSeq += 1;
+    return enqueuePacksFullOp(async () => {
+      await clearPendingPacksFullNative();
+    });
   },
 };

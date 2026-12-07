@@ -3,6 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
+  BarChart3,
   Bug,
   Flame,
   LogOut,
@@ -57,10 +58,12 @@ export function AvatarDropdown({
 
   const openSettings = useUiStore((s) => s.openSettings);
   const openUpdates = useUiStore((s) => s.openUpdates);
+  const openEconomy = useUiStore((s) => s.openEconomy);
   const setLoginStreakModalOpen = useUiStore((s) => s.setLoginStreakModalOpen);
   const setRedeemModalOpen = useUiStore((s) => s.setRedeemModalOpen);
   const setCardRequestModalOpen = useUiStore((s) => s.setCardRequestModalOpen);
   const setBugReportModalOpen = useUiStore((s) => s.setBugReportModalOpen);
+  const language = useUiStore((s) => s.language);
   const openProfile = useUiStore((s) => s.openProfile);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
 
@@ -131,7 +134,9 @@ export function AvatarDropdown({
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl">
+        <div
+          className="bommel-scroll absolute right-0 z-50 mt-2 max-h-[calc(100vh-4.5rem)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl border border-white/10 bg-[#181920] p-2 shadow-2xl"
+        >
           <div className="flex items-center justify-between gap-2 px-2 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {profile.avatar_url ? (
@@ -156,7 +161,11 @@ export function AvatarDropdown({
                   <p className="truncate text-sm font-extrabold text-white">{profile.username}</p>
                 </div>
                 <p className="font-mono text-xs text-slate-400">
-                  {packsStored} / {packCap} packs
+                  {Math.min(packsStored, packCap)} / {packCap}
+                  {packsStored > packCap && (
+                    <span className="ml-1 font-bold text-emerald-300">+{packsStored - packCap}</span>
+                  )}{" "}
+                  packs
                 </p>
               </div>
             </div>
@@ -253,7 +262,18 @@ export function AvatarDropdown({
               className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-2.5 text-center text-[11px] font-semibold leading-tight text-slate-200 transition hover:border-rose-400/30 hover:bg-white/[0.08]"
             >
               <Bug className="h-4 w-4 text-rose-400" />
-              <span>{t("menu.reportBug")}</span>
+              <span>{language === "de" ? "Bug / Feature" : "Bug / Feature"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                openEconomy();
+              }}
+              className="col-span-2 flex items-center justify-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-center text-[11px] font-semibold leading-tight text-slate-200 transition hover:border-amber-400/35 hover:bg-white/[0.08]"
+            >
+              <BarChart3 className="h-4 w-4 text-amber-400" />
+              <span>{language === "de" ? "Wirtschaft & Markt" : "Economy & Stats"}</span>
             </button>
           </div>
 

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeftRight, Ban, Check, Clock, Edit3, FolderOpen, Heart, Monitor, Shield, Smartphone, Sparkles, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Ban, Check, Clock, Edit3, FolderOpen, Heart, LayoutGrid, Monitor, Shield, Smartphone, Sparkles, UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
+import { canAccessSets } from "@/config/featureFlags";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
 import { ProgressStrip } from "@/features/home/ProgressStrip";
 import { OwnersModal } from "@/features/index/OwnersModal";
@@ -12,6 +14,7 @@ import { useCollectionData } from "@/hooks/useCollectionData";
 import { useEconomyData } from "@/hooks/useEconomyData";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { useSocialData } from "@/hooks/useSocialData";
+import { cardSetService } from "@/services/cardSetService";
 import { collectionService } from "@/services/collectionService";
 import { settingsService } from "@/services/settingsService";
 import { wishlistService } from "@/services/wishlistService";
@@ -24,6 +27,7 @@ import { BadgesShowcase } from "./BadgesShowcase";
 import { normalizeProfileSectionOrder } from "./CustomizeProfileModal";
 import { EquippedBadgeIcon } from "./EquippedBadgeIcon";
 import { getActiveProfileBans, isTradeBanned } from "./banUtils";
+import { UserCompletedSetsModal } from "./UserCompletedSetsModal";
 import {
   getBannerGradientStyle,
   getThemeCardStyle,
@@ -34,8 +38,34 @@ import { formatLastOnline } from "./presenceUtils";
 
 function BannerBackdrop({ card, positionY, zoom }: { card: CardRecord; positionY: number; zoom: number }) {
   const { src } = useCardImage(card);
-  const scale = Math.max(100, Math.min(250, zoom || 100)) / 100;
-  return src ? (
+  const clampedZoom = Math.max(50, Math.min(250, zoom || 100));
+  const scale = clampedZoom / 100;
+  if (!src) return null;
+  if (clampedZoom < 100) {
+    return (
+      <>
+        <img
+          src={src}
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-xl"
+          style={{ objectPosition: `50% ${positionY}%` }}
+        />
+        <img
+          src={src}
+          alt={card.name}
+          className="relative mx-auto h-full object-cover opacity-85"
+          style={{
+            width: `${clampedZoom}%`,
+            objectPosition: `50% ${positionY}%`,
+            WebkitMaskImage: "linear-gradient(to right, transparent, black 10%, black 90%, transparent)",
+            maskImage: "linear-gradient(to right, transparent, black 10%, black 90%, transparent)",
+          }}
+        />
+      </>
+    );
+  }
+  return (
     <img
       src={src}
       alt={card.name}
@@ -46,7 +76,7 @@ function BannerBackdrop({ card, positionY, zoom }: { card: CardRecord; positionY
         transformOrigin: `50% ${positionY}%`,
       }}
     />
-  ) : null;
+  );
 }
 
 export function ProfilePage({ currentProfile, profileId }: { currentProfile: ProfileRecord; profileId: string }) {
@@ -66,6 +96,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
   const [localIsMobile, setLocalIsMobile] = useState(() => isMobilePlatform());
   const [detailCardId, setDetailCardId] = useState<string | null>(null);
   const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
+  const [setsModalOpen, setSetsModalOpen] = useState(false);
 
   const { pendingTradeSet, toggleFavorite, dismantleCard } = useCollectionData(profileId);
 
@@ -130,10 +161,28 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
     },
   });
 
+  const completedSetsQuery = useQuery({
+    queryKey: ["completed-sets", profileId],
+    queryFn: () => cardSetService.listCompletedSets(profileId),
+    enabled: canAccessSets(currentProfile),
+    staleTime: 1000 * 60,
+  });
+
   const catalog = catalogQuery.data;
   const profile = isOwn ? (profileQuery.data ?? currentProfile) : profileQuery.data;
 
-  if (!catalog || !profile) return <p className="p-6 text-sm text-slate-400">Loading profile...</p>;
+  if (catalogQuery.error || (!isOwn && profileQuery.error) || !catalog || !profile) {
+    return (
+      <PageLoadState
+        context="PROFILE_LOAD"
+        error={catalogQuery.error ?? (!isOwn ? profileQuery.error : null)}
+        onRetry={() => {
+          void catalogQuery.refetch();
+          void profileQuery.refetch();
+        }}
+      />
+    );
+  }
 
   if (!isOwn && profile.is_invisible && currentProfile.role !== "admin") {
     return (
@@ -268,7 +317,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
         style={getThemeCardStyle(profile.theme_color)}
       >
         <div
-          className="relative h-72 w-full overflow-hidden bg-[#22242e] sm:h-80"
+          className="relative aspect-[16/5] min-h-[12rem] w-full overflow-hidden bg-[#22242e] sm:aspect-[4/1]"
           style={
             bannerMode === "gradient"
               ? getBannerGradientStyle(
@@ -351,19 +400,47 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                   />
                 )}
               </div>
-              {lbRank && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("leaderboard")}
-                  title={t("nav.leaderboard")}
-                  className="flex w-20 flex-col items-center justify-center rounded-2xl border border-white/10 bg-surface-950/90 px-2 py-1.5 transition hover:border-amber-400/50 hover:bg-surface-800"
-                >
-                  <span className="font-mono text-base font-black leading-none text-white">#{lbRank}</span>
-                  <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">
-                    {t("profile.rankBadge")}
-                  </span>
-                </button>
-              )}
+              {lbRank && (() => {
+                const rankBoxClass =
+                  lbRank === 1
+                    ? "border-amber-300/80 bg-gradient-to-b from-amber-300/30 via-yellow-500/20 to-amber-700/25 shadow-[0_0_20px_rgba(251,191,36,0.35)] hover:border-amber-200"
+                    : lbRank === 2
+                      ? "border-slate-200/75 bg-gradient-to-b from-slate-200/25 via-slate-400/20 to-slate-600/25 shadow-[0_0_18px_rgba(226,232,240,0.28)] hover:border-white"
+                      : lbRank === 3
+                        ? "border-orange-400/75 bg-gradient-to-b from-orange-400/25 via-amber-700/25 to-orange-950/35 shadow-[0_0_18px_rgba(249,115,22,0.28)] hover:border-orange-300"
+                        : "border-white/10 bg-surface-950/90 hover:border-amber-400/50 hover:bg-surface-800";
+                const rankTextClass =
+                  lbRank === 1
+                    ? "text-amber-200"
+                    : lbRank === 2
+                      ? "text-slate-100"
+                      : lbRank === 3
+                        ? "text-orange-200"
+                        : "text-white";
+                const rankLabelClass =
+                  lbRank === 1
+                    ? "text-amber-300/90"
+                    : lbRank === 2
+                      ? "text-slate-200/90"
+                      : lbRank === 3
+                        ? "text-orange-300/90"
+                        : "text-slate-400";
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("leaderboard")}
+                    title={t("nav.leaderboard")}
+                    className={`flex w-20 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 transition ${rankBoxClass}`}
+                  >
+                    <span className={`font-mono text-base font-black leading-none ${rankTextClass}`}>
+                      #{lbRank}
+                    </span>
+                    <span className={`mt-1 text-[9px] font-bold uppercase tracking-[0.18em] ${rankLabelClass}`}>
+                      {t("profile.rankBadge")}
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
 
             <div className="pt-11">
@@ -375,18 +452,6 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                 >
                   {profile.username}
                 </h1>
-                {equipped.title && (
-                  <span
-                    className="rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
-                    style={{
-                      borderColor: `${equipped.title.color}66`,
-                      backgroundColor: `${equipped.title.color}1f`,
-                      color: equipped.title.color,
-                    }}
-                  >
-                    {language === "de" ? equipped.title.title_de : equipped.title.title_en}
-                  </span>
-                )}
                 {profile.role === "admin" && (
                   <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
                     <Shield className="h-3 w-3" /> ADMIN
@@ -477,6 +542,16 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
               <FolderOpen className="h-3.5 w-3.5" />
               {t("profile.viewCollection")}
             </button>
+            {canAccessSets(currentProfile) && (
+              <button
+                type="button"
+                onClick={() => setSetsModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/15 px-3.5 py-2 text-xs font-bold text-fuchsia-200 hover:bg-fuchsia-500/25"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                {language === "de" ? "Karten-Sets" : "Card Sets"} ({completedSetsQuery.data?.length ?? 0})
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -567,7 +642,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                   {t("profile.noFavorites")}
                 </div>
               ) : (
-                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-2">
+                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto overflow-y-hidden px-4 py-3">
                   {favorites.map((uc) => {
                     const card = catalog.cards.find((c) => c.id === uc.card_id);
                     const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
@@ -609,7 +684,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                   {language === "de" ? "Noch keine Karten gesammelt." : "No cards collected yet."}
                 </div>
               ) : (
-                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-2">
+                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto overflow-y-hidden px-4 py-3">
                   {rarestCards.map((item) => (
                     <div key={item.card.id} className="w-[215px] shrink-0">
                       <CardFace
@@ -646,7 +721,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
                   {language === "de" ? "Noch keine Karten gezogen." : "No cards pulled yet."}
                 </div>
               ) : (
-                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto px-4 py-2">
+                <div className="bommel-scroll -mx-4 flex gap-4 overflow-x-auto overflow-y-hidden px-4 py-3">
                   {recentPulls.map((uc) => {
                     const card = cardById.get(uc.card_id);
                     const rarity = card ? rarityMap.get(card.rarity_id) : undefined;
@@ -729,6 +804,7 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
             pendingTradeSet={pendingTradeSet}
             isOwnCollection={isOwn}
             currentUserId={currentProfile.id}
+            ownerUserId={profileId}
             isMutating={toggleFavorite.isPending || dismantleCard.isPending}
             onClose={() => setDetailCardId(null)}
             onToggleFavorite={(copy) =>
@@ -746,6 +822,16 @@ export function ProfilePage({ currentProfile, profileId }: { currentProfile: Pro
           catalog={catalog}
           currentUserId={currentProfile.id}
           onClose={() => setOwnersCard(null)}
+        />
+      )}
+
+      {setsModalOpen && (
+        <UserCompletedSetsModal
+          username={profile.username}
+          completedSets={completedSetsQuery.data ?? []}
+          catalog={catalog}
+          isLoading={completedSetsQuery.isLoading}
+          onClose={() => setSetsModalOpen(false)}
         />
       )}
     </div>

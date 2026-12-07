@@ -13,6 +13,7 @@ interface CommunitySplitPanelProps {
   rarePulls: RarePullEntry[];
   recentTrades: RecentTradeEntry[];
   currentUserId: string;
+  onInspectPull?: (entry: RarePullEntry) => void;
 }
 
 function tradeBadgeStyle(status: RecentTradeEntry["status"]): string {
@@ -60,6 +61,7 @@ export function CommunitySplitPanel({
   rarePulls,
   recentTrades,
   currentUserId,
+  onInspectPull,
 }: CommunitySplitPanelProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -213,16 +215,39 @@ export function CommunitySplitPanel({
               const reactionGroups = pullReactions ? Array.from(pullReactions.values()) : [];
               const pickerOpen = openPickerPullId === entry.id;
               const isFirstDiscovery = Boolean(entry.is_first_discovery);
+              const isBommelFinish = Boolean(
+                finish && (finish.slug === "bommel" || finish.effect_type === "glitch" || finish.tier_order >= 2),
+              );
+              const isHoloFinish = Boolean(
+                !isBommelFinish &&
+                  finish &&
+                  (finish.slug === "holo" || finish.effect_type === "holo_rainbow" || finish.tier_order === 1),
+              );
+              const finishBorderClass = isFirstDiscovery
+                ? "border-fuchsia-400/65 bg-gradient-to-r from-fuchsia-600/20 via-purple-500/15 to-amber-500/20 shadow-[0_0_20px_rgba(232,121,249,0.2)]"
+                : isBommelFinish
+                  ? "border-rose-400/65 bg-surface-900/90 shadow-[0_0_18px_rgba(255,0,85,0.22)]"
+                  : isHoloFinish
+                    ? "border-cyan-300/60 bg-surface-900/90 shadow-[0_0_16px_rgba(34,211,238,0.18)]"
+                    : `${accent.border} ${accent.bg}`;
+
               return (
                 <li
                   key={entry.id}
-                  className={`space-y-2 rounded-xl border px-3.5 py-2.5 text-xs ${
-                    isFirstDiscovery
-                      ? "border-fuchsia-400/65 bg-gradient-to-r from-fuchsia-600/20 via-purple-500/15 to-amber-500/20 shadow-[0_0_20px_rgba(232,121,249,0.2)]"
-                      : `${accent.border} ${accent.bg}`
-                  }`}
+                  onClick={() => onInspectPull?.(entry)}
+                  title={language === "de" ? "Klicken, um Karte anzuzeigen" : "Click to inspect card"}
+                  className={`relative cursor-pointer space-y-2 rounded-xl border px-3.5 py-2.5 text-xs transition hover:brightness-110 ${finishBorderClass}`}
                 >
-                  <div className="flex items-center justify-between gap-3">
+                  {(isBommelFinish || isHoloFinish) && (
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
+                      <div
+                        className={`h-full w-full ${
+                          isBommelFinish ? "rare-pull-bommel-layer" : "rare-pull-holo-layer"
+                        }`}
+                      />
+                    </div>
+                  )}
+                  <div className="relative z-10 flex items-center justify-between gap-3">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       {isFirstDiscovery && (
                         <span className="shrink-0 rounded-full border border-fuchsia-300/60 bg-fuchsia-500/25 px-2 py-0.5 font-mono text-[10px] font-black uppercase tracking-wider text-fuchsia-100">
@@ -233,22 +258,45 @@ export function CommunitySplitPanel({
                         {rarityName}
                       </span>
                       <span className="truncate text-slate-300">
-                        <strong style={{ color: entry.name_color ?? "#ffffff" }}>{entry.username}</strong>{" "}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openProfile(entry.user_id);
+                          }}
+                          style={{ color: entry.name_color ?? "#ffffff" }}
+                          className="font-bold hover:underline"
+                        >
+                          {entry.username}
+                        </button>{" "}
                         {t("home.pulled")}{" "}
                         <strong className="text-white">
                           #{card?.rank ?? "?"} {card?.name ?? entry.card_id}
                         </strong>
-                        {finishName && (
+                        {finishName && isBommelFinish ? (
+                          <span className="ml-1.5 inline-flex items-center gap-1 rounded border border-cyan-300/65 bg-gradient-to-r from-[#ff0055]/85 via-fuchsia-600/80 to-[#00f0ff]/75 px-1.5 py-0.5 align-middle font-mono text-[10px] font-black uppercase tracking-wider text-white shadow-[0_0_10px_rgba(255,0,85,0.45)]">
+                            <img
+                              src={finish?.badge_icon_url || "/bommel-finish-icon.png"}
+                              alt=""
+                              className="h-3 w-3 rounded-sm object-contain"
+                            />
+                            {finishName}
+                          </span>
+                        ) : finishName && isHoloFinish ? (
+                          <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-gradient-to-r from-cyan-200 via-fuchsia-200 to-amber-200 px-1.5 py-0.5 align-middle font-mono text-[10px] font-black uppercase tracking-wider text-surface-950 shadow-sm">
+                            ✦ {finishName}
+                          </span>
+                        ) : finishName ? (
                           <span className="ml-1.5 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white">
                             {finishName}
                           </span>
-                        )}
+                        ) : null}
                       </span>
                     </div>
                     <span className="shrink-0 text-[11px] text-slate-400">{formatAgo(entry.created_at)}</span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="relative z-10 flex flex-wrap items-center gap-1.5">
                     {reactionGroups.map((group) => {
                       const isHovered =
                         hoveredReaction?.pullId === entry.id && hoveredReaction?.emoji === group.emoji;
@@ -264,7 +312,10 @@ export function CommunitySplitPanel({
                           <button
                             type="button"
                             disabled={reactMutation.isPending}
-                            onClick={() => reactMutation.mutate({ pullId: entry.id, emoji: group.emoji })}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              reactMutation.mutate({ pullId: entry.id, emoji: group.emoji });
+                            }}
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold transition ${
                               group.mine
                                 ? "border-amber-400/65 bg-amber-500/20 text-amber-200"
@@ -277,6 +328,7 @@ export function CommunitySplitPanel({
 
                           {isHovered && (
                             <div
+                              onClick={(e) => e.stopPropagation()}
                               onMouseEnter={() => openHover(entry.id, group.emoji)}
                               onMouseLeave={scheduleCloseHover}
                               className="absolute bottom-full left-0 z-50 mb-1.5 w-max max-w-[260px] rounded-xl border border-white/15 bg-[#12131a] px-3 py-2 text-[11px] leading-snug text-slate-300 shadow-2xl"
@@ -338,7 +390,10 @@ export function CommunitySplitPanel({
 
                     <button
                       type="button"
-                      onClick={() => setOpenPickerPullId(pickerOpen ? null : entry.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenPickerPullId(pickerOpen ? null : entry.id);
+                      }}
                       title={t("home.addReaction")}
                       className={`inline-flex h-6 w-6 items-center justify-center rounded-full border text-slate-300 transition ${
                         pickerOpen
@@ -351,7 +406,10 @@ export function CommunitySplitPanel({
                   </div>
 
                   {pickerOpen && (
-                    <div className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-[#12131a]/95 p-2">
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-[#12131a]/95 p-2"
+                    >
                       {RARE_PULL_EMOJIS.map((emoji) => {
                         const mine = pullReactions?.get(emoji)?.mine ?? false;
                         return (
@@ -359,7 +417,8 @@ export function CommunitySplitPanel({
                             key={emoji}
                             type="button"
                             disabled={reactMutation.isPending}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               reactMutation.mutate({ pullId: entry.id, emoji });
                               setOpenPickerPullId(null);
                             }}

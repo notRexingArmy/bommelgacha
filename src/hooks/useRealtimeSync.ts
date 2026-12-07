@@ -55,11 +55,14 @@ export function useRealtimeSync(
       timers.set("catalog", id);
     };
 
-    const handleTradeChange = () => {
+    const handleTradeChange = (payload?: { new?: unknown }) => {
       scheduleInvalidate("my-trades", ["my-trades"], 300);
       scheduleInvalidate("incoming-trades-count", ["incoming-trades-count"], 300);
       scheduleInvalidate("pending-trade-card-ids", ["pending-trade-card-ids"], 350);
       scheduleInvalidate("recent-trades", ["recent-trades"], 450);
+      if ((payload?.new as { status?: string } | null)?.status === "accepted") {
+        scheduleInvalidate(`my-quests-${userId}`, ["my-quests", userId], 450);
+      }
     };
 
     let liveChannel = supabase.channel(`live-${userId}`).on(
@@ -79,6 +82,9 @@ export function useRealtimeSync(
               ...cached,
               ...nextRow,
             });
+            if (typeof nextRow.bommel_coins === "number" && nextRow.bommel_coins > cached.bommel_coins) {
+              scheduleInvalidate(`my-quests-${userId}`, ["my-quests", userId], 600);
+            }
             if (!statusOrBanChanged) return;
           }
         }
@@ -257,6 +263,16 @@ export function useRealtimeSync(
                   },
                 },
               );
+              if (isMobilePlatform() && useUiStore.getState().mobilePushTradeRequests) {
+                const lang = useUiStore.getState().language;
+                void mobileNotificationService.sendMobileNotification({
+                  title: lang === "de" ? "Neue Tauschanfrage!" : "New Trade Request!",
+                  body:
+                    lang === "de"
+                      ? `${from} hat dir ein Tauschangebot geschickt.`
+                      : `${from} sent you a trade offer.`,
+                });
+              }
             } else if (row?.type === "trade_accepted") {
               scheduleInvalidate(`user-cards-${userId}`, ["user-cards", userId], 250);
               scheduleInvalidate(`user-stats-${userId}`, ["user-stats", userId], 250);

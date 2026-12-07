@@ -145,7 +145,9 @@ export function NotificationBell({ userId }: { userId: string }) {
       </button>
 
       {open && (
-        <div className="fixed inset-x-3 top-14 z-50 rounded-xl border border-white/10 bg-surface-900 p-3 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96">
+        <div
+          className="mobile-notif-popover fixed inset-x-3 top-14 z-50 rounded-xl border border-white/10 bg-surface-900 p-3 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96"
+        >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
               {t("notifications.title")}

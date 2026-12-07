@@ -83,11 +83,6 @@ CREATE POLICY cards_read_active ON public.cards
     )
   );
 
-DROP POLICY IF EXISTS card_rank_history_read ON public.card_rank_history;
-CREATE POLICY card_rank_history_read ON public.card_rank_history
-  FOR SELECT TO authenticated
-  USING ((SELECT public.is_approved_user()));
-
 DROP POLICY IF EXISTS user_cards_read ON public.user_cards;
 CREATE POLICY user_cards_read ON public.user_cards
   FOR SELECT TO authenticated
@@ -128,16 +123,6 @@ DROP POLICY IF EXISTS card_images_admin_delete ON storage.objects;
 CREATE POLICY card_images_admin_delete ON storage.objects
   FOR DELETE TO authenticated
   USING (bucket_id = 'card-images' AND (SELECT public.is_helper_or_admin()));
-
-DROP POLICY IF EXISTS user_sessions_admin_read ON public.user_sessions;
-CREATE POLICY user_sessions_admin_read ON public.user_sessions
-  FOR SELECT TO authenticated
-  USING ((SELECT public.is_admin_user()));
-
-DROP POLICY IF EXISTS profile_revert_notices_read ON public.profile_revert_notices;
-CREATE POLICY profile_revert_notices_read ON public.profile_revert_notices
-  FOR SELECT TO authenticated
-  USING (user_id = (SELECT auth.uid()) OR (SELECT public.is_admin_user()));
 
 DROP POLICY IF EXISTS notifications_read_own ON public.notifications;
 CREATE POLICY notifications_read_own ON public.notifications
@@ -315,16 +300,12 @@ CREATE POLICY user_badges_read ON public.user_badges
   FOR SELECT TO authenticated
   USING ((SELECT public.is_approved_user()));
 
-DROP POLICY IF EXISTS card_requests_read ON public.card_requests;
-CREATE POLICY card_requests_read ON public.card_requests
-  FOR SELECT TO authenticated
-  USING (
-    requester_id = (SELECT auth.uid())
-    OR (SELECT public.is_helper_or_admin())
-  );
-
 DO $$
 BEGIN
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'card_requests') THEN
+    EXECUTE 'DROP POLICY IF EXISTS card_requests_read ON public.card_requests';
+    EXECUTE 'CREATE POLICY card_requests_read ON public.card_requests FOR SELECT TO authenticated USING (requester_id = (SELECT auth.uid()) OR (SELECT public.is_helper_or_admin()))';
+  END IF;
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'coin_earnings_daily') THEN
     EXECUTE 'DROP POLICY IF EXISTS coin_earnings_daily_read_own ON public.coin_earnings_daily';
     EXECUTE 'CREATE POLICY coin_earnings_daily_read_own ON public.coin_earnings_daily FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()) OR (SELECT public.is_admin_user()))';
@@ -1226,17 +1207,6 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.save_scanned_card_dhashes(JSONB) TO authenticated;
-
-DELETE FROM public.user_sessions
-WHERE id IN (
-  SELECT id
-  FROM (
-    SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY started_at DESC) AS rn
-    FROM public.user_sessions
-  ) ranked
-  WHERE rn > 2
-)
-OR (ended_at IS NOT NULL AND ended_at < now() - INTERVAL '3 days');
 
 DELETE FROM public.idempotency_keys
 WHERE created_at < now() - INTERVAL '2 hours';

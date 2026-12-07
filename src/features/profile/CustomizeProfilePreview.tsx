@@ -11,7 +11,6 @@ interface CustomizeProfilePreviewProps {
   themeColor: string | null;
   nameColor: string | null;
   nameGradientTo: string | null;
-  nameGlow: boolean;
   bannerMode: "default" | "gradient" | "card";
   bannerCard: CardRecord | null;
   bannerGradientFrom: string;
@@ -50,7 +49,7 @@ function DraggableCardBanner({
       e.preventDefault();
       e.stopPropagation();
       const step = e.deltaY < 0 ? 10 : -10;
-      onChangeZoom(Math.max(100, Math.min(250, zoomRef.current + step)));
+      onChangeZoom(Math.max(50, Math.min(250, zoomRef.current + step)));
     };
     el.addEventListener("wheel", onNativeWheel, { passive: false });
     return () => el.removeEventListener("wheel", onNativeWheel);
@@ -94,7 +93,8 @@ function DraggableCardBanner({
     setDragging(true);
   };
 
-  const scale = Math.max(100, Math.min(250, zoom || 100)) / 100;
+  const clampedZoom = Math.max(50, Math.min(250, zoom || 100));
+  const scale = clampedZoom / 100;
 
   return (
     <div
@@ -104,7 +104,31 @@ function DraggableCardBanner({
         dragging ? "cursor-grabbing" : "cursor-ns-resize"
       }`}
     >
-      {src && (
+      {src && clampedZoom < 100 && (
+        <>
+          <img
+            src={src}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-xl"
+            style={{ objectPosition: `50% ${positionY}%` }}
+          />
+          <img
+            src={src}
+            alt={card.name}
+            draggable={false}
+            className="relative mx-auto h-full object-cover opacity-80"
+            style={{
+              width: `${clampedZoom}%`,
+              objectPosition: `50% ${positionY}%`,
+              WebkitMaskImage: "linear-gradient(to right, transparent, black 10%, black 90%, transparent)",
+              maskImage: "linear-gradient(to right, transparent, black 10%, black 90%, transparent)",
+            }}
+          />
+        </>
+      )}
+      {src && clampedZoom >= 100 && (
         <img
           src={src}
           alt={card.name}
@@ -130,7 +154,6 @@ export function CustomizeProfilePreview({
   themeColor,
   nameColor,
   nameGradientTo,
-  nameGlow,
   bannerMode,
   bannerCard,
   bannerGradientFrom,
@@ -154,7 +177,6 @@ export function CustomizeProfilePreview({
   const nameStyle = getUsernameStyle({
     name_color: nameColor,
     name_gradient_to: nameGradientTo,
-    name_glow: nameGlow,
   });
 
   return (
@@ -169,7 +191,7 @@ export function CustomizeProfilePreview({
             <span>{t("customize.bannerZoom")}</span>
             <input
               type="range"
-              min={100}
+              min={50}
               max={250}
               step={5}
               value={bannerZoom}
@@ -186,7 +208,7 @@ export function CustomizeProfilePreview({
         style={getThemeCardStyle(themeColor)}
       >
         <div
-          className="relative h-48 w-full overflow-hidden bg-[#22242e]"
+          className="relative aspect-[4/1] min-h-[9rem] w-full overflow-hidden bg-[#22242e]"
           style={
             bannerMode === "gradient"
               ? getBannerGradientStyle(bannerGradientFrom, bannerGradientTo, themeColor)

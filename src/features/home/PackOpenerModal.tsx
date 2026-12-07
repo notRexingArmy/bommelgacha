@@ -7,13 +7,24 @@ import { CardFace } from "@/components/card/CardFace";
 import { extractCardCustomStyle } from "@/config/effectRegistries";
 import { getPackAnimationCssVars, PACK_ANIMATION_CONFIG, scaledPackMs } from "@/config/packAnimationConfig";
 import { formatCopyBadge } from "@/features/collection/copyBadgeUtils";
+import { CsgoCaseOpener } from "@/features/home/CsgoCaseOpener";
 import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { gachaService } from "@/services/gachaService";
 import { soundService } from "@/services/soundService";
 import { usePackSessionStore } from "@/stores/packSessionStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
-import type { CardRecord, CatalogSnapshot, FinishVariantRecord, RarityRecord, UserCardRecord } from "@/types/domain";
+import { isMobilePlatform } from "@/utils/platform";
+import type {
+  CardRecord,
+  CatalogSnapshot,
+  FinishVariantRecord,
+  PendingPackChoice,
+  PulledCardResult,
+  RarityRecord,
+  UserCardRecord,
+  UserStatsRecord,
+} from "@/types/domain";
 import "./packReveal.css";
 
 function resolveNewBadgeText(
@@ -55,11 +66,19 @@ export function PackOpenerModal({
   catalog,
   userCards = [],
   userId,
+  packsRemaining = 0,
+  isOpeningNext = false,
+  onOpenNextPack,
+  onOpenAllRemaining,
   onToggleFavorite,
 }: {
   catalog: CatalogSnapshot;
   userCards?: UserCardRecord[];
   userId?: string;
+  packsRemaining?: number;
+  isOpeningNext?: boolean;
+  onOpenNextPack?: () => void;
+  onOpenAllRemaining?: () => void;
   onToggleFavorite?: (userCardId: string, nextValue: boolean) => Promise<void> | void;
 }) {
   const { t } = useTranslation();
@@ -77,16 +96,23 @@ export function PackOpenerModal({
     newCardIds,
     newVariantKeys,
     pendingAnnouncementId,
+    pendingChoices,
+    resolveChoiceInSession,
     closeSession,
   } = usePackSessionStore();
   const newCardIdSet = useMemo(() => new Set(newCardIds), [newCardIds]);
   const newVariantKeySet = useMemo(() => new Set(newVariantKeys), [newVariantKeys]);
   const language = useUiStore((s) => s.language);
   const reducedMotion = useUiStore((s) => s.reducedMotion);
+  const csgoPackAnimation = useUiStore((s) => s.csgoPackAnimation);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
 
-  const [phase, setPhase] = useState<"sealed" | "slicing" | "flying" | "spotlight" | "revealing" | "done">("sealed");
+  const [phase, setPhase] = useState<
+    "sealed" | "slicing" | "flying" | "csgo" | "spotlight" | "revealing" | "choosing" | "done"
+  >("sealed");
   const [cutProgress, setCutProgress] = useState(0);
+  const [cutDirection, setCutDirection] = useState<1 | -1>(1);
+  const [isDraggingCut, setIsDraggingCut] = useState(false);
   const [spotlightIndex, setSpotlightIndex] = useState(0);
   const [flippedIndices, setFlippedIndices] = useState<number[]>([]);
   const [specialBanner, setSpecialBanner] = useState(false);
@@ -94,11 +120,17 @@ export function PackOpenerModal({
   const [secretStages, setSecretStages] = useState<Record<number, "disguised" | "cracking" | "revealed">>({});
   const [spotlightFakeoutStage, setSpotlightFakeoutStage] = useState<"idle" | "disguised" | "cracking" | "revealed">("idle");
   const [screenShaking, setScreenShaking] = useState(false);
+  const [chosenCardId, setChosenCardId] = useState<string | null>(null);
+  const [isResolvingChoice, setIsResolvingChoice] = useState(false);
+  const [choiceInitialTotal, setChoiceInitialTotal] = useState(0);
+  const [choiceIntroStage, setChoiceIntroStage] = useState<"idle" | "suspense" | "charging" | "exploding">("idle");
 
-  const sliceDragRef = useRef<{ active: boolean; startX: number; width: number }>({
+  const sliceDragRef = useRef<{ active: boolean; lastX: number; width: number; progress: number; tickBucket: number }>({
     active: false,
-    startX: 0,
+    lastX: 0,
     width: 220,
+    progress: 0,
+    tickBucket: 0,
   });
 
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
@@ -203,11 +235,21 @@ export function PackOpenerModal({
   const bestCard = bestPull ? cardMap.get(bestPull.card_id) : undefined;
   const bestRarity = bestPull ? rarityMap.get(bestPull.rarity_id) : undefined;
 
+  const useCsgoForSingle = Boolean(
+    mode === "single" &&
+      csgoPackAnimation &&
+      !reducedMotion &&
+      !isMobilePlatform() &&
+      (typeof window === "undefined" || window.innerWidth >= 768),
+  );
+
   const sessionSnapshotRef = useRef({
     mode,
     reducedMotion,
+    useCsgoForSingle,
     pullCount: orderedPulls.length,
     spotlightCount: mythicalSpotlights.length,
+    pendingChoiceCount: pendingChoices.length,
     firstSpotlightIsSecret: Boolean(
       mythicalSpotlights[0] && rarityMap.get(mythicalSpotlights[0].rarity_id)?.is_secret,
     ),
@@ -215,8 +257,10 @@ export function PackOpenerModal({
   sessionSnapshotRef.current = {
     mode,
     reducedMotion,
+    useCsgoForSingle,
     pullCount: orderedPulls.length,
     spotlightCount: mythicalSpotlights.length,
+    pendingChoiceCount: pendingChoices.length,
     firstSpotlightIsSecret: Boolean(
       mythicalSpotlights[0] && rarityMap.get(mythicalSpotlights[0].rarity_id)?.is_secret,
     ),
@@ -228,10 +272,24 @@ export function PackOpenerModal({
     setSpecialBanner(false);
     setSpotlightIndex(0);
     setCutProgress(0);
+    setCutDirection(1);
+    setIsDraggingCut(false);
     setFlippedIndices([]);
     setLocalFavMap({});
     setScreenShaking(false);
+    setChosenCardId(null);
+    setIsResolvingChoice(false);
+    setChoiceInitialTotal(snap.pendingChoiceCount);
+    setChoiceIntroStage("idle");
     setSpotlightFakeoutStage(snap.reducedMotion ? "revealed" : "idle");
+
+    if (snap.pullCount === 0 && snap.pendingChoiceCount > 0) {
+      setSecretStages({});
+      setSpecialBanner(true);
+      setPhase("choosing");
+      soundService.playMythicalReveal();
+      return;
+    }
 
     if (snap.reducedMotion) {
       const revealedSecrets: Record<number, "disguised" | "cracking" | "revealed"> = {};
@@ -242,7 +300,12 @@ export function PackOpenerModal({
       });
       setSecretStages(revealedSecrets);
       setFlippedIndices(Array.from({ length: snap.pullCount }, (_, i) => i));
-      setPhase("done");
+      if (snap.pendingChoiceCount > 0) {
+        setSpecialBanner(true);
+        setPhase("choosing");
+      } else {
+        setPhase("done");
+      }
       return;
     }
 
@@ -261,6 +324,11 @@ export function PackOpenerModal({
           } else {
             soundService.playMythicalReveal();
           }
+        } else if (latest.pendingChoiceCount > 0) {
+          setSpecialBanner(true);
+          setFlippedIndices(Array.from({ length: latest.pullCount }, (_, i) => i));
+          setPhase("choosing");
+          soundService.playMythicalReveal();
         } else {
           soundService.playCardFlip();
           setFlippedIndices(Array.from({ length: latest.pullCount }, (_, i) => i));
@@ -270,11 +338,19 @@ export function PackOpenerModal({
       return () => window.clearTimeout(timer);
     }
 
+    if (snap.mode === "single" && snap.useCsgoForSingle) {
+      soundService.playPackTear();
+      setPhase("csgo");
+      return;
+    }
+
     setPhase("sealed");
   }, [isOpen, sessionId]);
 
   const triggerSingleSlice = () => {
     if (phase !== "sealed") return;
+    setIsDraggingCut(false);
+    sliceDragRef.current.active = false;
     setCutProgress(100);
     setPhase("slicing");
     soundService.playPackTear();
@@ -313,15 +389,20 @@ export function PackOpenerModal({
 
   useEffect(() => {
     if (!isOpen || mode !== "single" || phase !== "revealing") return;
-    if (isAnimatingSingleSecret) return;
+    if (isAnimatingSingleSecret || choiceIntroStage !== "idle") return;
 
     const nextIdx = orderedPulls.findIndex((_, i) => !flippedIndices.includes(i));
     if (nextIdx === -1) {
       if (hasPendingSingleSecret) return;
-      const doneTimer = window.setTimeout(
-        () => setPhase("done"),
-        scaledPackMs(PACK_ANIMATION_CONFIG.DONE_SETTLE_MS),
-      );
+      if (pendingChoices.length > 0) {
+        const choiceStartTimer = window.setTimeout(() => {
+          setChoiceIntroStage("suspense");
+        }, scaledPackMs(950));
+        return () => window.clearTimeout(choiceStartTimer);
+      }
+      const doneTimer = window.setTimeout(() => {
+        setPhase("done");
+      }, scaledPackMs(PACK_ANIMATION_CONFIG.DONE_SETTLE_MS));
       return () => window.clearTimeout(doneTimer);
     }
 
@@ -350,7 +431,35 @@ export function PackOpenerModal({
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [isOpen, mode, phase, flippedIndices, orderedPulls, rarityMap, isAnimatingSingleSecret, hasPendingSingleSecret]);
+  }, [isOpen, mode, phase, flippedIndices, orderedPulls, rarityMap, isAnimatingSingleSecret, hasPendingSingleSecret, choiceIntroStage, pendingChoices.length]);
+
+  useEffect(() => {
+    if (!isOpen || choiceIntroStage === "idle") return;
+    if (choiceIntroStage === "suspense") {
+      const tSuspense = window.setTimeout(() => {
+        setChoiceIntroStage("charging");
+        setScreenShaking(true);
+        soundService.playSecretFakeoutSting();
+      }, scaledPackMs(900));
+      return () => window.clearTimeout(tSuspense);
+    }
+    if (choiceIntroStage === "charging") {
+      const tCharge = window.setTimeout(() => {
+        setChoiceIntroStage("exploding");
+        soundService.playMythicalReveal();
+      }, scaledPackMs(1100));
+      return () => window.clearTimeout(tCharge);
+    }
+    if (choiceIntroStage === "exploding") {
+      const tExplode = window.setTimeout(() => {
+        setChoiceIntroStage("idle");
+        setScreenShaking(false);
+        setSpecialBanner(true);
+        setPhase("choosing");
+      }, scaledPackMs(680));
+      return () => window.clearTimeout(tExplode);
+    }
+  }, [isOpen, choiceIntroStage]);
 
   useEffect(() => {
     if (!isOpen || mode !== "single" || reducedMotion) return;
@@ -434,14 +543,55 @@ export function PackOpenerModal({
     spotlightFakeoutStage !== "revealed";
 
   const canSkip =
-    !hasAnyUnrevealedSecretInSession && !isAnimatingSingleSecret && !isSpotlightLocked;
+    !hasAnyUnrevealedSecretInSession &&
+    !isAnimatingSingleSecret &&
+    !isSpotlightLocked &&
+    choiceIntroStage === "idle" &&
+    phase !== "choosing";
 
   const canCloseOrFinish =
-    phase === "done" && !hasAnyUnrevealedSecretInSession && !isAnimatingSingleSecret;
+    phase === "done" &&
+    pendingChoices.length === 0 &&
+    !hasAnyUnrevealedSecretInSession &&
+    !isAnimatingSingleSecret;
 
   const handleSkip = () => {
     if (!canSkip) return;
     setFlippedIndices(orderedPulls.map((_, i) => i));
+    if (pendingChoices.length > 0) {
+      setSpecialBanner(true);
+      setPhase("choosing");
+      soundService.playMythicalReveal();
+    } else {
+      setPhase("done");
+    }
+  };
+
+  const handleCsgoComplete = () => {
+    const allIndices = orderedPulls.map((_, i) => i);
+    setFlippedIndices(allIndices);
+    const secretIndices: Record<number, "disguised" | "cracking" | "revealed"> = {};
+    orderedPulls.forEach((p, idx) => {
+      if (rarityMap.get(p.rarity_id)?.is_secret) {
+        secretIndices[idx] = "disguised";
+      }
+    });
+    if (Object.keys(secretIndices).length > 0) {
+      setSecretStages(secretIndices);
+      setPhase("revealing");
+      return;
+    }
+    if (pendingChoices.length > 0) {
+      setSpecialBanner(true);
+      soundService.playMythicalReveal();
+      setPhase("choosing");
+      return;
+    }
+    const hasSpecial = orderedPulls.some((p) => {
+      const r = rarityMap.get(p.rarity_id);
+      return Boolean(r && (r.triggers_custom_reveal || r.sort_order <= 3));
+    });
+    if (hasSpecial) setSpecialBanner(true);
     setPhase("done");
   };
 
@@ -456,16 +606,101 @@ export function PackOpenerModal({
       } else {
         soundService.playMythicalReveal();
       }
+    } else if (pendingChoices.length > 0) {
+      setFlippedIndices(orderedPulls.map((_, i) => i));
+      setSpecialBanner(true);
+      setPhase("choosing");
+      soundService.playMythicalReveal();
     } else {
       setFlippedIndices(orderedPulls.map((_, i) => i));
       setPhase("done");
     }
   };
 
-  const handleClosePack = () => {
-    if (!canCloseOrFinish) return;
+  const activeChoice: PendingPackChoice | null = phase === "choosing" ? pendingChoices[0] ?? null : null;
+  const activeChoiceRarity = activeChoice ? rarityMap.get(activeChoice.rarity_id) : undefined;
+  const activeChoiceFinish = activeChoice ? finishMap.get(activeChoice.finish_id) : undefined;
+  const choiceAccent = activeChoiceRarity ? rarityAccentColor(activeChoiceRarity) : "#f59e0b";
+
+  const handlePickChoiceCard = async (cardId: string) => {
+    if (!activeChoice || isResolvingChoice) return;
+    setIsResolvingChoice(true);
+    setChosenCardId(cardId);
+    soundService.playMythicalReveal();
+
+    try {
+      let resolvedPull: PulledCardResult;
+      const ownedBefore = userCards.some((uc) => uc.card_id === cardId);
+      const ownedVariantBefore = userCards.some(
+        (uc) => uc.card_id === cardId && uc.finish_id === activeChoice.finish_id,
+      );
+
+      if (activeChoice.is_local_preview) {
+        const cardObj = cardMap.get(cardId);
+        resolvedPull = {
+          user_card_id: `preview-chosen-${Date.now()}`,
+          card_id: cardId,
+          rarity_id: activeChoice.rarity_id,
+          finish_id: activeChoice.finish_id,
+          mint_number: 1,
+          rank_when_obtained: cardObj?.rank ?? null,
+          obtained_at: new Date().toISOString(),
+        };
+      } else {
+        const res = await gachaService.resolvePackChoice(activeChoice.choice_id, cardId);
+        resolvedPull = res.pull;
+        if (userId) {
+          if (res.stats) {
+            queryClient.setQueryData<UserStatsRecord>(["user-stats", userId], res.stats);
+          } else {
+            void queryClient.invalidateQueries({ queryKey: ["user-stats", userId] });
+          }
+          const newRecord: UserCardRecord = {
+            id: resolvedPull.user_card_id,
+            user_id: userId,
+            card_id: resolvedPull.card_id,
+            finish_id: resolvedPull.finish_id,
+            mint_number: resolvedPull.mint_number,
+            rank_when_obtained: resolvedPull.rank_when_obtained ?? null,
+            original_owner_id: userId,
+            origin: "pack",
+            is_traded: false,
+            is_favorite: false,
+            is_locked: false,
+            is_mint_hidden: false,
+            obtained_at: resolvedPull.obtained_at,
+          };
+          const cachedCards = queryClient.getQueryData<UserCardRecord[]>(["user-cards", userId]);
+          if (cachedCards && !cachedCards.some((c) => c.id === newRecord.id)) {
+            queryClient.setQueryData<UserCardRecord[]>(["user-cards", userId], [newRecord, ...cachedCards]);
+          }
+          void queryClient.invalidateQueries({ queryKey: ["rare-pulls-feed"] });
+          void queryClient.invalidateQueries({ queryKey: ["my-quests", userId] });
+          void queryClient.invalidateQueries({ queryKey: ["user-badges", userId], refetchType: "none" });
+        }
+      }
+
+      await new Promise((resolve) => window.setTimeout(resolve, reducedMotion ? 120 : 620));
+
+      const remainingAfter = pendingChoices.length - 1;
+      const nextPullCount = pulls.length + 1;
+      resolveChoiceInSession(activeChoice.choice_id, resolvedPull, !ownedBefore, !ownedVariantBefore);
+      setChosenCardId(null);
+      setIsResolvingChoice(false);
+
+      if (remainingAfter <= 0) {
+        setFlippedIndices(Array.from({ length: nextPullCount }, (_, i) => i));
+        setPhase("done");
+      }
+    } catch (err) {
+      setChosenCardId(null);
+      setIsResolvingChoice(false);
+      pushToast(err instanceof Error ? err.message : "Failed to claim chosen card", "error");
+    }
+  };
+
+  const flushPendingAnnouncement = () => {
     const annId = pendingAnnouncementId;
-    closeSession();
     if (annId) {
       void gachaService
         .flushPackAnnouncements(annId)
@@ -478,6 +713,24 @@ export function PackOpenerModal({
     }
   };
 
+  const handleClosePack = () => {
+    if (!canCloseOrFinish) return;
+    flushPendingAnnouncement();
+    closeSession();
+  };
+
+  const handleOpenNextPack = () => {
+    if (!canCloseOrFinish || isOpeningNext || packsRemaining <= 0 || !onOpenNextPack) return;
+    flushPendingAnnouncement();
+    onOpenNextPack();
+  };
+
+  const handleOpenAllRemaining = () => {
+    if (!canCloseOrFinish || isOpeningNext || packsRemaining <= 1 || !onOpenAllRemaining) return;
+    flushPendingAnnouncement();
+    onOpenAllRemaining();
+  };
+
   const handleViewCollection = () => {
     if (!canCloseOrFinish) return;
     handleClosePack();
@@ -487,16 +740,39 @@ export function PackOpenerModal({
   const handleTearPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
-    sliceDragRef.current = { active: true, startX: e.clientX, width: Math.max(120, rect.width) };
+    setIsDraggingCut(true);
+    sliceDragRef.current = {
+      active: true,
+      lastX: e.clientX,
+      width: Math.max(140, rect.width),
+      progress: cutProgress,
+      tickBucket: Math.floor(cutProgress / 25),
+    };
   };
 
   const handleTearPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!sliceDragRef.current.active) return;
-    const dx = Math.abs(e.clientX - sliceDragRef.current.startX);
-    const pct = Math.min(100, Math.round((dx / (sliceDragRef.current.width * 0.55)) * 100));
-    setCutProgress(pct);
-    if (pct >= 100) {
+    const rawDx = e.clientX - sliceDragRef.current.lastX;
+    if (Math.abs(rawDx) < 0.5) return;
+    sliceDragRef.current.lastX = e.clientX;
+    if (sliceDragRef.current.progress < 12) {
+      setCutDirection(rawDx >= 0 ? 1 : -1);
+    }
+    const deltaPct = (Math.abs(rawDx) / (sliceDragRef.current.width * 0.92)) * 100;
+    const nextPct = Math.min(100, sliceDragRef.current.progress + deltaPct);
+    sliceDragRef.current.progress = nextPct;
+    const rounded = Math.round(nextPct);
+    setCutProgress(rounded);
+
+    const nextBucket = Math.floor(rounded / 25);
+    if (nextBucket > sliceDragRef.current.tickBucket && rounded < 98) {
+      sliceDragRef.current.tickBucket = nextBucket;
+      soundService.playSliceTick(rounded);
+    }
+
+    if (rounded >= 98) {
       sliceDragRef.current.active = false;
+      setIsDraggingCut(false);
       triggerSingleSlice();
     }
   };
@@ -504,7 +780,8 @@ export function PackOpenerModal({
   const handleTearPointerUp = () => {
     if (!sliceDragRef.current.active) return;
     sliceDragRef.current.active = false;
-    if (cutProgress < 100) {
+    setIsDraggingCut(false);
+    if (sliceDragRef.current.progress >= 82) {
       triggerSingleSlice();
     }
   };
@@ -527,13 +804,15 @@ export function PackOpenerModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] m-0 flex flex-col items-center justify-center overflow-y-auto p-6 backdrop-blur-md"
+      className="fixed inset-0 z-[100] m-0 flex flex-col items-center justify-start overflow-y-auto px-3 py-5 backdrop-blur-md sm:justify-center sm:p-6"
       style={{
         ...(animCssVars as React.CSSProperties),
         background:
-          phase === "spotlight"
-            ? `radial-gradient(circle at 50% 45%, ${spotAccent}33 0%, rgba(10, 10, 14, 0.98) 65%)`
-            : "radial-gradient(circle at 50% 35%, rgba(45, 22, 20, 0.94) 0%, rgba(12, 10, 12, 0.98) 70%)",
+          phase === "choosing"
+            ? `radial-gradient(circle at 50% 45%, ${choiceAccent}3a 0%, rgba(10, 10, 14, 0.98) 68%)`
+            : phase === "spotlight"
+              ? `radial-gradient(circle at 50% 45%, ${spotAccent}33 0%, rgba(10, 10, 14, 0.98) 65%)`
+              : "radial-gradient(circle at 50% 35%, rgba(45, 22, 20, 0.94) 0%, rgba(12, 10, 12, 0.98) 70%)",
       }}
     >
       {specialBanner && !reducedMotion && (
@@ -541,10 +820,21 @@ export function PackOpenerModal({
       )}
 
       <div
-        className={`relative z-10 flex w-full max-w-[1260px] flex-col items-center gap-6 ${
+        className={`relative z-10 my-auto flex w-full max-w-[1260px] flex-col items-center gap-4 sm:gap-6 ${
           screenShaking && !reducedMotion ? "animate-secret-shake" : ""
         }`}
       >
+        {phase === "csgo" && (
+          <CsgoCaseOpener
+            catalog={catalog}
+            pulls={orderedPulls}
+            pendingChoices={pendingChoices}
+            language={language}
+            canSkip={canSkip}
+            onComplete={handleCsgoComplete}
+          />
+        )}
+
         {mode === "all" && phase === "slicing" && (
           <>
             <h2 className="text-lg font-extrabold text-white">
@@ -561,7 +851,24 @@ export function PackOpenerModal({
                   : undefined
               }
             >
-              <Sparkles className="h-12 w-12 text-amber-300" style={packSkin ? { color: packSkin.accent } : undefined} />
+              <div
+                className="flex h-16 w-16 items-center justify-center rounded-2xl border p-1.5 shadow-xl"
+                style={
+                  packSkin
+                    ? { background: `${packSkin.accent}22`, borderColor: `${packSkin.accent}88` }
+                    : {
+                        background: "linear-gradient(135deg, rgba(249,115,22,0.22), rgba(251,191,36,0.22))",
+                        borderColor: "rgba(251,191,36,0.55)",
+                      }
+                }
+              >
+                <img
+                  src="/app-icon.png"
+                  alt="Bommel Gacha"
+                  draggable={false}
+                  className="h-full w-full rounded-xl object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.7)]"
+                />
+              </div>
               <span className="mt-3 text-xs font-black uppercase tracking-[0.25em] text-white">
                 {packSkin?.label ?? "BOMMEL PACK"}
               </span>
@@ -569,102 +876,227 @@ export function PackOpenerModal({
           </>
         )}
 
-        {mode === "single" && (phase === "sealed" || phase === "slicing") && (
-          <div className="flex flex-col items-center gap-5 py-6">
-            <div className="text-center">
-              <h2 className="text-xl font-black tracking-tight text-white">
-                {phase === "sealed" ? "Slice the top to open" : t("packReveal.tearing")}
-              </h2>
-              <p className="mt-1 text-xs text-slate-400">
-                {phase === "sealed" ? "Drag across the dotted cut line or click the top strip" : "3 cards emerging..."}
-              </p>
-            </div>
+        {mode === "single" && (phase === "sealed" || phase === "slicing") && (() => {
+          const packAccent = packSkin?.accent ?? "#fbbf24";
+          const packBorder = packSkin?.border ?? "rgba(255,255,255,0.18)";
+          const packGradient =
+            packSkin?.gradient ?? "linear-gradient(180deg, #3b373b 0%, #262328 55%, #1a181c 100%)";
+          const peelLift = (cutProgress / 100) * 14;
+          const peelDeg = cutDirection * (cutProgress / 100) * 11;
+          const bladeLeftPct = cutDirection >= 0 ? cutProgress : 100 - cutProgress;
 
-            <div className="relative my-4 flex flex-col items-center">
-              {phase === "slicing" && (
-                <div className="animate-pack-burst pointer-events-none absolute -top-24 h-44 w-56 rounded-full bg-gradient-to-t from-amber-400/70 via-orange-300/30 to-transparent blur-2xl" />
-              )}
+          return (
+            <div className="flex flex-col items-center gap-5 py-6">
+              <div className="text-center">
+                <h2 className="text-xl font-black tracking-tight text-white">
+                  {phase === "sealed"
+                    ? cutProgress > 5
+                      ? language === "de"
+                        ? `Schneide auf... ${cutProgress}%`
+                        : `Slicing open... ${cutProgress}%`
+                      : language === "de"
+                        ? "Langsam oben aufschneiden"
+                        : "Slice the top open slowly"
+                    : t("packReveal.tearing")}
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  {phase === "sealed"
+                    ? language === "de"
+                      ? "Streiche langsam über die Schnittlinie, bis das Pack aufreißt"
+                      : "Drag across the dotted cut line to peel the foil flap open"
+                    : "3 cards emerging..."}
+                </p>
+              </div>
 
-              <div className={`relative w-[220px] select-none ${phase === "slicing" ? "animate-pack-drop" : ""}`}>
-                <div
-                  onPointerDown={phase === "sealed" ? handleTearPointerDown : undefined}
-                  onPointerMove={phase === "sealed" ? handleTearPointerMove : undefined}
-                  onPointerUp={phase === "sealed" ? handleTearPointerUp : undefined}
-                  className={`relative z-20 flex h-14 w-full cursor-ew-resize flex-col justify-between overflow-hidden rounded-t-xl border border-b-0 border-amber-400/40 bg-gradient-to-b from-[#4a434a] to-[#322d34] px-3 py-2 shadow-lg transition hover:brightness-110 ${
-                    phase === "slicing" ? "animate-foil-rip" : ""
-                  }`}
-                >
+              <div className="relative my-4 flex flex-col items-center">
+                {phase === "slicing" && (
                   <div
-                    className="pointer-events-none absolute inset-x-0 top-0 h-2.5 opacity-60"
+                    className="animate-pack-burst pointer-events-none absolute -top-24 h-44 w-56 rounded-full blur-2xl"
                     style={{
-                      backgroundImage:
-                        "repeating-linear-gradient(90deg, rgba(255,255,255,0.5) 0 3px, transparent 3px 7px)",
+                      background: `radial-gradient(circle at 50% 80%, ${packAccent}bb 0%, ${packAccent}44 45%, transparent 75%)`,
                     }}
                   />
-                  <div className="mt-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-amber-300">
-                    <span className="inline-flex items-center gap-1">
-                      <Scissors className="h-3.5 w-3.5" /> CUT HERE
-                    </span>
-                    <span className="font-mono text-[9px] text-slate-300">→ → →</span>
-                  </div>
-                  <div className="relative h-[2px] w-full border-t border-dashed border-amber-300/80">
+                )}
+
+                <div
+                  className={`relative w-[228px] select-none ${phase === "slicing" ? "animate-pack-drop" : ""}`}
+                  style={{ "--rip-dir": cutDirection } as React.CSSProperties}
+                >
+                  <div
+                    onPointerDown={phase === "sealed" ? handleTearPointerDown : undefined}
+                    onPointerMove={phase === "sealed" ? handleTearPointerMove : undefined}
+                    onPointerUp={phase === "sealed" ? handleTearPointerUp : undefined}
+                    onPointerCancel={phase === "sealed" ? handleTearPointerUp : undefined}
+                    className={`touch-none relative z-20 flex h-16 w-full cursor-ew-resize flex-col justify-between overflow-hidden rounded-t-xl border border-b-0 px-3 py-2.5 ${
+                      phase === "slicing" ? "animate-foil-rip" : isDraggingCut ? "" : "transition-transform duration-150"
+                    }`}
+                    style={{
+                      backgroundImage: packGradient,
+                      backgroundSize: "100% 334px",
+                      backgroundPosition: "0 0",
+                      backgroundRepeat: "no-repeat",
+                      borderColor: cutProgress > 0 ? packAccent : packBorder,
+                      transformOrigin: cutDirection >= 0 ? "right bottom" : "left bottom",
+                      transform:
+                        phase === "sealed" && cutProgress > 0
+                          ? `translateY(-${peelLift.toFixed(1)}px) rotate(${peelDeg.toFixed(2)}deg)`
+                          : undefined,
+                    }}
+                  >
                     <div
-                      className="absolute left-0 top-[-2px] h-[3px] bg-white shadow-[0_0_12px_#fde047] transition-all duration-75"
-                      style={{ width: `${cutProgress}%` }}
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        backgroundImage:
+                          "linear-gradient(45deg, transparent 25%, rgba(255,255,255,0.06) 50%, transparent 75%)",
+                        backgroundSize: "100% 334px",
+                        backgroundPosition: "0 0",
+                        backgroundRepeat: "no-repeat",
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-0 h-2.5 opacity-60"
+                      style={{
+                        backgroundImage:
+                          "repeating-linear-gradient(90deg, rgba(255,255,255,0.5) 0 3px, transparent 3px 7px)",
+                      }}
+                    />
+                    <div className="relative z-10 mt-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-widest">
+                      <span className="inline-flex items-center gap-1" style={{ color: packAccent }}>
+                        <Scissors className="h-3.5 w-3.5" />
+                        {language === "de" ? "HIER SCHNEIDEN" : "SLICE HERE"}
+                      </span>
+                      <span className="font-mono text-[10px] font-black text-white/85">
+                        {cutProgress > 0 ? `${cutProgress}%` : "→ → →"}
+                      </span>
+                    </div>
+
+                    <div
+                      className="relative z-10 h-[3px] w-full rounded-full border-t border-dashed"
+                      style={{ borderColor: `${packAccent}99` }}
+                    >
+                      <div
+                        className="absolute top-[-2px] h-[4px] rounded-full transition-all duration-75"
+                        style={{
+                          left: cutDirection >= 0 ? "0%" : `${100 - cutProgress}%`,
+                          width: `${cutProgress}%`,
+                          backgroundColor: "#ffffff",
+                          boxShadow: `0 0 12px ${packAccent}, 0 0 4px #ffffff`,
+                        }}
+                      />
+                      {phase === "sealed" && (
+                        <span
+                          className="pointer-events-none absolute top-[-10px] -translate-x-1/2 rounded-full border border-white/40 bg-black/75 p-1 shadow-md transition-all duration-75"
+                          style={{
+                            left: `${Math.min(96, Math.max(4, bladeLeftPct))}%`,
+                            color: packAccent,
+                          }}
+                        >
+                          <Scissors className={`h-3 w-3 ${cutDirection < 0 ? "-scale-x-100" : ""}`} />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {phase === "sealed" && cutProgress > 0 && (
+                    <div className="pointer-events-none relative z-15 -my-1 flex h-2.5 w-full items-center overflow-hidden">
+                      <div
+                        className="h-full transition-all duration-75"
+                        style={{
+                          marginLeft: cutDirection >= 0 ? "0%" : `${100 - cutProgress}%`,
+                          width: `${cutProgress}%`,
+                          background: `linear-gradient(180deg, transparent 0%, #ffffff 45%, ${packAccent} 55%, transparent 100%)`,
+                          opacity: 0.35 + (cutProgress / 100) * 0.65,
+                          boxShadow: `0 0 ${Math.round(8 + (cutProgress / 100) * 20)}px ${packAccent}`,
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  <div
+                    className="relative z-10 flex h-[270px] w-full flex-col items-center justify-between overflow-hidden rounded-b-xl border border-t-0 px-5 py-6 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+                    style={{
+                      backgroundImage: packGradient,
+                      backgroundSize: "100% 334px",
+                      backgroundPosition: "0 -64px",
+                      backgroundRepeat: "no-repeat",
+                      borderColor: packBorder,
+                      boxShadow:
+                        cutProgress > 0
+                          ? `0 24px 60px rgba(0,0,0,0.75), 0 -4px ${12 + Math.round(cutProgress * 0.2)}px ${packAccent}55`
+                          : "0 24px 60px rgba(0,0,0,0.75)",
+                    }}
+                  >
+                    <div
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        backgroundImage:
+                          "linear-gradient(45deg, transparent 25%, rgba(255,255,255,0.06) 50%, transparent 75%)",
+                        backgroundSize: "100% 334px",
+                        backgroundPosition: "0 -64px",
+                        backgroundRepeat: "no-repeat",
+                      }}
+                    />
+
+                    <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-slate-300">
+                      {packSkin?.label ?? "CLASSIC SERIES"}
+                    </span>
+
+                    <div className="flex flex-col items-center text-center">
+                      <div
+                        className="flex h-16 w-16 items-center justify-center rounded-2xl border p-1.5 shadow-xl"
+                        style={
+                          packSkin
+                            ? { background: `${packSkin.accent}22`, borderColor: `${packSkin.accent}88` }
+                            : {
+                                background: "linear-gradient(135deg, rgba(249,115,22,0.22), rgba(251,191,36,0.22))",
+                                borderColor: "rgba(251,191,36,0.55)",
+                              }
+                        }
+                      >
+                        <img
+                          src="/app-icon.png"
+                          alt="Bommel Gacha"
+                          draggable={false}
+                          className="h-full w-full rounded-xl object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.7)]"
+                        />
+                      </div>
+                      <span
+                        className="mt-4 text-xs font-extrabold uppercase tracking-[0.28em]"
+                        style={{ color: packAccent }}
+                      >
+                        BOMMEL
+                      </span>
+                      <span className="text-2xl font-black tracking-wider text-white">GACHA</span>
+                    </div>
+
+                    <span className="rounded-md border border-white/15 bg-black/45 px-3 py-1 font-mono text-[11px] font-bold tracking-widest text-slate-200">
+                      3 CARDS
+                    </span>
+
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-3 opacity-50"
+                      style={{
+                        backgroundImage:
+                          "repeating-linear-gradient(90deg, rgba(255,255,255,0.45) 0 3px, transparent 3px 7px)",
+                      }}
                     />
                   </div>
                 </div>
-
-                <div
-                  onClick={phase === "sealed" ? triggerSingleSlice : undefined}
-                  className="relative z-10 flex h-[270px] w-full cursor-pointer flex-col items-center justify-between overflow-hidden rounded-b-xl border border-t-0 border-white/15 bg-gradient-to-b from-[#2f2b33] via-[#1f1c24] to-[#131218] px-5 py-6 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
-                  style={
-                    packSkin
-                      ? {
-                          background: packSkin.gradient,
-                          borderColor: packSkin.border,
-                        }
-                      : undefined
-                  }
-                >
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.07] to-transparent" />
-
-                  <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-slate-300">
-                    {packSkin?.label ?? "CLASSIC SERIES"}
-                  </span>
-
-                  <div className="flex flex-col items-center text-center">
-                    <div
-                      className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-400 text-surface-950 shadow-xl"
-                      style={packSkin ? { background: packSkin.accent } : undefined}
-                    >
-                      <Sparkles className="h-8 w-8" />
-                    </div>
-                    <span
-                      className="mt-4 text-xs font-extrabold uppercase tracking-[0.28em] text-amber-300"
-                      style={packSkin ? { color: packSkin.accent } : undefined}
-                    >
-                      BOMMEL
-                    </span>
-                    <span className="text-2xl font-black tracking-wider text-white">GACHA</span>
-                  </div>
-
-                  <span className="rounded-md border border-white/15 bg-black/45 px-3 py-1 font-mono text-[11px] font-bold tracking-widest text-slate-200">
-                    3 CARDS
-                  </span>
-
-                  <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-3 opacity-50"
-                    style={{
-                      backgroundImage:
-                        "repeating-linear-gradient(90deg, rgba(255,255,255,0.45) 0 3px, transparent 3px 7px)",
-                    }}
-                  />
-                </div>
               </div>
+
+              {phase === "sealed" && (
+                <button
+                  type="button"
+                  onClick={triggerSingleSlice}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-[11px] font-bold text-slate-300 transition hover:bg-white/15 hover:text-white"
+                >
+                  <FastForward className="h-3.5 w-3.5" />
+                  {language === "de" ? "Schnell aufreißen" : "Quick Open"}
+                </button>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {phase === "spotlight" && spotCard && spotEffectiveRarity && spotRarity && spotFinish && (
           <div className="relative flex flex-col items-center gap-5 py-4">
@@ -775,6 +1207,118 @@ export function PackOpenerModal({
           </div>
         )}
 
+        {phase === "choosing" && activeChoice && activeChoiceRarity && activeChoiceFinish && (
+          <div className="relative flex w-full max-w-3xl flex-col items-center gap-4 py-2 sm:gap-6 sm:py-4">
+            <div
+              className="pointer-events-none absolute h-[280px] w-[280px] rounded-full opacity-35 blur-3xl animate-spin-slow sm:h-[460px] sm:w-[460px]"
+              style={{
+                background: `conic-gradient(from 0deg, transparent, ${choiceAccent}, transparent, ${choiceAccent}, transparent)`,
+              }}
+            />
+            <div className="relative z-10 space-y-1.5 text-center sm:space-y-2">
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 font-mono text-[10px] font-black uppercase tracking-[0.18em] sm:px-4 sm:py-1 sm:text-xs"
+                style={{
+                  borderColor: `${choiceAccent}aa`,
+                  color: choiceAccent,
+                  backgroundColor: `${choiceAccent}22`,
+                }}
+              >
+                <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                {language === "de"
+                  ? `${activeChoiceRarity.name_de.toUpperCase()} AUSWAHL!`
+                  : `${activeChoiceRarity.name_en.toUpperCase()} CHOICE!`}
+              </span>
+              <h2 className="text-lg font-black tracking-tight text-white sm:text-2xl">
+                {language === "de" ? "Wähle 1 von 2 Karten!" : "Choose 1 of 2 Cards!"}
+              </h2>
+              <p className="text-[11px] text-slate-300 sm:text-xs">
+                {language === "de"
+                  ? "Die andere Karte verschwindet — wähle weise!"
+                  : "The unchosen card disappears — pick wisely!"}
+              </p>
+              {choiceInitialTotal > 1 && (
+                <p className="font-mono text-[11px] font-bold text-amber-300">
+                  {choiceInitialTotal - pendingChoices.length + 1} / {choiceInitialTotal}
+                </p>
+              )}
+            </div>
+
+            <div className="relative z-10 grid w-full max-w-[380px] grid-cols-2 gap-3 sm:max-w-[620px] sm:gap-8">
+              {activeChoice.option_card_ids.map((optCardId) => {
+                const optCard = cardMap.get(optCardId);
+                if (!optCard) return null;
+                const isSelected = chosenCardId === optCardId;
+                const isDimmed = Boolean(chosenCardId && !isSelected);
+                const ownedCopies = combinedCopiesByCardId.get(optCardId) ?? [];
+                const isNew = ownedCopies.length === 0;
+
+                return (
+                  <div
+                    key={optCardId}
+                    className={`animate-spotlight-pop flex flex-col items-center gap-2 transition-all duration-300 sm:gap-3 ${
+                      isSelected
+                        ? "scale-[1.04] sm:scale-[1.06]"
+                        : isDimmed
+                          ? "scale-95 opacity-25 grayscale"
+                          : "hover:-translate-y-1.5 hover:scale-[1.02]"
+                    }`}
+                  >
+                    <div className="flex h-6 items-center justify-center">
+                      {isNew ? (
+                        <span className="rounded-full border border-emerald-300/70 bg-emerald-500/25 px-2.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.4)] sm:px-3 sm:text-[10px]">
+                          {t("packReveal.newCard")}
+                        </span>
+                      ) : (
+                        <span className="rounded-full border border-white/15 bg-surface-900/90 px-2 py-0.5 font-mono text-[9px] font-bold text-slate-300 sm:px-2.5 sm:text-[10px]">
+                          {language === "de" ? `Besitz ×${ownedCopies.length}` : `Owned ×${ownedCopies.length}`}
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isResolvingChoice}
+                      onClick={() => void handlePickChoiceCard(optCardId)}
+                      className={`group relative w-full rounded-[16px] text-left transition focus:outline-none ${
+                        isSelected ? "ring-4 ring-amber-300 shadow-[0_0_40px_rgba(251,191,36,0.55)]" : ""
+                      }`}
+                    >
+                      <CardFace
+                        card={optCard}
+                        rarity={activeChoiceRarity}
+                        finish={activeChoiceFinish}
+                        compact
+                        copyBadgeText={
+                          ownedCopies.length > 0
+                            ? formatCopyBadge(ownedCopies, catalog.finishes, language)
+                            : undefined
+                        }
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isResolvingChoice}
+                      onClick={() => void handlePickChoiceCard(optCardId)}
+                      className="w-full rounded-xl px-3 py-2 text-[11px] font-black text-surface-950 shadow-lg transition hover:brightness-110 disabled:opacity-50 sm:px-4 sm:py-2.5 sm:text-xs"
+                      style={{ backgroundColor: choiceAccent }}
+                    >
+                      {isSelected
+                        ? language === "de"
+                          ? "Gewählt!"
+                          : "Chosen!"
+                        : language === "de"
+                          ? "Diese wählen"
+                          : "Pick Card"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {(phase === "flying" || phase === "revealing" || phase === "done") && (
           <>
             <div className="space-y-1.5 text-center">
@@ -875,7 +1419,9 @@ export function PackOpenerModal({
                           ? "animate-card-fly-1"
                           : "animate-card-fly-2"
                       : "";
-                    const isThirdCenteredMobile = orderedPulls.length === 3 && idx === 2;
+                    const isThirdCenteredMobile =
+                      orderedPulls.length + (phase === "flying" || phase === "revealing" ? pendingChoices.length : 0) === 3 &&
+                      idx === 2;
 
                     return (
                       <div
@@ -998,6 +1544,124 @@ export function PackOpenerModal({
                     );
                   });
                 })()}
+
+                {(phase === "flying" || phase === "revealing") &&
+                  pendingChoices.map((choice, cIdx) => {
+                    const slotIdx = orderedPulls.length + cIdx;
+                    const cRarity = rarityMap.get(choice.rarity_id);
+                    const cAccent = cRarity ? rarityAccentColor(cRarity) : "#f59e0b";
+                    const flyClass = !reducedMotion
+                      ? slotIdx === 0
+                        ? "animate-card-fly-0"
+                        : slotIdx === 1
+                          ? "animate-card-fly-1"
+                          : "animate-card-fly-2"
+                      : "";
+                    const isThirdCentered = orderedPulls.length + pendingChoices.length === 3 && slotIdx === 2;
+                    const isMysterySuspense = cIdx === 0 && choiceIntroStage === "suspense";
+                    const isMysteryExploding = cIdx === 0 && choiceIntroStage === "exploding";
+                    const isMysteryCharging = cIdx === 0 && choiceIntroStage === "charging";
+                    const isFateActive = isMysteryCharging || isMysteryExploding;
+
+                    return (
+                      <div
+                        key={choice.choice_id}
+                        className={`${flyClass} relative flex w-full flex-col select-none ${
+                          isThirdCentered
+                            ? "col-span-2 mx-auto max-w-[172px] sm:col-span-1 sm:max-w-none"
+                            : ""
+                        }`}
+                      >
+                        <div className="mb-1.5 h-6" />
+                        <div className="relative aspect-[5/7] w-full">
+                          {isMysteryExploding && (
+                            <div
+                              className="animate-choice-shockwave pointer-events-none absolute inset-0 z-30 rounded-full border-4"
+                              style={{
+                                borderColor: cAccent,
+                                boxShadow: `0 0 48px ${cAccent}, inset 0 0 36px ${cAccent}`,
+                              }}
+                            />
+                          )}
+                          {isFateActive ? (
+                            <div
+                              className={`relative flex h-full w-full flex-col items-center justify-center rounded-2xl border-2 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-4 shadow-2xl ${
+                                isMysteryExploding ? "animate-choice-explode" : "animate-choice-charge"
+                              }`}
+                              style={{
+                                ...(cardBackSkin
+                                  ? {
+                                      background: cardBackSkin.gradient,
+                                      borderColor: cAccent,
+                                    }
+                                  : { borderColor: cAccent }),
+                                boxShadow: `0 0 32px ${cAccent}77`,
+                              }}
+                            >
+                              <div
+                                className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 text-3xl font-black shadow-lg"
+                                style={{
+                                  borderColor: cAccent,
+                                  color: cAccent,
+                                  backgroundColor: `${cAccent}1f`,
+                                }}
+                              >
+                                ?
+                              </div>
+                              <span
+                                className="mt-3 text-center text-[11px] font-black uppercase tracking-[0.22em]"
+                                style={{ color: cAccent }}
+                              >
+                                {language === "de" ? "SCHICKSAL" : "FATE CHOICE"}
+                              </span>
+                            </div>
+                          ) : (
+                            <div
+                              className={`relative flex h-full w-full flex-col items-center justify-center rounded-[15px] border-2 border-amber-400/45 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-6 shadow-2xl ${
+                                isMysterySuspense ? "animate-choice-suspense border-amber-300" : ""
+                              }`}
+                              style={{
+                                ...(cardBackSkin
+                                  ? {
+                                      background: cardBackSkin.gradient,
+                                      borderColor: isMysterySuspense ? "#fbbf24" : cardBackSkin.border,
+                                    }
+                                  : {}),
+                                ...(isMysterySuspense ? { boxShadow: "0 0 28px rgba(251, 191, 36, 0.55)" } : {}),
+                              }}
+                            >
+                              <div
+                                className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/10 text-amber-300 shadow-inner"
+                                style={
+                                  cardBackSkin
+                                    ? {
+                                        borderColor: cardBackSkin.border,
+                                        color: cardBackSkin.accent,
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {cardBackSkin ? (
+                                  <span className="text-3xl font-black">{cardBackSkin.emblem}</span>
+                                ) : (
+                                  <Sparkles className="h-8 w-8" />
+                                )}
+                              </div>
+                              <span
+                                className="mt-4 text-xs font-black uppercase tracking-[0.28em] text-amber-300"
+                                style={cardBackSkin ? { color: cardBackSkin.accent } : undefined}
+                              >
+                                BOMMEL
+                              </span>
+                              <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">
+                                GACHA
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             ) : (
               <div className="bommel-scroll grid max-h-[60vh] w-full grid-cols-2 gap-4 overflow-y-auto px-1 py-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
@@ -1075,6 +1739,124 @@ export function PackOpenerModal({
                     );
                   });
                 })()}
+
+                {(phase === "flying" || phase === "revealing") &&
+                  pendingChoices.map((choice, cIdx) => {
+                    const slotIdx = orderedPulls.length + cIdx;
+                    const cRarity = rarityMap.get(choice.rarity_id);
+                    const cAccent = cRarity ? rarityAccentColor(cRarity) : "#f59e0b";
+                    const flyClass = !reducedMotion
+                      ? slotIdx === 0
+                        ? "animate-card-fly-0"
+                        : slotIdx === 1
+                          ? "animate-card-fly-1"
+                          : "animate-card-fly-2"
+                      : "";
+                    const isThirdCentered = orderedPulls.length + pendingChoices.length === 3 && slotIdx === 2;
+                    const isMysterySuspense = cIdx === 0 && choiceIntroStage === "suspense";
+                    const isMysteryExploding = cIdx === 0 && choiceIntroStage === "exploding";
+                    const isMysteryCharging = cIdx === 0 && choiceIntroStage === "charging";
+                    const isFateActive = isMysteryCharging || isMysteryExploding;
+
+                    return (
+                      <div
+                        key={choice.choice_id}
+                        className={`${flyClass} relative flex w-full flex-col select-none ${
+                          isThirdCentered
+                            ? "col-span-2 mx-auto max-w-[172px] sm:col-span-1 sm:max-w-none"
+                            : ""
+                        }`}
+                      >
+                        <div className="mb-1.5 h-6" />
+                        <div className="relative aspect-[5/7] w-full">
+                          {isMysteryExploding && (
+                            <div
+                              className="animate-choice-shockwave pointer-events-none absolute inset-0 z-30 rounded-full border-4"
+                              style={{
+                                borderColor: cAccent,
+                                boxShadow: `0 0 48px ${cAccent}, inset 0 0 36px ${cAccent}`,
+                              }}
+                            />
+                          )}
+                          {isFateActive ? (
+                            <div
+                              className={`relative flex h-full w-full flex-col items-center justify-center rounded-2xl border-2 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-4 shadow-2xl ${
+                                isMysteryExploding ? "animate-choice-explode" : "animate-choice-charge"
+                              }`}
+                              style={{
+                                ...(cardBackSkin
+                                  ? {
+                                      background: cardBackSkin.gradient,
+                                      borderColor: cAccent,
+                                    }
+                                  : { borderColor: cAccent }),
+                                boxShadow: `0 0 32px ${cAccent}77`,
+                              }}
+                            >
+                              <div
+                                className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 text-3xl font-black shadow-lg"
+                                style={{
+                                  borderColor: cAccent,
+                                  color: cAccent,
+                                  backgroundColor: `${cAccent}1f`,
+                                }}
+                              >
+                                ?
+                              </div>
+                              <span
+                                className="mt-3 text-center text-[11px] font-black uppercase tracking-[0.22em]"
+                                style={{ color: cAccent }}
+                              >
+                                {language === "de" ? "SCHICKSAL" : "FATE CHOICE"}
+                              </span>
+                            </div>
+                          ) : (
+                            <div
+                              className={`relative flex h-full w-full flex-col items-center justify-center rounded-[15px] border-2 border-amber-400/45 bg-gradient-to-br from-[#232530] via-[#15171f] to-[#0b0c11] p-6 shadow-2xl ${
+                                isMysterySuspense ? "animate-choice-suspense border-amber-300" : ""
+                              }`}
+                              style={{
+                                ...(cardBackSkin
+                                  ? {
+                                      background: cardBackSkin.gradient,
+                                      borderColor: isMysterySuspense ? "#fbbf24" : cardBackSkin.border,
+                                    }
+                                  : {}),
+                                ...(isMysterySuspense ? { boxShadow: "0 0 28px rgba(251, 191, 36, 0.55)" } : {}),
+                              }}
+                            >
+                              <div
+                                className="flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/10 text-amber-300 shadow-inner"
+                                style={
+                                  cardBackSkin
+                                    ? {
+                                        borderColor: cardBackSkin.border,
+                                        color: cardBackSkin.accent,
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {cardBackSkin ? (
+                                  <span className="text-3xl font-black">{cardBackSkin.emblem}</span>
+                                ) : (
+                                  <Sparkles className="h-8 w-8" />
+                                )}
+                              </div>
+                              <span
+                                className="mt-4 text-xs font-black uppercase tracking-[0.28em] text-amber-300"
+                                style={cardBackSkin ? { color: cardBackSkin.accent } : undefined}
+                              >
+                                BOMMEL
+                              </span>
+                              <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">
+                                GACHA
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             )}
 
@@ -1086,7 +1868,7 @@ export function PackOpenerModal({
               </div>
             )}
 
-            <div className="flex items-center justify-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
               {phase !== "done" ? (
                 canSkip ? (
                   <button
@@ -1100,9 +1882,35 @@ export function PackOpenerModal({
                 ) : null
               ) : (
                 <>
+                  {packsRemaining > 0 && onOpenNextPack && (
+                    <button
+                      type="button"
+                      disabled={!canCloseOrFinish || isOpeningNext}
+                      onClick={handleOpenNextPack}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-xs font-black text-surface-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {language === "de"
+                        ? `Nächstes Pack öffnen (${packsRemaining})`
+                        : `Open Next Pack (${packsRemaining})`}
+                    </button>
+                  )}
+                  {packsRemaining > 1 && onOpenAllRemaining && (
+                    <button
+                      type="button"
+                      disabled={!canCloseOrFinish || isOpeningNext}
+                      onClick={handleOpenAllRemaining}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-400/50 bg-gradient-to-r from-fuchsia-500/25 via-amber-500/20 to-orange-500/25 px-5 py-2.5 text-xs font-extrabold text-amber-100 shadow-lg transition hover:border-amber-300/70 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <FastForward className="h-3.5 w-3.5" />
+                      {language === "de"
+                        ? `Alle öffnen (${packsRemaining})`
+                        : `Open All (${packsRemaining})`}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={!canCloseOrFinish}
+                    disabled={!canCloseOrFinish || isOpeningNext}
                     onClick={handleViewCollection}
                     className="rounded-xl bg-white px-5 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
                   >
@@ -1110,7 +1918,7 @@ export function PackOpenerModal({
                   </button>
                   <button
                     type="button"
-                    disabled={!canCloseOrFinish}
+                    disabled={!canCloseOrFinish || isOpeningNext}
                     onClick={handleClosePack}
                     className="rounded-xl bg-white px-6 py-2.5 text-xs font-extrabold text-surface-950 shadow-lg transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
                   >

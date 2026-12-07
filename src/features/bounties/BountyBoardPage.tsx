@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock, Coins, Plus, Search, Target, Trash2, X } from "lucide-react";
 import { CardFace } from "@/components/card/CardFace";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { getMintBadgeClass } from "@/components/card/mintUtils";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useCollectionData } from "@/hooks/useCollectionData";
@@ -10,6 +11,7 @@ import { bountyService } from "@/services/bountyService";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { BountyRecord, ProfileRecord, UserCardRecord } from "@/types/domain";
+import { CreateBountyModal, type SubmitBountyPayload } from "./CreateBountyModal";
 
 function formatExpiry(iso: string, lang: "de" | "en"): string {
   const diffMs = Math.max(0, new Date(iso).getTime() - Date.now());
@@ -26,7 +28,7 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
   const queryClient = useQueryClient();
 
   const catalogQuery = useCatalog();
-  const { userCards, pendingTradeSet } = useCollectionData(profile.id);
+  const { userCards, pendingTradeIds, pendingTradeSet } = useCollectionData(profile.id);
   const bountiesQuery = useQuery({
     queryKey: ["bounties"],
     queryFn: () => bountyService.listBounties(),
@@ -38,14 +40,11 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [fulfillTarget, setFulfillTarget] = useState<BountyRecord | null>(null);
 
-  const [cardSearch, setCardSearch] = useState("");
-  const [wantedCardId, setWantedCardId] = useState("");
-  const [wantedFinishId, setWantedFinishId] = useState<string>("");
-  const [rewardCoins, setRewardCoins] = useState(100);
-  const [offeredIds, setOfferedIds] = useState<string[]>([]);
-  const [offerSearch, setOfferSearch] = useState("");
-  const [note, setNote] = useState("");
-  const backdropDownRef = useRef(false);
+  const refreshInventory = useCallback(() => {
+    void userCards.refetch();
+    void pendingTradeIds.refetch();
+    void bountiesQuery.refetch();
+  }, [userCards.refetch, pendingTradeIds.refetch, bountiesQuery.refetch]);
 
   const catalog = catalogQuery.data;
   const myCopies = userCards.data ?? [];
@@ -65,9 +64,10 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
   );
 
   const escrowedIds = useMemo(() => {
+    const nowMs = Date.now();
     const set = new Set<string>();
     for (const b of allBounties) {
-      if (b.status === "open") {
+      if (b.status === "open" && new Date(b.expires_at).getTime() > nowMs) {
         for (const id of b.offered_user_card_ids ?? []) set.add(id);
       }
     }
@@ -108,58 +108,23 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
     });
   }, [allBounties, filter, search, profile.id, cardMap, myCopies, pendingTradeSet, escrowedIds]);
 
-  const offerableCopies = useMemo(() => {
-    const q = offerSearch.trim().toLowerCase();
-    return myCopies
-      .filter((uc) => {
-        if (uc.is_favorite || uc.is_locked || pendingTradeSet.has(uc.id) || escrowedIds.has(uc.id)) {
-          return false;
-        }
-        const card = cardMap.get(uc.card_id);
-        if (!card) return false;
-        if (q && !card.name.toLowerCase().includes(q) && !String(card.rank).includes(q)) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const ra = rarityMap.get(cardMap.get(a.card_id)?.rarity_id ?? "")?.sort_order ?? 99;
-        const rb = rarityMap.get(cardMap.get(b.card_id)?.rarity_id ?? "")?.sort_order ?? 99;
-        if (ra !== rb) return ra - rb;
-        return a.mint_number - b.mint_number;
-      })
-      .slice(0, 60);
-  }, [myCopies, offerSearch, pendingTradeSet, escrowedIds, cardMap, rarityMap]);
-
-  const wantedCardOptions = useMemo(() => {
-    const q = cardSearch.trim().toLowerCase();
-    return (catalog?.cards ?? [])
-      .filter((c) => {
-        if (c.is_hidden) return false;
-        if (!q) return true;
-        return c.name.toLowerCase().includes(q) || String(c.rank).includes(q);
-      })
-      .slice(0, 40);
-  }, [catalog?.cards, cardSearch]);
-
   const createMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (payload: SubmitBountyPayload) =>
       bountyService.createBounty({
-        wantedCardId,
-        wantedFinishId: wantedFinishId || null,
-        rewardCoins: Math.max(0, Math.floor(rewardCoins)),
-        offeredUserCardIds: offeredIds,
-        note: note.trim() || null,
+        wantedCardId: payload.wantedCardId,
+        wantedFinishId: payload.wantedFinishId,
+        rewardCoins: payload.rewardCoins,
+        offeredUserCardIds: payload.offeredUserCardIds,
+        note: payload.note,
         idempotencyKey: crypto.randomUUID(),
       }),
     onSuccess: () => {
       setCreateOpen(false);
-      setWantedCardId("");
-      setWantedFinishId("");
-      setRewardCoins(100);
-      setOfferedIds([]);
-      setNote("");
       pushToast(language === "de" ? "Kopfgeld veröffentlicht!" : "Bounty posted!", "success");
       void queryClient.invalidateQueries({ queryKey: ["bounties"] });
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["pending-trade-card-ids", profile.id] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to post bounty", "error"),
   });
@@ -179,6 +144,8 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
       );
       void queryClient.invalidateQueries({ queryKey: ["bounties"] });
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["pending-trade-card-ids", profile.id] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to cancel bounty", "error"),
   });
@@ -202,11 +169,23 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
       void queryClient.invalidateQueries({ queryKey: ["user-cards", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["user-stats", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", profile.id] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to fulfill bounty", "error"),
   });
 
-  if (!catalog) return <p className="p-6 text-sm text-slate-400">Loading...</p>;
+  if (catalogQuery.error || bountiesQuery.error || !catalog) {
+    return (
+      <PageLoadState
+        context="BOUNTY_LOAD"
+        error={catalogQuery.error ?? bountiesQuery.error}
+        onRetry={() => {
+          void catalogQuery.refetch();
+          void bountiesQuery.refetch();
+        }}
+      />
+    );
+  }
 
   const baseFinish = [...catalog.finishes].sort((a, b) => a.tier_order - b.tier_order)[0];
 
@@ -442,201 +421,19 @@ export function BountyBoardPage({ profile }: { profile: ProfileRecord }) {
         </div>
       )}
 
-      {createOpen &&
-        createPortal(
-          <div
-            onPointerDown={(e) => {
-              backdropDownRef.current = e.target === e.currentTarget;
-            }}
-            onClick={(e) => {
-              if (backdropDownRef.current && e.target === e.currentTarget) setCreateOpen(false);
-              backdropDownRef.current = false;
-            }}
-            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="bommel-scroll relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-amber-400/30 bg-[#12131a] p-5 text-xs shadow-2xl"
-            >
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-surface-800 text-slate-300"
-              >
-                <X className="h-4 w-4" />
-              </button>
-
-              <h2 className="text-lg font-black text-white">
-                {language === "de" ? "Neues Kopfgeld ausschreiben" : "Post a New Bounty"}
-              </h2>
-              <p className="mt-0.5 text-slate-400">
-                {language === "de"
-                  ? "Gebotene Coins & Karten werden sicher hinterlegt und bei Abbruch/Ablauf (7 Tage) automatisch zurückerstattet."
-                  : "Offered coins & cards are held safely in escrow and refunded automatically if cancelled or expired after 7 days."}
-              </p>
-
-              <div className="mt-4 space-y-4">
-                <div className="space-y-2">
-                  <span className="font-bold text-slate-300">
-                    {language === "de" ? "1. Gesuchte Karte wählen" : "1. Pick Wanted Card"}
-                  </span>
-                  <input
-                    value={cardSearch}
-                    onChange={(e) => setCardSearch(e.target.value)}
-                    placeholder={language === "de" ? "Kartenname oder Rang..." : "Search card name or rank..."}
-                    className="w-full rounded-xl border border-white/10 bg-surface-950 px-3 py-2 text-white"
-                  />
-                  <div className="bommel-scroll grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                    {wantedCardOptions.map((c) => {
-                      const rar = rarityMap.get(c.rarity_id);
-                      const active = wantedCardId === c.id;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => setWantedCardId(c.id)}
-                          className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition ${
-                            active
-                              ? "border-amber-400 bg-amber-500/20 text-white"
-                              : "border-white/10 bg-surface-950 text-slate-300 hover:border-white/25"
-                          }`}
-                        >
-                          <span className="truncate font-bold">
-                            #{c.rank} {c.name}
-                          </span>
-                          <span className="ml-2 shrink-0 text-[10px] text-slate-400">
-                            {rar ? (language === "de" ? rar.name_de : rar.name_en) : ""}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="space-y-1">
-                    <span className="font-bold text-slate-300">
-                      {language === "de" ? "Gewünschtes Finish" : "Required Finish"}
-                    </span>
-                    <select
-                      value={wantedFinishId}
-                      onChange={(e) => setWantedFinishId(e.target.value)}
-                      className="w-full rounded-xl border border-white/10 bg-surface-950 px-3 py-2 text-white"
-                    >
-                      <option value="">{language === "de" ? "Jedes Finish" : "Any Finish"}</option>
-                      {catalog.finishes.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {language === "de" ? f.name_de : f.name_en}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="space-y-1">
-                    <span className="font-bold text-slate-300">
-                      {language === "de"
-                        ? `BommelCoins Belohnung (Guthaben: ${profile.bommel_coins.toLocaleString()})`
-                        : `BommelCoins Reward (Balance: ${profile.bommel_coins.toLocaleString()})`}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={profile.bommel_coins}
-                      value={rewardCoins}
-                      onChange={(e) => setRewardCoins(Math.max(0, Number(e.target.value) || 0))}
-                      className="w-full rounded-xl border border-white/10 bg-surface-950 px-3 py-2 font-mono text-white"
-                    />
-                  </label>
-                </div>
-
-                <div className="space-y-2">
-                  <span className="font-bold text-slate-300">
-                    {language === "de"
-                      ? `Optional: Karten zusätzlich anbieten (${offeredIds.length}/5)`
-                      : `Optional: Offer Cards Too (${offeredIds.length}/5)`}
-                  </span>
-                  <input
-                    value={offerSearch}
-                    onChange={(e) => setOfferSearch(e.target.value)}
-                    placeholder={language === "de" ? "Eigene Karten durchsuchen..." : "Filter your unlocked cards..."}
-                    className="w-full rounded-xl border border-white/10 bg-surface-950 px-3 py-2 text-white"
-                  />
-                  <div className="bommel-scroll grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                    {offerableCopies.map((uc) => {
-                      const c = cardMap.get(uc.card_id);
-                      const f = finishMap.get(uc.finish_id);
-                      const selected = offeredIds.includes(uc.id);
-                      return (
-                        <button
-                          key={uc.id}
-                          type="button"
-                          onClick={() => {
-                            setOfferedIds((prev) =>
-                              prev.includes(uc.id)
-                                ? prev.filter((id) => id !== uc.id)
-                                : prev.length < 5
-                                  ? [...prev, uc.id]
-                                  : prev,
-                            );
-                          }}
-                          className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition ${
-                            selected
-                              ? "border-fuchsia-400 bg-fuchsia-500/20 text-white"
-                              : "border-white/10 bg-surface-950 text-slate-300 hover:border-white/25"
-                          }`}
-                        >
-                          <span className="truncate font-bold">
-                            {c ? `#${c.rank} ${c.name}` : "Card"}
-                            {f && f.tier_order > 0 ? ` · ${language === "de" ? f.name_de : f.name_en}` : ""}
-                          </span>
-                          <span className="ml-2 shrink-0 font-mono text-[10px] text-amber-300">
-                            #{uc.mint_number}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <label className="block space-y-1">
-                  <span className="font-bold text-slate-300">
-                    {language === "de" ? "Notiz (optional)" : "Short Note (optional)"}
-                  </span>
-                  <input
-                    maxLength={140}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder={language === "de" ? "z.B. Suche niedrigen Mint!" : "e.g. Need this for my set!"}
-                    className="w-full rounded-xl border border-white/10 bg-surface-950 px-3 py-2 text-white"
-                  />
-                </label>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setCreateOpen(false)}
-                    className="rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-300"
-                  >
-                    {language === "de" ? "Abbrechen" : "Cancel"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      !wantedCardId ||
-                      (rewardCoins <= 0 && offeredIds.length === 0) ||
-                      createMutation.isPending
-                    }
-                    onClick={() => createMutation.mutate()}
-                    className="rounded-xl bg-gradient-to-r from-[#f06449] via-[#f58a3c] to-[#f7b733] px-5 py-2 font-extrabold text-surface-950 disabled:opacity-45"
-                  >
-                    {language === "de" ? "Kopfgeld erstellen" : "Post Bounty"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      <CreateBountyModal
+        open={createOpen}
+        profile={profile}
+        catalog={catalog}
+        myCopies={myCopies}
+        pendingTradeSet={pendingTradeSet}
+        escrowedIds={escrowedIds}
+        isSyncingInventory={userCards.isFetching || pendingTradeIds.isFetching || bountiesQuery.isFetching}
+        isSubmitting={createMutation.isPending}
+        onRefreshInventory={refreshInventory}
+        onClose={() => setCreateOpen(false)}
+        onSubmit={(payload) => createMutation.mutate(payload)}
+      />
 
       {fulfillTarget &&
         createPortal(

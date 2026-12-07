@@ -44,6 +44,7 @@ export function useEconomyData(userId: string) {
       void queryClient.invalidateQueries({ queryKey: ["pack-status", userId] });
       void queryClient.invalidateQueries({ queryKey: ["user-cards", userId] });
       void queryClient.invalidateQueries({ queryKey: ["user-stats", userId] });
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", userId] });
     },
   });
 

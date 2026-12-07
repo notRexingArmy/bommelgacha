@@ -126,8 +126,12 @@ export function ActiveEventBanner() {
                 </span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono text-[10px] font-black uppercase tracking-wider text-white">
-                      LIVE EVENT
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-black uppercase tracking-wider text-white ${
+                        ev.is_local_debug ? "border border-fuchsia-300/60 bg-fuchsia-500/45" : "bg-white/15"
+                      }`}
+                    >
+                      {ev.is_local_debug ? "LOCAL DEBUG EVENT" : "LIVE EVENT"}
                     </span>
                     <h2 className="text-sm font-black tracking-tight text-white sm:text-base">
                       {language === "de" ? ev.title_de : ev.title_en}

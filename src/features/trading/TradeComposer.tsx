@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Coins, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getMintBadgeClass } from "@/components/card/mintUtils";
+import { SetLossWarningBox, getBrokenSetsIfRemoved, useActiveCardSets } from "@/features/sets/cardSetLossUtils";
 import { useCardImage } from "@/hooks/useCardImage";
 import { collectionService } from "@/services/collectionService";
 import { wishlistService } from "@/services/wishlistService";
@@ -16,6 +18,7 @@ import type {
   RarityRecord,
   UserCardRecord,
 } from "@/types/domain";
+import { GAME_CONFIG } from "@/config/gameConfig";
 import { evaluateFairValue } from "./FairValueBar";
 import { TradePanelGrid } from "./TradePanelGrid";
 import { TradeRaritySummary } from "./TradeRaritySummary";
@@ -94,6 +97,7 @@ function SelectedTradeCardChip({
 interface TradeComposerProps {
   catalog: CatalogSnapshot;
   myCards: UserCardRecord[];
+  myCardsLoading?: boolean;
   myCoins: number;
   pendingSet: Set<string>;
   partner: ProfileRecord;
@@ -113,6 +117,7 @@ interface TradeComposerProps {
 export function TradeComposer({
   catalog,
   myCards,
+  myCardsLoading = false,
   myCoins,
   pendingSet,
   partner,
@@ -159,12 +164,14 @@ export function TradeComposer({
   const partnerCards = partnerCardsQuery.data ?? [];
 
   useEffect(() => {
-    const validSenderIds = new Set(myCards.filter((c) => !pendingSet.has(c.id)).map((c) => c.id));
+    const validSenderIds = myCardsLoading
+      ? null
+      : new Set(myCards.filter((c) => !pendingSet.has(c.id)).map((c) => c.id));
     const validReceiverIds = partnerCardsQuery.isLoading
       ? null
       : new Set(partnerCards.map((c) => c.id));
     pruneInvalidIds(validSenderIds, validReceiverIds);
-  }, [myCards, pendingSet, partnerCards, partnerCardsQuery.isLoading, pruneInvalidIds]);
+  }, [myCards, myCardsLoading, pendingSet, partnerCards, partnerCardsQuery.isLoading, pruneInvalidIds]);
   const cardMap = useMemo(() => new Map(catalog.cards.map((c) => [c.id, c])), [catalog.cards]);
   const rarityMap = useMemo(() => new Map(catalog.rarities.map((r) => [r.id, r])), [catalog.rarities]);
   const finishMap = useMemo(() => new Map(catalog.finishes.map((f) => [f.id, f])), [catalog.finishes]);
@@ -236,12 +243,21 @@ export function TradeComposer({
 
   const validSenderIdsList = selectedSenderItems.map((i) => i.uc.id);
   const validReceiverIdsList = selectedReceiverItems.map((i) => i.uc.id);
+  const [confirmSetLossOpen, setConfirmSetLossOpen] = useState(false);
 
+  const activeSetsQuery = useActiveCardSets();
+  const brokenSets = useMemo(
+    () => getBrokenSetsIfRemoved(validSenderIdsList, myCards, activeSetsQuery.data ?? []),
+    [validSenderIdsList, myCards, activeSetsQuery.data],
+  );
+
+  const minTradeRatio = catalog.tradeMinValueRatio ?? GAME_CONFIG.FAIR_VALUE_MIN_RATIO;
   const fair = evaluateFairValue(
     senderValue,
     receiverValue,
     validSenderIdsList.length + (clampedSenderCoins > 0 ? 1 : 0),
     validReceiverIdsList.length + (clampedReceiverCoins > 0 ? 1 : 0),
+    minTradeRatio,
   );
   const canSend =
     partner.accepting_trades &&
@@ -337,7 +353,7 @@ export function TradeComposer({
       <div
         onMouseEnter={() => setDockHovered(true)}
         onMouseLeave={() => setDockHovered(false)}
-        className={`fixed bottom-[calc(60px+env(safe-area-inset-bottom))] left-0 right-0 z-30 border-t bg-[#101116]/95 px-3 py-2.5 backdrop-blur-md transition-all duration-200 md:bottom-0 sm:px-6 sm:py-3.5 ${
+        className={`mobile-trade-dock fixed bottom-[calc(60px+env(safe-area-inset-bottom))] left-0 right-0 z-30 border-t bg-[#101116]/95 px-3 py-2.5 backdrop-blur-md transition-all duration-200 md:bottom-0 sm:px-6 sm:py-3.5 ${
           isHoverExpanded
             ? "border-amber-400/35 shadow-[0_-18px_48px_rgba(0,0,0,0.75)]"
             : "border-white/10 shadow-[0_-10px_30px_rgba(0,0,0,0.5)]"
@@ -501,7 +517,10 @@ export function TradeComposer({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-2">
+            <SetLossWarningBox brokenSets={brokenSets} language={language} />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
             <span
               className={`rounded-full border px-3.5 py-1 text-[11px] font-bold ${
                 fair.valid
@@ -511,17 +530,27 @@ export function TradeComposer({
                     : "border-rose-500/40 bg-rose-500/15 text-rose-300"
               }`}
             >
-              {fair.reason === "ok"
-                ? t("trading.fairValueValid", { ratio: fair.minRatioPct })
-                : fair.reason === "need_both"
-                  ? t("trading.fairValueNeedBoth")
-                  : t("trading.fairValueInvalid")}
+              {fair.reason === "disabled"
+                ? language === "de"
+                  ? "Fair-Value-Regel deaktiviert"
+                  : "Fair value check disabled"
+                : fair.reason === "ok"
+                  ? t("trading.fairValueValid", { ratio: fair.minRatioPct })
+                  : fair.reason === "need_both"
+                    ? t("trading.fairValueNeedBoth")
+                    : language === "de"
+                      ? `Wertverhältnis unter ${Math.round(minTradeRatio * 100)}% (${fair.minRatioPct}%)`
+                      : `Fair value below ${Math.round(minTradeRatio * 100)}% minimum (${fair.minRatioPct}%)`}
             </span>
 
             <button
               type="button"
               disabled={!canSend}
-              onClick={() =>
+              onClick={() => {
+                if (brokenSets.length > 0) {
+                  setConfirmSetLossOpen(true);
+                  return;
+                }
                 onSubmit({
                   receiverId: partner.id,
                   senderCardIds: validSenderIdsList,
@@ -529,15 +558,62 @@ export function TradeComposer({
                   parentTradeId,
                   senderCoins: clampedSenderCoins,
                   receiverCoins: clampedReceiverCoins,
-                })
-              }
+                });
+              }}
               className="rounded-xl bg-gradient-to-r from-[#d9534f] via-[#df7a3a] to-[#d99b38] px-7 py-2 text-sm font-extrabold text-surface-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {parentTradeId ? t("trading.sendCounter") : t("trading.reviewAndSend")}
             </button>
           </div>
+          </div>
         </div>
       </div>
+
+      {confirmSetLossOpen &&
+        createPortal(
+          <div
+            onClick={() => setConfirmSetLossOpen(false)}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md space-y-4 rounded-2xl border border-rose-500/40 bg-[#15161d] p-5 shadow-2xl"
+            >
+              <h3 className="text-sm font-black text-white">
+                {language === "de" ? "Tausch senden & Set-Bonus verlieren?" : "Send trade & risk Card Sets?"}
+              </h3>
+              <SetLossWarningBox brokenSets={brokenSets} language={language} />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmSetLossOpen(false)}
+                  className="rounded-xl border border-white/10 bg-surface-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-surface-700"
+                >
+                  {language === "de" ? "Abbrechen" : "Cancel"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canSend}
+                  onClick={() => {
+                    setConfirmSetLossOpen(false);
+                    onSubmit({
+                      receiverId: partner.id,
+                      senderCardIds: validSenderIdsList,
+                      receiverCardIds: validReceiverIdsList,
+                      parentTradeId,
+                      senderCoins: clampedSenderCoins,
+                      receiverCoins: clampedReceiverCoins,
+                    });
+                  }}
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-45"
+                >
+                  {language === "de" ? "Trotzdem senden" : "Send anyway"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

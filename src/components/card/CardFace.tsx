@@ -22,6 +22,7 @@ export interface CardFaceProps {
   inPendingTrade?: boolean;
   isUndiscovered?: boolean;
   compact?: boolean;
+  mini?: boolean;
   alwaysShowFavorite?: boolean;
   onClick?: () => void;
   onSourceClick?: () => void;
@@ -41,6 +42,7 @@ export const CardFace = memo(function CardFace({
   inPendingTrade = false,
   isUndiscovered = false,
   compact = false,
+  mini = false,
   alwaysShowFavorite = false,
   onClick,
   onSourceClick,
@@ -65,9 +67,7 @@ export const CardFace = memo(function CardFace({
     <div
       ref={ref}
       onClick={onClick}
-      className={`group relative aspect-[5/7] w-full rounded-[16px] ${
-        compact ? "p-[5px]" : "p-[6px]"
-      } transition duration-200 ${
+      className={`group relative aspect-[5/7] w-full ${mini ? "rounded-[11px] p-[3px]" : compact ? "rounded-[16px] p-[5px]" : "rounded-[16px] p-[6px]"} transition duration-200 ${
         onClick ? "cursor-pointer hover:-translate-y-0.5" : ""
       } ${
         isUndiscovered
@@ -77,16 +77,16 @@ export const CardFace = memo(function CardFace({
       style={isUndiscovered ? undefined : border.style}
     >
       <div
-        className={`relative flex h-full flex-col overflow-hidden rounded-[10px] ${
+        className={`relative flex h-full flex-col overflow-hidden ${mini ? "rounded-[8px]" : "rounded-[10px]"} ${
           !isUndiscovered && border.isDivine
             ? "card-inner-divine"
             : !isUndiscovered && border.isSecret
               ? "card-inner-eclipse"
               : "bg-[#17181f]"
         } ${
-          compact ? "p-2.5" : "p-3"
+          mini ? "p-1.5" : compact ? "p-2.5" : "p-3"
         }`}
-        style={{ contain: "layout style", isolation: "isolate", clipPath: "inset(0 round 10px)" }}
+        style={{ contain: "layout style", isolation: "isolate", clipPath: mini ? "inset(0 round 8px)" : "inset(0 round 10px)" }}
       >
         {!isUndiscovered && border.innerFxClassName && (
           <div
@@ -228,31 +228,35 @@ export const CardFace = memo(function CardFace({
           />
         )}
 
-        <div className="relative z-20 mb-1.5 flex items-center justify-between gap-2">
+        <div className={`relative z-20 flex items-center justify-between ${mini ? "mb-1 gap-1" : "mb-1.5 gap-2"}`}>
           <span
             className={`font-mono font-black leading-none tracking-tight ${
-              compact ? "text-lg" : "text-xl"
+              mini ? "text-[11px]" : compact ? "text-lg" : "text-xl"
             } ${
               isUndiscovered
                 ? "text-slate-400"
-                : border.isDivine
-                  ? "text-amber-200 drop-shadow-[0_1px_6px_rgba(251,191,36,0.55)]"
-                  : hasIntenseFinish
-                    ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                    : "text-white"
+                : card.rank === 69
+                  ? "rank-69-number"
+                  : border.isDivine
+                    ? "text-amber-200 drop-shadow-[0_1px_6px_rgba(251,191,36,0.55)]"
+                    : hasIntenseFinish
+                      ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                      : "text-white"
             }`}
           >
             #{card.rank}
           </span>
           <span
-            className="truncate rounded px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shadow-sm"
+            className={`truncate rounded font-extrabold uppercase tracking-wider shadow-sm ${
+              mini ? "px-1 py-0.5 text-[7px] leading-none" : "px-2 py-0.5 text-[10px]"
+            }`}
             style={
               isUndiscovered
                 ? { backgroundColor: "#252730", color: "#8c92a4" }
                 : border.badgeStyle
             }
           >
-            {!isUndiscovered && border.isDivine ? `✦ ${rarityName} ✦` : rarityName}
+            {!isUndiscovered && border.isDivine ? (mini ? rarityName : `✦ ${rarityName} ✦`) : rarityName}
           </span>
         </div>
 
@@ -276,17 +280,21 @@ export const CardFace = memo(function CardFace({
             <div className="h-full w-full animate-pulse bg-surface-800" />
           )}
           {!isUndiscovered && badgeText && (
-            <span className="absolute bottom-1.5 left-1.5 inline-flex h-5 max-w-[calc(100%-12px)] items-center justify-center truncate whitespace-nowrap rounded-full bg-orange-500 px-2 font-mono text-[10px] font-black text-surface-950 shadow">
+            <span
+              className={`absolute inline-flex max-w-[calc(100%-8px)] items-center justify-center truncate whitespace-nowrap rounded-full bg-orange-500 font-mono font-black text-surface-950 shadow ${
+                mini ? "bottom-1 left-1 h-4 px-1.5 text-[8px]" : "bottom-1.5 left-1.5 h-5 px-2 text-[10px]"
+              }`}
+            >
               {badgeText}
             </span>
           )}
         </div>
 
-        <div className="relative z-20 mt-2.5 flex-1">
-          <div className="flex items-start justify-between gap-1.5">
+        <div className={`relative z-20 flex-1 ${mini ? "mt-1" : "mt-2.5"}`}>
+          <div className={`flex items-start justify-between ${mini ? "gap-1" : "gap-1.5"}`}>
             <h3
               className={`min-w-0 line-clamp-2 font-black leading-tight ${
-                compact ? "text-[15px]" : "text-base"
+                mini ? "text-[10px]" : compact ? "text-[15px]" : "text-base"
               } ${
                 isUndiscovered
                   ? "text-slate-400"
@@ -300,60 +308,66 @@ export const CardFace = memo(function CardFace({
             {!isUndiscovered && mintNumber !== null && mintNumber !== undefined && mintNumber > 0 && (
               <span
                 title={`Mint #${mintNumber}`}
-                className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-black leading-none ${getMintBadgeClass(mintNumber)}`}
+                className={`mt-0.5 shrink-0 rounded border font-mono font-black leading-none ${
+                  mini ? "px-1 py-0.5 text-[8px]" : "px-1.5 py-0.5 text-[10px]"
+                } ${getMintBadgeClass(mintNumber)}`}
               >
                 #{mintNumber}
               </span>
             )}
           </div>
-          <p
-            className={`mt-1 truncate text-[11px] ${
-              hasIntenseFinish
-                ? "text-white/85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]"
-                : "text-slate-400"
-            }`}
-          >
-            {t("card.source")}:{" "}
-            {onSourceClick && !isUndiscovered ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSourceClick();
-                }}
-                className={`${hasIntenseFinish ? "text-white" : "text-slate-200"} hover:text-amber-300 hover:underline`}
-              >
-                {card.source_label ?? "—"}
-              </button>
-            ) : (
-              <span className={isUndiscovered ? "text-slate-500" : hasIntenseFinish ? "text-white/95" : "text-slate-300"}>
-                {card.source_label ?? "—"}
-              </span>
-            )}
-          </p>
+          {!mini && (
+            <p
+              className={`mt-1 truncate text-[11px] ${
+                hasIntenseFinish
+                  ? "text-white/85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]"
+                  : "text-slate-400"
+              }`}
+            >
+              {t("card.source")}:{" "}
+              {onSourceClick && !isUndiscovered ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSourceClick();
+                  }}
+                  className={`${hasIntenseFinish ? "text-white" : "text-slate-200"} hover:text-amber-300 hover:underline`}
+                >
+                  {card.source_label ?? "—"}
+                </button>
+              ) : (
+                <span className={isUndiscovered ? "text-slate-500" : hasIntenseFinish ? "text-white/95" : "text-slate-300"}>
+                  {card.source_label ?? "—"}
+                </span>
+              )}
+            </p>
+          )}
         </div>
 
-        <div className="relative z-[35] mt-auto flex min-h-[28px] items-center justify-between gap-2 pt-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className={`relative z-[35] mt-auto flex items-center justify-between ${mini ? "min-h-[18px] gap-1 pt-1" : "min-h-[28px] gap-2 pt-2"}`}>
+          <div className={`flex min-w-0 items-center ${mini ? "gap-1" : "gap-1.5"}`}>
             {isBommelFinish && (
               <img
                 src={bommelCornerIconSrc}
                 alt="Bommel"
                 decoding="async"
                 draggable={false}
-                className={`${compact ? "h-7 w-7" : "h-9 w-9"} shrink-0 rounded-md object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] ${
+                className={`${mini ? "h-4 w-4" : compact ? "h-7 w-7" : "h-9 w-9"} shrink-0 rounded-md object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] ${
                   isUndiscovered ? "opacity-40 grayscale" : ""
                 }`}
               />
             )}
             {finish.tier_order >= 1 && finishFx.badgeLabel && (
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wider ${
+                className={`inline-flex items-center gap-1 rounded-full font-extrabold tracking-wider ${
+                  mini ? "px-1.5 py-0.5 text-[7px] leading-none" : "px-2 py-0.5 text-[10px]"
+                } ${
                   isUndiscovered ? "bg-white/15 text-slate-300" : finishFx.badgeClassName
                 }`}
               >
                 {!isBommelFinish && finish.badge_icon_url && (
-                  <img src={finish.badge_icon_url} alt="" decoding="async" className="h-3 w-3 object-contain" />
+                  <img src={finish.badge_icon_url} alt="" decoding="async" className={mini ? "h-2.5 w-2.5 object-contain" : "h-3 w-3 object-contain"} />
                 )}
                 {finishFx.badgeLabel}
               </span>
@@ -361,10 +375,12 @@ export const CardFace = memo(function CardFace({
           </div>
 
           {!isUndiscovered && (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className={`flex shrink-0 items-center ${mini ? "gap-1" : "gap-2"}`}>
               {deltaBadge && (
                 <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${
+                  className={`rounded font-mono font-extrabold ${
+                    mini ? "px-1 py-0.5 text-[8px]" : "px-1.5 py-0.5 text-[11px]"
+                  } ${
                     deltaBadge.tone === "positive"
                       ? "bg-emerald-950/90 text-emerald-300 ring-1 ring-emerald-500/40"
                       : "bg-rose-950/90 text-rose-300 ring-1 ring-rose-500/40"
@@ -376,10 +392,12 @@ export const CardFace = memo(function CardFace({
 
               {isTraded && (
                 <span
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-amber-500/35 bg-amber-500/15 text-amber-300"
+                  className={`inline-flex items-center justify-center rounded-md border border-amber-500/35 bg-amber-500/15 text-amber-300 ${
+                    mini ? "h-4 w-4" : "h-6 w-6"
+                  }`}
                   title="Traded"
                 >
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <ArrowLeftRight className={mini ? "h-2.5 w-2.5" : "h-3.5 w-3.5"} />
                 </span>
               )}
 
@@ -391,7 +409,9 @@ export const CardFace = memo(function CardFace({
                     onToggleFavorite();
                   }}
                   title={isFavorite ? t("collection.unpinFavorite") : t("collection.pinFavorite")}
-                  className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors ${
+                  className={`flex items-center justify-center rounded-full border transition-colors ${
+                    mini ? "h-5 w-5" : "h-7 w-7"
+                  } ${
                     isFavorite
                       ? "border-amber-400/80 bg-black/80 text-amber-400 opacity-100 shadow-sm"
                       : alwaysShowFavorite
@@ -399,12 +419,16 @@ export const CardFace = memo(function CardFace({
                         : "border-white/15 bg-black/55 text-slate-400 opacity-0 hover:border-amber-400/50 hover:text-amber-300 group-hover:opacity-100"
                   }`}
                 >
-                  <Star className={`h-3.5 w-3.5 ${isFavorite ? "fill-amber-400" : ""}`} />
+                  <Star className={`${mini ? "h-2.5 w-2.5" : "h-3.5 w-3.5"} ${isFavorite ? "fill-amber-400" : ""}`} />
                 </button>
               ) : (
                 isFavorite && (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full border border-amber-400/80 bg-black/80 shadow-sm">
-                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  <span
+                    className={`flex items-center justify-center rounded-full border border-amber-400/80 bg-black/80 shadow-sm ${
+                      mini ? "h-5 w-5" : "h-7 w-7"
+                    }`}
+                  >
+                    <Star className={`${mini ? "h-2.5 w-2.5" : "h-3.5 w-3.5"} fill-amber-400 text-amber-400`} />
                   </span>
                 )
               )}

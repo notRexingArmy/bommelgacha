@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { CardDetailModal } from "@/features/collection/CardDetailModal";
 import { OwnersModal } from "@/features/index/OwnersModal";
 import { useCatalog } from "@/hooks/useCatalog";
@@ -7,7 +8,8 @@ import { useCollectionData } from "@/hooks/useCollectionData";
 import { useHomeData } from "@/hooks/useHomeData";
 import { useInView } from "@/hooks/useInView";
 import { liveEventService } from "@/services/liveEventService";
-import type { CardRecord, ProfileRecord } from "@/types/domain";
+import { getSupabaseClient } from "@/services/supabaseClient";
+import type { CardRecord, ProfileRecord, RarePullEntry, UserCardRecord } from "@/types/domain";
 import { ActiveEventBanner } from "./ActiveEventBanner";
 import { CommunitySplitPanel } from "./CommunitySplitPanel";
 import { HomeCarousels } from "./HomeCarousels";
@@ -19,6 +21,7 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
   const queryClient = useQueryClient();
   const catalogQuery = useCatalog();
   const [detailCardId, setDetailCardId] = useState<string | null>(null);
+  const [inspectedPull, setInspectedPull] = useState<RarePullEntry | null>(null);
   const [ownersCard, setOwnersCard] = useState<CardRecord | null>(null);
   const [cardsNeeded, setCardsNeeded] = useState(() =>
     Boolean(queryClient.getQueryData(["user-cards", profile.id])),
@@ -79,13 +82,44 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
     }
   }, [packRegenMultiplier, packStatus]);
 
-  if (catalogQuery.isLoading || !catalogQuery.data) {
-    return <p className="p-6 text-sm text-slate-400">Loading catalog...</p>;
+  const inspectedPullCopiesQuery = useQuery({
+    queryKey: ["rare-pull-owner-card", inspectedPull?.user_id ?? "", inspectedPull?.card_id ?? ""],
+    queryFn: async () => {
+      if (!inspectedPull) return [] as UserCardRecord[];
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from("user_cards")
+        .select("*")
+        .eq("user_id", inspectedPull.user_id)
+        .eq("card_id", inspectedPull.card_id);
+      if (error) throw error;
+      return (data ?? []) as UserCardRecord[];
+    },
+    enabled: Boolean(inspectedPull && inspectedPull.user_id !== profile.id),
+    staleTime: 1000 * 30,
+  });
+
+  if (catalogQuery.error || catalogQuery.isLoading || !catalogQuery.data) {
+    return (
+      <PageLoadState
+        context="HOME_CATALOG"
+        error={catalogQuery.error}
+        onRetry={() => void catalogQuery.refetch()}
+      />
+    );
   }
 
   const catalog = catalogQuery.data;
   const classicPack = catalog.packTypes.find((p) => p.slug === "classic") ?? catalog.packTypes[0];
   const detailCard = detailCardId ? catalog.cards.find((c) => c.id === detailCardId) ?? null : null;
+  const inspectedPullCard = inspectedPull
+    ? catalog.cards.find((c) => c.id === inspectedPull.card_id) ?? null
+    : null;
+  const inspectedPullCopies = inspectedPull
+    ? inspectedPull.user_id === profile.id
+      ? (userCards.data ?? []).filter((uc) => uc.card_id === inspectedPull.card_id)
+      : (inspectedPullCopiesQuery.data ?? [])
+    : [];
 
   const handleOpen = (count: number) => {
     if (!classicPack) return;
@@ -102,6 +136,7 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
             status={packStatus.data}
             packRegenMultiplier={packRegenMultiplier}
             isOpening={openPacks.isPending}
+            isDebugMode={profile.role === "admin" && Boolean(profile.debug_mode_active)}
             onOpenOne={() => handleOpen(1)}
             onOpenAll={() => handleOpen(packStatus.data.packs_stored)}
             onTimerExpired={() => void packStatus.refetch()}
@@ -131,6 +166,10 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
           rarePulls={rarePulls.data ?? []}
           recentTrades={recentTrades.data ?? []}
           currentUserId={profile.id}
+          onInspectPull={(entry) => {
+            setDetailCardId(null);
+            setInspectedPull(entry);
+          }}
         />
       </div>
 
@@ -138,6 +177,13 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
         catalog={catalog}
         userCards={userCards.data ?? []}
         userId={profile.id}
+        packsRemaining={packStatus.data?.packs_stored ?? 0}
+        isOpeningNext={openPacks.isPending}
+        onOpenNextPack={() => handleOpen(1)}
+        onOpenAllRemaining={() => {
+          const count = packStatus.data?.packs_stored ?? 0;
+          if (count > 0) handleOpen(count);
+        }}
         onToggleFavorite={(userCardId, nextValue) =>
           toggleFavorite.mutateAsync({ userCardId, nextValue })
         }
@@ -151,8 +197,29 @@ export function HomePage({ profile }: { profile: ProfileRecord }) {
           pendingTradeSet={pendingTradeSet}
           isOwnCollection
           currentUserId={profile.id}
+          ownerUserId={profile.id}
           isMutating={toggleFavorite.isPending || dismantleCard.isPending}
           onClose={() => setDetailCardId(null)}
+          onToggleFavorite={(copy) =>
+            toggleFavorite.mutate({ userCardId: copy.id, nextValue: !copy.is_favorite })
+          }
+          onDismantle={(copy) => dismantleCard.mutate(copy.id)}
+          onOpenOwners={setOwnersCard}
+        />
+      )}
+
+      {inspectedPull && inspectedPullCard && (
+        <CardDetailModal
+          card={inspectedPullCard}
+          catalog={catalog}
+          copies={inspectedPullCopies}
+          pendingTradeSet={pendingTradeSet}
+          isOwnCollection={inspectedPull.user_id === profile.id}
+          currentUserId={profile.id}
+          ownerUserId={inspectedPull.user_id}
+          initialFinishId={inspectedPull.finish_id}
+          isMutating={toggleFavorite.isPending || dismantleCard.isPending}
+          onClose={() => setInspectedPull(null)}
           onToggleFavorite={(copy) =>
             toggleFavorite.mutate({ userCardId: copy.id, nextValue: !copy.is_favorite })
           }

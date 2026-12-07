@@ -6,7 +6,7 @@ export const tradeService = {
     const { data, error } = await getSupabaseClient()
       .from("profiles")
       .select(
-        "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, accepting_trades, trade_banned_until, is_permanently_banned, is_invisible, game_banned_until",
+        "id, username, avatar_url, role, name_color, name_gradient_to, name_glow, pinned_badge_family, bommel_coins, accepting_trades, trade_banned_until, is_permanently_banned, is_invisible, game_banned_until",
       )
       .eq("status", "approved")
       .eq("is_invisible", false)

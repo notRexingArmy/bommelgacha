@@ -56,7 +56,18 @@ CREATE TABLE IF NOT EXISTS public.user_cosmetics (
 );
 
 ALTER TABLE public.pack_types
-  ADD COLUMN IF NOT EXISTS daily_purchase_limit INTEGER NOT NULL DEFAULT 10;
+  ADD COLUMN IF NOT EXISTS daily_purchase_limit INTEGER NOT NULL DEFAULT 5,
+  ADD COLUMN IF NOT EXISTS purchase_cooldown_hours INTEGER NOT NULL DEFAULT 24 CHECK (purchase_cooldown_hours >= 1 AND purchase_cooldown_hours <= 168);
+
+ALTER TABLE public.pack_types
+  ALTER COLUMN daily_purchase_limit SET DEFAULT 5;
+
+ALTER TABLE public.system_config
+  ADD COLUMN IF NOT EXISTS max_extra_packs INTEGER NOT NULL DEFAULT 20;
+
+UPDATE public.pack_types
+SET daily_purchase_limit = 5
+WHERE slug = 'classic' AND daily_purchase_limit = 10;
 
 CREATE TABLE IF NOT EXISTS public.user_daily_pack_purchases (
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -65,6 +76,15 @@ CREATE TABLE IF NOT EXISTS public.user_daily_pack_purchases (
   quantity_bought INTEGER NOT NULL DEFAULT 0 CHECK (quantity_bought >= 0),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, pack_type_id, purchase_date)
+);
+
+CREATE TABLE IF NOT EXISTS public.user_pack_shop_windows (
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  pack_type_id UUID NOT NULL REFERENCES public.pack_types(id) ON DELETE CASCADE,
+  window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  quantity_bought INTEGER NOT NULL DEFAULT 0 CHECK (quantity_bought >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, pack_type_id)
 );
 
 CREATE OR REPLACE FUNCTION public.compute_lazy_packs(
@@ -157,6 +177,58 @@ BEGIN
 END;
 $$;
 
+CREATE TABLE IF NOT EXISTS public.card_sets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug TEXT NOT NULL UNIQUE,
+  name_de TEXT NOT NULL,
+  name_en TEXT NOT NULL,
+  description_de TEXT NOT NULL DEFAULT '',
+  description_en TEXT NOT NULL DEFAULT '',
+  rarity_id UUID REFERENCES public.rarities(id) ON DELETE SET NULL,
+  accent_color TEXT NOT NULL DEFAULT '#f59e0b',
+  card_ids UUID[] NOT NULL DEFAULT ARRAY[]::UUID[],
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.card_sets
+  ADD COLUMN IF NOT EXISTS rarity_id UUID REFERENCES public.rarities(id) ON DELETE SET NULL;
+
+ALTER TABLE public.user_stats
+  ADD COLUMN IF NOT EXISTS set_bonus_points NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS public.user_completed_sets (
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  set_id UUID NOT NULL REFERENCES public.card_sets(id) ON DELETE CASCADE,
+  bonus_points NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  completed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, set_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_completed_sets_set_time
+  ON public.user_completed_sets(set_id, completed_at ASC);
+
+ALTER TABLE public.card_sets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_completed_sets ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS card_sets_read ON public.card_sets;
+CREATE POLICY card_sets_read ON public.card_sets
+  FOR SELECT TO authenticated
+  USING ((public.is_approved_user() AND is_active = true) OR public.is_admin_user());
+
+DROP POLICY IF EXISTS card_sets_admin_write ON public.card_sets;
+CREATE POLICY card_sets_admin_write ON public.card_sets
+  FOR ALL TO authenticated
+  USING (public.is_admin_user())
+  WITH CHECK (public.is_admin_user());
+
+DROP POLICY IF EXISTS user_completed_sets_read ON public.user_completed_sets;
+CREATE POLICY user_completed_sets_read ON public.user_completed_sets
+  FOR SELECT TO authenticated
+  USING (public.is_approved_user());
+
 CREATE OR REPLACE FUNCTION public.recalculate_user_stats(p_user_id UUID)
 RETURNS VOID
 LANGUAGE plpgsql
@@ -165,10 +237,12 @@ SET search_path = public
 AS $$
 DECLARE
   v_total_points NUMERIC(14, 2);
+  v_set_bonus NUMERIC(14, 2) := 0;
   v_unique_cards INTEGER;
   v_total_cards INTEGER;
   v_finish_counts JSONB;
   v_packs_opened INTEGER;
+  v_owned_card_ids UUID[] := ARRAY[]::UUID[];
 BEGIN
   WITH ranked_copies AS (
     SELECT
@@ -189,7 +263,8 @@ BEGIN
     SELECT
       COALESCE(ROUND(SUM(raw_points / copy_n)), 0)::NUMERIC(14, 2) AS total_points,
       COUNT(DISTINCT card_id)::INTEGER AS unique_cards,
-      COUNT(*)::INTEGER AS total_cards
+      COUNT(*)::INTEGER AS total_cards,
+      COALESCE(array_agg(DISTINCT card_id), ARRAY[]::UUID[]) AS owned_card_ids
     FROM ranked_copies
   ),
   finishes AS (
@@ -200,9 +275,55 @@ BEGIN
       GROUP BY finish_slug
     ) s
   )
-  SELECT a.total_points, a.unique_cards, a.total_cards, f.finish_counts
-  INTO v_total_points, v_unique_cards, v_total_cards, v_finish_counts
+  SELECT a.total_points, a.unique_cards, a.total_cards, f.finish_counts, a.owned_card_ids
+  INTO v_total_points, v_unique_cards, v_total_cards, v_finish_counts, v_owned_card_ids
   FROM agg a, finishes f;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.card_sets cs
+    WHERE cs.is_active = true
+      AND COALESCE(array_length(cs.card_ids, 1), 0) > 0
+  ) THEN
+    DELETE FROM public.user_completed_sets ucs
+    WHERE ucs.user_id = p_user_id
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.card_sets cs
+        WHERE cs.id = ucs.set_id
+          AND cs.is_active = true
+          AND COALESCE(array_length(cs.card_ids, 1), 0) > 0
+          AND cs.card_ids <@ v_owned_card_ids
+      );
+
+    INSERT INTO public.user_completed_sets (user_id, set_id, bonus_points, completed_at)
+    SELECT
+      p_user_id,
+      cs.id,
+      COALESCE((
+        SELECT ROUND(SUM(COALESCE(c.custom_point_value, r.base_point_value)::NUMERIC) / 4.0, 2)
+        FROM public.cards c
+        JOIN public.rarities r ON r.id = c.rarity_id
+        WHERE c.id = ANY(cs.card_ids)
+      ), 0)::NUMERIC(14, 2),
+      now()
+    FROM public.card_sets cs
+    WHERE cs.is_active = true
+      AND COALESCE(array_length(cs.card_ids, 1), 0) > 0
+      AND cs.card_ids <@ v_owned_card_ids
+    ON CONFLICT (user_id, set_id) DO UPDATE SET
+      bonus_points = EXCLUDED.bonus_points;
+
+    SELECT COALESCE(SUM(ucs.bonus_points), 0)::NUMERIC(14, 2)
+    INTO v_set_bonus
+    FROM public.user_completed_sets ucs
+    WHERE ucs.user_id = p_user_id;
+  ELSE
+    DELETE FROM public.user_completed_sets WHERE user_id = p_user_id;
+    v_set_bonus := 0;
+  END IF;
+
+  v_total_points := COALESCE(v_total_points, 0) + COALESCE(v_set_bonus, 0);
 
   SELECT COALESCE(SUM(pack_count), 0)::INTEGER
   INTO v_packs_opened
@@ -210,13 +331,14 @@ BEGIN
   WHERE user_id = p_user_id;
 
   INSERT INTO public.user_stats (
-    user_id, total_points, unique_cards, total_cards, finish_counts, packs_opened, updated_at
+    user_id, total_points, set_bonus_points, unique_cards, total_cards, finish_counts, packs_opened, updated_at
   )
   VALUES (
-    p_user_id, v_total_points, v_unique_cards, v_total_cards, v_finish_counts, v_packs_opened, now()
+    p_user_id, v_total_points, v_set_bonus, v_unique_cards, v_total_cards, v_finish_counts, v_packs_opened, now()
   )
   ON CONFLICT (user_id) DO UPDATE SET
     total_points = EXCLUDED.total_points,
+    set_bonus_points = EXCLUDED.set_bonus_points,
     unique_cards = EXCLUDED.unique_cards,
     total_cards = EXCLUDED.total_cards,
     finish_counts = EXCLUDED.finish_counts,
@@ -760,10 +882,13 @@ DECLARE
   v_existing JSONB;
   v_lazy RECORD;
   v_qty INTEGER := GREATEST(1, COALESCE(p_quantity, 1));
-  v_today DATE := (now() AT TIME ZONE 'Europe/Berlin')::DATE;
-  v_resets_at TIMESTAMPTZ := (((now() AT TIME ZONE 'Europe/Berlin')::DATE + 1)::TIMESTAMP AT TIME ZONE 'Europe/Berlin');
+  v_now TIMESTAMPTZ := now();
   v_daily_limit INTEGER;
+  v_cooldown_hours INTEGER;
+  v_window_row public.user_pack_shop_windows%ROWTYPE;
+  v_window_start TIMESTAMPTZ;
   v_bought_today INTEGER := 0;
+  v_unlimited_coins BOOLEAN := false;
   v_total_cost INTEGER;
   v_new_packs INTEGER;
   v_new_regen_at TIMESTAMPTZ;
@@ -800,59 +925,71 @@ BEGIN
     RAISE EXCEPTION 'Invalid pack type';
   END IF;
 
-  v_daily_limit := GREATEST(1, COALESCE(v_pack_type.daily_purchase_limit, 10));
+  v_unlimited_coins := (
+    v_profile.role = 'admin'
+    AND COALESCE(v_profile.debug_mode_active, false)
+    AND COALESCE(v_profile.debug_unlimited_coins, false)
+  );
+  v_daily_limit := GREATEST(1, COALESCE(v_pack_type.daily_purchase_limit, 5));
+  v_cooldown_hours := GREATEST(1, LEAST(168, COALESCE(v_pack_type.purchase_cooldown_hours, 24)));
 
   IF v_qty > v_cfg.pack_cap THEN
     RAISE EXCEPTION 'Quantity exceeds pack storage cap';
   END IF;
 
-  SELECT COALESCE(quantity_bought, 0) INTO v_bought_today
-  FROM public.user_daily_pack_purchases
-  WHERE user_id = v_uid AND pack_type_id = p_pack_type_id AND purchase_date = v_today
+  SELECT * INTO v_window_row
+  FROM public.user_pack_shop_windows
+  WHERE user_id = v_uid AND pack_type_id = p_pack_type_id
   FOR UPDATE;
-  IF NOT FOUND THEN
+
+  IF FOUND AND (v_window_row.window_started_at + make_interval(hours => v_cooldown_hours)) > v_now THEN
+    v_bought_today := v_window_row.quantity_bought;
+    v_window_start := v_window_row.window_started_at;
+  ELSE
     v_bought_today := 0;
+    v_window_start := v_now;
   END IF;
 
   IF v_bought_today + v_qty > v_daily_limit THEN
-    RAISE EXCEPTION 'Daily pack purchase limit reached (% / % today)', v_bought_today, v_daily_limit;
+    RAISE EXCEPTION 'Pack purchase limit reached (% / % per %h)', v_bought_today, v_daily_limit, v_cooldown_hours;
   END IF;
 
   SELECT * INTO v_lazy
   FROM public.compute_lazy_packs(
-    v_profile.packs_stored, v_profile.last_pack_regen_at, now(), v_cfg.pack_cap, v_cfg.pack_regen_seconds
+    v_profile.packs_stored, v_profile.last_pack_regen_at, v_now, v_cfg.pack_cap, v_cfg.pack_regen_seconds
   );
 
-  IF v_lazy.packs_stored + v_qty > v_cfg.pack_cap THEN
+  IF v_lazy.packs_stored + v_qty > (v_cfg.pack_cap + COALESCE(v_cfg.max_extra_packs, 20)) THEN
     RAISE EXCEPTION 'Not enough pack storage space';
   END IF;
 
   v_total_cost := v_pack_type.coin_price * v_qty;
-  IF v_profile.bommel_coins < v_total_cost THEN
+  IF NOT v_unlimited_coins AND v_profile.bommel_coins < v_total_cost THEN
     RAISE EXCEPTION 'Not enough BommelCoin';
   END IF;
 
   v_new_packs := v_lazy.packs_stored + v_qty;
-  v_new_regen_at := CASE WHEN v_new_packs >= v_cfg.pack_cap THEN now() ELSE v_lazy.last_pack_regen_at END;
+  v_new_regen_at := CASE WHEN v_new_packs >= v_cfg.pack_cap THEN v_now ELSE v_lazy.last_pack_regen_at END;
 
   UPDATE public.profiles
-  SET bommel_coins = bommel_coins - v_total_cost,
+  SET bommel_coins = CASE WHEN v_unlimited_coins THEN bommel_coins ELSE bommel_coins - v_total_cost END,
       packs_stored = v_new_packs,
       last_pack_regen_at = v_new_regen_at,
-      updated_at = now()
+      updated_at = v_now
   WHERE id = v_uid
   RETURNING bommel_coins INTO v_new_balance;
 
-  INSERT INTO public.user_daily_pack_purchases (user_id, pack_type_id, purchase_date, quantity_bought, updated_at)
-  VALUES (v_uid, p_pack_type_id, v_today, v_qty, now())
-  ON CONFLICT (user_id, pack_type_id, purchase_date)
+  INSERT INTO public.user_pack_shop_windows (user_id, pack_type_id, window_started_at, quantity_bought, updated_at)
+  VALUES (v_uid, p_pack_type_id, v_window_start, v_bought_today + v_qty, v_now)
+  ON CONFLICT (user_id, pack_type_id)
   DO UPDATE SET
-    quantity_bought = public.user_daily_pack_purchases.quantity_bought + EXCLUDED.quantity_bought,
-    updated_at = now();
+    window_started_at = EXCLUDED.window_started_at,
+    quantity_bought = EXCLUDED.quantity_bought,
+    updated_at = v_now;
 
   SELECT * INTO v_after
   FROM public.compute_lazy_packs(
-    v_new_packs, v_new_regen_at, now(), v_cfg.pack_cap, v_cfg.pack_regen_seconds
+    v_new_packs, v_new_regen_at, v_now, v_cfg.pack_cap, v_cfg.pack_regen_seconds
   );
 
   v_response := jsonb_build_object(
@@ -864,7 +1001,8 @@ BEGIN
     'daily_bought', v_bought_today + v_qty,
     'daily_limit', v_daily_limit,
     'daily_remaining', GREATEST(0, v_daily_limit - (v_bought_today + v_qty)),
-    'resets_at', v_resets_at
+    'cooldown_hours', v_cooldown_hours,
+    'resets_at', v_window_start + make_interval(hours => v_cooldown_hours)
   );
 
   INSERT INTO public.idempotency_keys (key, user_id, rpc_name, response)
@@ -882,8 +1020,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := (SELECT auth.uid());
-  v_today DATE := (now() AT TIME ZONE 'Europe/Berlin')::DATE;
-  v_resets_at TIMESTAMPTZ := (((now() AT TIME ZONE 'Europe/Berlin')::DATE + 1)::TIMESTAMP AT TIME ZONE 'Europe/Berlin');
+  v_now TIMESTAMPTZ := now();
 BEGIN
   IF v_uid IS NULL OR NOT public.is_approved_user() THEN
     RAISE EXCEPTION 'Unauthorized';
@@ -894,18 +1031,37 @@ BEGIN
       SELECT jsonb_agg(
         jsonb_build_object(
           'pack_type_id', pt.id,
-          'bought_today', COALESCE(dp.quantity_bought, 0),
-          'daily_limit', GREATEST(1, COALESCE(pt.daily_purchase_limit, 10)),
-          'remaining_today', GREATEST(0, GREATEST(1, COALESCE(pt.daily_purchase_limit, 10)) - COALESCE(dp.quantity_bought, 0)),
-          'resets_at', v_resets_at
+          'bought_today', CASE
+            WHEN w.window_started_at IS NOT NULL
+                 AND (w.window_started_at + make_interval(hours => GREATEST(1, LEAST(168, COALESCE(pt.purchase_cooldown_hours, 24))))) > v_now
+            THEN w.quantity_bought
+            ELSE 0
+          END,
+          'daily_limit', GREATEST(1, COALESCE(pt.daily_purchase_limit, 5)),
+          'remaining_today', GREATEST(
+            0,
+            GREATEST(1, COALESCE(pt.daily_purchase_limit, 5)) - CASE
+              WHEN w.window_started_at IS NOT NULL
+                   AND (w.window_started_at + make_interval(hours => GREATEST(1, LEAST(168, COALESCE(pt.purchase_cooldown_hours, 24))))) > v_now
+              THEN w.quantity_bought
+              ELSE 0
+            END
+          ),
+          'cooldown_hours', GREATEST(1, LEAST(168, COALESCE(pt.purchase_cooldown_hours, 24))),
+          'resets_at', CASE
+            WHEN w.window_started_at IS NOT NULL
+                 AND (w.window_started_at + make_interval(hours => GREATEST(1, LEAST(168, COALESCE(pt.purchase_cooldown_hours, 24))))) > v_now
+                 AND w.quantity_bought > 0
+            THEN w.window_started_at + make_interval(hours => GREATEST(1, LEAST(168, COALESCE(pt.purchase_cooldown_hours, 24))))
+            ELSE NULL
+          END
         )
         ORDER BY pt.created_at ASC
       )
       FROM public.pack_types pt
-      LEFT JOIN public.user_daily_pack_purchases dp
-        ON dp.pack_type_id = pt.id
-       AND dp.user_id = v_uid
-       AND dp.purchase_date = v_today
+      LEFT JOIN public.user_pack_shop_windows w
+        ON w.pack_type_id = pt.id
+       AND w.user_id = v_uid
       WHERE pt.is_active = true
     ),
     '[]'::jsonb
@@ -928,6 +1084,7 @@ DECLARE
   v_cfg public.system_config%ROWTYPE;
   v_item public.shop_items%ROWTYPE;
   v_existing JSONB;
+  v_unlimited_coins BOOLEAN := false;
   v_new_balance INTEGER;
   v_response JSONB;
 BEGIN
@@ -974,12 +1131,18 @@ BEGIN
     RAISE EXCEPTION 'You already own this cosmetic';
   END IF;
 
-  IF v_profile.bommel_coins < v_item.coin_price THEN
+  v_unlimited_coins := (
+    v_profile.role = 'admin'
+    AND COALESCE(v_profile.debug_mode_active, false)
+    AND COALESCE(v_profile.debug_unlimited_coins, false)
+  );
+
+  IF NOT v_unlimited_coins AND v_profile.bommel_coins < v_item.coin_price THEN
     RAISE EXCEPTION 'Not enough BommelCoin';
   END IF;
 
   UPDATE public.profiles
-  SET bommel_coins = bommel_coins - v_item.coin_price,
+  SET bommel_coins = CASE WHEN v_unlimited_coins THEN bommel_coins ELSE bommel_coins - v_item.coin_price END,
       updated_at = now()
   WHERE id = v_uid
   RETURNING bommel_coins INTO v_new_balance;
@@ -1027,6 +1190,16 @@ BEGIN
   IF NOT COALESCE(v_cfg.shop_enabled, false)
      AND NOT (v_profile.role = 'admin' AND COALESCE(v_profile.debug_mode_active, false)) THEN
     RAISE EXCEPTION 'Shop is not enabled yet';
+  END IF;
+
+  IF v_profile.role = 'admin'
+     AND COALESCE(v_profile.debug_mode_active, false)
+     AND COALESCE(v_profile.debug_unlock_all_shop, false) THEN
+    IF EXISTS (SELECT 1 FROM public.shop_items WHERE id = p_shop_item_id AND is_active = true AND category <> 'title') THEN
+      INSERT INTO public.user_cosmetics (user_id, shop_item_id, is_equipped)
+      VALUES (v_uid, p_shop_item_id, false)
+      ON CONFLICT (user_id, shop_item_id) DO NOTHING;
+    END IF;
   END IF;
 
   SELECT si.category INTO v_category
@@ -1100,6 +1273,8 @@ BEGIN
     RETURN v_existing;
   END IF;
 
+  PERFORM public.enforce_rpc_rate_limit('redeem_code', 5, v_uid);
+
   SELECT * INTO v_code_row FROM public.redeem_codes WHERE upper(code) = upper(trim(p_code)) FOR UPDATE;
   IF NOT FOUND OR NOT v_code_row.is_active THEN
     RAISE EXCEPTION 'Invalid or inactive code';
@@ -1120,7 +1295,7 @@ BEGIN
     v_profile.packs_stored, v_profile.last_pack_regen_at, now(), v_cfg.pack_cap, v_cfg.pack_regen_seconds
   );
 
-  v_new_packs := LEAST(v_cfg.pack_cap, v_lazy.packs_stored + v_code_row.reward_packs);
+  v_new_packs := LEAST(v_cfg.pack_cap + COALESCE(v_cfg.max_extra_packs, 20), v_lazy.packs_stored + v_code_row.reward_packs);
 
   UPDATE public.profiles
   SET bommel_coins = bommel_coins + v_code_row.reward_coins,
@@ -1188,7 +1363,7 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized';
   END IF;
 
-  SELECT * INTO v_profile FROM public.profiles WHERE id = v_uid FOR UPDATE;
+  SELECT * INTO v_profile FROM public.profiles WHERE id = v_uid;
   IF NOT FOUND OR v_profile.status <> 'approved' OR v_profile.is_permanently_banned THEN
     RAISE EXCEPTION 'Account not permitted';
   END IF;
@@ -1196,6 +1371,21 @@ BEGIN
     RAISE EXCEPTION 'Account is currently banned';
   END IF;
 
+  IF v_profile.last_login_claim_date = v_today THEN
+    v_cycle_day := ((GREATEST(1, v_profile.login_streak) - 1) % 7) + 1;
+    RETURN jsonb_build_object(
+      'claimed_now', false,
+      'streak', v_profile.login_streak,
+      'longest_streak', v_profile.longest_login_streak,
+      'cycle_day', v_cycle_day,
+      'reward_coins', 0,
+      'reward_packs', 0,
+      'last_claim_date', v_profile.last_login_claim_date,
+      'next_reset_at', v_next_reset
+    );
+  END IF;
+
+  SELECT * INTO v_profile FROM public.profiles WHERE id = v_uid FOR UPDATE;
   IF v_profile.last_login_claim_date = v_today THEN
     v_cycle_day := ((GREATEST(1, v_profile.login_streak) - 1) % 7) + 1;
     RETURN jsonb_build_object(
@@ -1232,7 +1422,7 @@ BEGIN
       longest_login_streak = v_longest,
       last_login_claim_date = v_today,
       bommel_coins = bommel_coins + v_reward_coins,
-      packs_stored = v_lazy.packs_stored + v_reward_packs,
+      packs_stored = LEAST(v_cfg.pack_cap + COALESCE(v_cfg.max_extra_packs, 20), v_lazy.packs_stored + v_reward_packs),
       last_pack_regen_at = CASE WHEN (v_lazy.packs_stored + v_reward_packs) >= v_cfg.pack_cap THEN now() ELSE v_lazy.last_pack_regen_at END,
       updated_at = now()
   WHERE id = v_uid;
@@ -1258,6 +1448,7 @@ ALTER TABLE public.code_redemptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.shop_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_cosmetics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_daily_pack_purchases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_pack_shop_windows ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS pack_history_read_own_or_admin ON public.pack_history;
 CREATE POLICY pack_history_read_own_or_admin ON public.pack_history
@@ -1292,7 +1483,76 @@ CREATE POLICY user_daily_pack_purchases_read_own ON public.user_daily_pack_purch
   FOR SELECT TO authenticated
   USING (user_id = (SELECT auth.uid()) OR public.is_admin_user());
 
+DROP POLICY IF EXISTS user_pack_shop_windows_read_own ON public.user_pack_shop_windows;
+CREATE POLICY user_pack_shop_windows_read_own ON public.user_pack_shop_windows
+  FOR SELECT TO authenticated
+  USING (user_id = (SELECT auth.uid()) OR public.is_admin_user());
+
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.redeem_codes; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.shop_items; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_cosmetics; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.user_daily_pack_purchases; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+UPDATE public.user_cosmetics uc
+SET is_equipped = false
+FROM public.shop_items si
+WHERE uc.shop_item_id = si.id
+  AND si.category = 'title';
+
+UPDATE public.shop_items
+SET is_active = false
+WHERE category = 'title';
+
+INSERT INTO public.shop_items (slug, name_de, name_en, category, coin_price, asset_config, is_active) VALUES
+  ('pack_obsidian_gold', 'Obsidian Gold', 'Obsidian Gold', 'pack_wrapper', 350, '{"gradient":"linear-gradient(180deg, #272014 0%, #16130d 55%, #0d0b08 100%)","border":"#f59e0b","accent":"#fbbf24","label":"OBSIDIAN EDITION"}'::jsonb, true),
+  ('pack_neon_cyber', 'Neon Cyber', 'Neon Cyber', 'pack_wrapper', 450, '{"gradient":"linear-gradient(180deg, #1b1035 0%, #0d1d33 55%, #080d1a 100%)","border":"#22d3ee","accent":"#e879f9","label":"CYBER SERIES"}'::jsonb, true),
+  ('pack_crimson_royal', 'Königliches Karmin', 'Crimson Royal', 'pack_wrapper', 500, '{"gradient":"linear-gradient(180deg, #3b0d17 0%, #240910 55%, #120508 100%)","border":"#fb7185","accent":"#fda4af","label":"ROYAL SERIES"}'::jsonb, true),
+  ('pack_emerald_vault', 'Smaragd-Tresor', 'Emerald Vault', 'pack_wrapper', 400, '{"gradient":"linear-gradient(180deg, #063b29 0%, #05261c 55%, #031510 100%)","border":"#10b981","accent":"#6ee7b7","label":"EMERALD VAULT"}'::jsonb, true),
+  ('pack_frost_glacier', 'Gletscher-Frost', 'Frost Glacier', 'pack_wrapper', 420, '{"gradient":"linear-gradient(180deg, #0c2d48 0%, #0a1f36 55%, #061221 100%)","border":"#38bdf8","accent":"#bae6fd","label":"FROST GLACIER"}'::jsonb, true),
+  ('pack_void_eclipse', 'Schatten-Finsternis', 'Void Eclipse', 'pack_wrapper', 550, '{"gradient":"linear-gradient(180deg, #24103a 0%, #130824 55%, #080312 100%)","border":"#a855f7","accent":"#d8b4fe","label":"VOID ECLIPSE"}'::jsonb, true),
+  ('pack_solar_inferno', 'Solar-Inferno', 'Solar Inferno', 'pack_wrapper', 520, '{"gradient":"linear-gradient(180deg, #431407 0%, #2b0c05 55%, #160603 100%)","border":"#f97316","accent":"#fde047","label":"SOLAR INFERNO"}'::jsonb, true),
+  ('pack_sakura_velvet', 'Sakura-Samt', 'Sakura Velvet', 'pack_wrapper', 450, '{"gradient":"linear-gradient(180deg, #3b102c 0%, #240a1d 55%, #140511 100%)","border":"#f472b6","accent":"#fbcfe8","label":"SAKURA VELVET"}'::jsonb, true),
+  ('pack_holo_prism', 'Prisma-Folie', 'Prism Foil', 'pack_wrapper', 650, '{"gradient":"linear-gradient(180deg, #163042 0%, #2c1638 50%, #0d2b24 100%)","border":"#a5f3fc","accent":"#f0abfc","label":"PRISM FOIL"}'::jsonb, true),
+  ('back_starlight', 'Sternenlicht-Samt', 'Starlight Velvet', 'card_back', 300, '{"gradient":"linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #0f172a 100%)","border":"#818cf8","accent":"#c7d2fe","emblem":"✦"}'::jsonb, true),
+  ('back_golden_crest', 'Goldenes Wappen', 'Golden Crest', 'card_back', 400, '{"gradient":"linear-gradient(135deg, #422006 0%, #713f12 50%, #1c1917 100%)","border":"#facc15","accent":"#fef08a","emblem":"♛"}'::jsonb, true),
+  ('back_glitch_matrix', 'Glitch-Matrix', 'Glitch Matrix', 'card_back', 550, '{"gradient":"linear-gradient(135deg, #1f0a24 0%, #0a1f2e 50%, #0b0c11 100%)","border":"#ff0055","accent":"#00f0ff","emblem":"◈"}'::jsonb, true),
+  ('back_emerald_rune', 'Smaragd-Rune', 'Emerald Rune', 'card_back', 350, '{"gradient":"linear-gradient(135deg, #064e3b 0%, #065f46 50%, #052e16 100%)","border":"#10b981","accent":"#6ee7b7","emblem":"❖"}'::jsonb, true),
+  ('back_crimson_sigil', 'Karmin-Siegel', 'Crimson Sigil', 'card_back', 420, '{"gradient":"linear-gradient(135deg, #450a0a 0%, #7f1d1d 50%, #1f0505 100%)","border":"#f43f5e","accent":"#fda4af","emblem":"♦"}'::jsonb, true),
+  ('back_frost_shard', 'Eissplitter', 'Frost Shard', 'card_back', 380, '{"gradient":"linear-gradient(135deg, #0c4a6e 0%, #0369a1 50%, #082f49 100%)","border":"#38bdf8","accent":"#e0f2fe","emblem":"❄"}'::jsonb, true),
+  ('back_void_eclipse', 'Finsternis-Siegel', 'Void Eclipse', 'card_back', 550, '{"gradient":"linear-gradient(135deg, #2e1065 0%, #1e1b4b 50%, #090517 100%)","border":"#a855f7","accent":"#e9d5ff","emblem":"☾"}'::jsonb, true),
+  ('back_solar_flare', 'Sonnensturm', 'Solar Flare', 'card_back', 480, '{"gradient":"linear-gradient(135deg, #431407 0%, #9a3412 50%, #1c0a03 100%)","border":"#fb923c","accent":"#fef08a","emblem":"☀"}'::jsonb, true),
+  ('back_sakura_crest', 'Sakura-Wappen', 'Sakura Crest', 'card_back', 400, '{"gradient":"linear-gradient(135deg, #500724 0%, #831843 50%, #1f0614 100%)","border":"#f472b6","accent":"#fbcfe8","emblem":"✿"}'::jsonb, true),
+  ('frame_solar_ring', 'Sonnenring', 'Solar Ring', 'profile_frame', 400, '{"ringClass":"cosmetic-frame-solar","previewColor":"#f59e0b"}'::jsonb, true),
+  ('frame_aurora_halo', 'Aurora-Halo', 'Aurora Halo', 'profile_frame', 650, '{"ringClass":"cosmetic-frame-aurora","previewColor":"#22d3ee"}'::jsonb, true),
+  ('frame_glitch_pulse', 'Glitch-Rahmen', 'Glitch Frame', 'profile_frame', 750, '{"ringClass":"cosmetic-frame-glitch","previewColor":"#00f5ff"}'::jsonb, true),
+  ('frame_inferno_ring', 'Inferno-Ring', 'Inferno Ring', 'profile_frame', 550, '{"ringClass":"cosmetic-frame-inferno","previewColor":"#f97316"}'::jsonb, true),
+  ('frame_frost_crystal', 'Frost-Kristall', 'Frost Crystal', 'profile_frame', 500, '{"ringClass":"cosmetic-frame-frost","previewColor":"#38bdf8"}'::jsonb, true),
+  ('frame_emerald_matrix', 'Smaragd-Impuls', 'Emerald Pulse', 'profile_frame', 450, '{"ringClass":"cosmetic-frame-emerald","previewColor":"#10b981"}'::jsonb, true),
+  ('frame_void_eclipse', 'Finsternis-Ring', 'Void Eclipse', 'profile_frame', 800, '{"ringClass":"cosmetic-frame-eclipse","previewColor":"#a855f7"}'::jsonb, true),
+  ('frame_prism_spectrum', 'Prisma-Spektrum', 'Prism Spectrum', 'profile_frame', 850, '{"ringClass":"cosmetic-frame-prism","previewColor":"#ec4899"}'::jsonb, true),
+  ('frame_sakura_bloom', 'Sakura-Blüte', 'Sakura Bloom', 'profile_frame', 500, '{"ringClass":"cosmetic-frame-sakura","previewColor":"#f472b6"}'::jsonb, true),
+  ('name_rainbow_flow', 'Prismatischer Fluss (Animiert)', 'Prismatic Flow (Animated)', 'name_style', 600, '{"className":"cosmetic-name-rainbow","previewGradient":"linear-gradient(90deg,#f43f5e,#f59e0b,#10b981,#38bdf8,#a855f7)"}'::jsonb, true),
+  ('name_molten_gold', 'Flüssiges Gold (Animiert)', 'Molten Gold (Animated)', 'name_style', 500, '{"className":"cosmetic-name-gold","previewGradient":"linear-gradient(90deg,#fde047,#f59e0b,#fffbeb,#d97706)"}'::jsonb, true),
+  ('name_electric_cyan', 'Cyber-Impuls (Animiert)', 'Cyber Pulse (Animated)', 'name_style', 500, '{"className":"cosmetic-name-cyber","previewGradient":"linear-gradient(90deg,#22d3ee,#818cf8,#f472b6,#22d3ee)"}'::jsonb, true),
+  ('name_glitch_rgb', 'RGB-Glitch (Animiert)', 'RGB Glitch (Animated)', 'name_style', 750, '{"className":"cosmetic-name-glitch","previewGradient":"linear-gradient(90deg,#ff0055,#e2e8f0,#00f0ff)"}'::jsonb, true),
+  ('name_inferno_ember', 'Inferno-Flamme (Animiert)', 'Inferno Flame (Animated)', 'name_style', 650, '{"className":"cosmetic-name-fire","previewGradient":"linear-gradient(90deg,#fef08a,#f97316,#dc2626,#fbbf24)"}'::jsonb, true),
+  ('name_holo_prism', 'Holo-Prisma (Animiert)', 'Holo Prism (Animated)', 'name_style', 700, '{"className":"cosmetic-name-holo","previewGradient":"linear-gradient(90deg,#a5f3fc,#f0abfc,#fde68a,#6ee7b7)"}'::jsonb, true),
+  ('sound_chiptune', 'Retro 8-Bit Soundpaket', 'Retro 8-Bit Sound Pack', 'sound_pack', 350, '{"soundTheme":"chiptune","accent":"#34d399"}'::jsonb, true),
+  ('sound_crystal', 'Kristall-Harfe Soundpaket', 'Crystal Harp Sound Pack', 'sound_pack', 450, '{"soundTheme":"crystal","accent":"#38bdf8"}'::jsonb, true),
+  ('sound_synthwave', 'Synthwave Soundpaket', 'Synthwave Sound Pack', 'sound_pack', 500, '{"soundTheme":"synthwave","accent":"#e879f9"}'::jsonb, true),
+  ('sound_arcade', 'Arcade-Coin Soundpaket', 'Arcade Coin Sound Pack', 'sound_pack', 400, '{"soundTheme":"arcade","accent":"#facc15"}'::jsonb, true),
+  ('sound_orchestral', 'Orchester-Fanfare Soundpaket', 'Orchestral Fanfare Sound Pack', 'sound_pack', 550, '{"soundTheme":"orchestral","accent":"#fb923c"}'::jsonb, true),
+  ('sound_lofi', 'Lo-Fi Chill Soundpaket', 'Lo-Fi Chill Sound Pack', 'sound_pack', 450, '{"soundTheme":"lofi","accent":"#a78bfa"}'::jsonb, true),
+  ('sound_cyberpunk', 'Cyberpunk-Neon Soundpaket', 'Cyberpunk Neon Sound Pack', 'sound_pack', 550, '{"soundTheme":"cyberpunk","accent":"#00f5ff"}'::jsonb, true),
+  ('sound_zen', 'Zen-Glocken Soundpaket', 'Zen Chimes Sound Pack', 'sound_pack', 480, '{"soundTheme":"zen","accent":"#6ee7b7"}'::jsonb, true)
+ON CONFLICT (slug) DO UPDATE SET
+  name_de = EXCLUDED.name_de,
+  name_en = EXCLUDED.name_en,
+  category = EXCLUDED.category,
+  coin_price = EXCLUDED.coin_price,
+  asset_config = EXCLUDED.asset_config,
+  is_active = true;
+
+UPDATE public.system_config
+SET shop_enabled = true
+WHERE id = 1 AND COALESCE(shop_enabled, false) = false;

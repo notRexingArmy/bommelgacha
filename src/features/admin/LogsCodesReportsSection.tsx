@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bug, XCircle } from "lucide-react";
+import { Bug, Lightbulb, XCircle } from "lucide-react";
 import { adminService } from "@/services/adminService";
 import { useToastStore } from "@/stores/toastStore";
-import type { BugReportRecord } from "@/types/domain";
+import type { BugReportRecord, FeatureRequestRecord } from "@/types/domain";
 import { BugReportDetailModal, type EnrichedBugReport } from "./BugReportDetailModal";
 import { formatGermanCet } from "./cetDateUtils";
 import { RedeemCodesCard } from "./RedeemCodesCard";
@@ -16,15 +16,27 @@ function bugBadgeClass(status: BugReportRecord["status"]): string {
   return "border-amber-400/45 bg-amber-500/15 text-amber-200";
 }
 
+function featureBadgeClass(status: FeatureRequestRecord["status"]): string {
+  if (status === "done") return "border-emerald-400/45 bg-emerald-500/15 text-emerald-200";
+  if (status === "in_progress") return "border-sky-400/45 bg-sky-500/15 text-sky-200";
+  if (status === "planned") return "border-violet-400/45 bg-violet-500/15 text-violet-200";
+  if (status === "declined") return "border-rose-400/45 bg-rose-500/15 text-rose-200";
+  return "border-amber-400/45 bg-amber-500/15 text-amber-200";
+}
+
 export function LogsCodesReportsSection() {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
 
   const auditLogs = useQuery({ queryKey: ["admin-audit-logs"], queryFn: () => adminService.listAuditLogs() });
   const bugs = useQuery({ queryKey: ["admin-bug-reports"], queryFn: () => adminService.listAllBugReports() });
+  const features = useQuery({ queryKey: ["admin-feature-requests"], queryFn: () => adminService.listAllFeatureRequests() });
   const users = useQuery({ queryKey: ["admin-users"], queryFn: () => adminService.listAllUsers() });
 
   const [bugTab, setBugTab] = useState<"active" | "history">("active");
+  const [featureTab, setFeatureTab] = useState<"active" | "history">("active");
+  const [featureDraftNotes, setFeatureDraftNotes] = useState<Record<string, string>>({});
+  const [featureDraftStatus, setFeatureDraftStatus] = useState<Record<string, FeatureRequestRecord["status"]>>({});
   const [activeBug, setActiveBug] = useState<EnrichedBugReport | null>(null);
 
   const triageBug = useMutation({
@@ -37,6 +49,17 @@ export function LogsCodesReportsSection() {
       void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
     },
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to update bug report", "error"),
+  });
+
+  const triageFeature = useMutation({
+    mutationFn: (vars: { id: string; status: FeatureRequestRecord["status"]; note: string | null }) =>
+      adminService.updateFeatureRequest(vars.id, vars.status, vars.note),
+    onSuccess: () => {
+      pushToast("Feature request updated", "success");
+      void queryClient.invalidateQueries({ queryKey: ["admin-feature-requests"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to update feature request", "error"),
   });
 
   const banReporterMutation = useMutation({
@@ -95,6 +118,24 @@ export function LogsCodesReportsSection() {
   );
 
   const visibleBugs = bugTab === "active" ? activeBugs : nonActiveBugs;
+
+  const activeFeatures = useMemo(
+    () =>
+      (features.data ?? []).filter(
+        (f) => f.status === "open" || f.status === "planned" || f.status === "in_progress",
+      ),
+    [features.data],
+  );
+
+  const pastFeatures = useMemo(
+    () =>
+      (features.data ?? [])
+        .filter((f) => f.status === "done" || f.status === "declined")
+        .slice(0, 25),
+    [features.data],
+  );
+
+  const visibleFeatures = featureTab === "active" ? activeFeatures : pastFeatures;
 
   return (
     <div className="grid grid-cols-1 gap-5 text-xs lg:grid-cols-2">
@@ -202,6 +243,127 @@ export function LogsCodesReportsSection() {
                         Inspect
                       </button>
                     </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 lg:col-span-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Lightbulb className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-extrabold text-white">Feature Suggestions</h3>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFeatureTab("active")}
+              className={`rounded-lg border px-3 py-1.5 font-bold transition ${
+                featureTab === "active"
+                  ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                  : "border-white/10 bg-surface-950 text-slate-400 hover:text-white"
+              }`}
+            >
+              Active ({activeFeatures.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFeatureTab("history")}
+              className={`rounded-lg border px-3 py-1.5 font-bold transition ${
+                featureTab === "history"
+                  ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
+                  : "border-white/10 bg-surface-950 text-slate-400 hover:text-white"
+              }`}
+            >
+              Done / Declined ({pastFeatures.length})
+            </button>
+          </div>
+        </div>
+
+        {visibleFeatures.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-white/10 bg-surface-950/40 py-8 text-center text-slate-500">
+            {featureTab === "active" ? "No active feature suggestions." : "No past feature suggestions."}
+          </p>
+        ) : (
+          <div className="bommel-scroll grid max-h-96 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2">
+            {visibleFeatures.map((item) => {
+              const statusVal = featureDraftStatus[item.id] ?? item.status;
+              const noteVal = featureDraftNotes[item.id] ?? (item.admin_note ?? "");
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-white/[0.07] bg-surface-950/75 p-3.5"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <span className="inline-block rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] uppercase text-slate-300">
+                          {item.category}
+                        </span>
+                        <p className="font-bold text-white">{item.title}</p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${featureBadgeClass(item.status)}`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300">
+                      {item.description}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      <strong className="text-slate-200">{userMap.get(item.user_id)?.username ?? "Player"}</strong> ·{" "}
+                      {formatGermanCet(item.created_at)} CET
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2">
+                    <select
+                      value={statusVal}
+                      onChange={(e) =>
+                        setFeatureDraftStatus((prev) => ({
+                          ...prev,
+                          [item.id]: e.target.value as FeatureRequestRecord["status"],
+                        }))
+                      }
+                      className="rounded-lg border border-white/10 bg-surface-900 px-2 py-1 text-[11px] text-slate-200"
+                    >
+                      <option value="open">open</option>
+                      <option value="planned">planned</option>
+                      <option value="in_progress">in_progress</option>
+                      <option value="done">done</option>
+                      <option value="declined">declined</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={noteVal}
+                      onChange={(e) =>
+                        setFeatureDraftNotes((prev) => ({
+                          ...prev,
+                          [item.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Admin note..."
+                      className="min-w-[120px] flex-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={triageFeature.isPending}
+                      onClick={() =>
+                        triageFeature.mutate({
+                          id: item.id,
+                          status: statusVal,
+                          note: noteVal.trim() || null,
+                        })
+                      }
+                      className="rounded-lg bg-amber-500 px-2.5 py-1 font-extrabold text-surface-950 hover:bg-amber-400 disabled:opacity-45"
+                    >
+                      Save
+                    </button>
                   </div>
                 </div>
               );

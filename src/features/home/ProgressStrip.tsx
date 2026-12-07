@@ -50,6 +50,10 @@ export function ProgressStrip({
   const language = useUiStore((s) => s.language);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
   const [selectedFinishId, setSelectedFinishId] = useState<string | null>(null);
+  const [showWithoutSets, setShowWithoutSets] = useState(false);
+
+  const setBonus = Math.max(0, Number(stats.set_bonus_points ?? 0));
+  const pointsWithoutSets = Math.max(0, Number(stats.total_points) - setBonus);
 
   const visibleTotal = catalog.cards.filter((c) => !c.is_hidden).length || 1;
   const uniquePct = Math.min(100, (stats.unique_cards / visibleTotal) * 100);
@@ -164,12 +168,40 @@ export function ProgressStrip({
         }`}
       >
         {showPoints && (
-          <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.07] px-4 py-3.5">
-            <p className="font-mono text-2xl font-black text-amber-300">
-              {Math.round(stats.total_points).toLocaleString()}
+          <button
+            type="button"
+            onClick={() => setShowWithoutSets((v) => !v)}
+            title={
+              language === "de"
+                ? "Klicken, um zwischen Punkten mit und ohne Karten-Sets zu wechseln"
+                : "Click to toggle points with vs. without Card Sets"
+            }
+            className={`rounded-xl border px-4 py-3.5 text-left transition ${
+              showWithoutSets
+                ? "border-sky-400/40 bg-sky-500/[0.09] hover:border-sky-300/60"
+                : "border-amber-400/25 bg-amber-500/[0.07] hover:border-amber-300/50"
+            }`}
+          >
+            <p className={`font-mono text-2xl font-black ${showWithoutSets ? "text-sky-300" : "text-amber-300"}`}>
+              {Math.round(showWithoutSets ? pointsWithoutSets : stats.total_points).toLocaleString()}
             </p>
-            <p className="mt-1 text-xs text-slate-400">{t("profile.totalPoints")}</p>
-          </div>
+            <div className="mt-1 space-y-1 text-xs text-slate-400">
+              <p className="font-medium leading-tight">
+                {showWithoutSets
+                  ? language === "de"
+                    ? "Gesamtpunkte (ohne Sets)"
+                    : "Total Points (without Sets)"
+                  : language === "de"
+                    ? "Gesamtpunkte (mit Sets)"
+                    : "Total Points (with Sets)"}
+              </p>
+              {!showWithoutSets && setBonus > 0 && (
+                <p className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                  +{Math.round(setBonus)} {language === "de" ? "Punkte durch Sets" : "Points from Sets"}
+                </p>
+              )}
+            </div>
+          </button>
         )}
 
         <button

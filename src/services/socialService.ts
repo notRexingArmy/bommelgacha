@@ -1,4 +1,4 @@
-import type { BugReportRecord, FriendEntry, ProfileRecord } from "@/types/domain";
+import type { BugReportRecord, FeatureRequestRecord, FriendEntry, ProfileRecord } from "@/types/domain";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const socialService = {
@@ -17,7 +17,7 @@ export const socialService = {
     const { data: profilesRaw, error: pErr } = await supabase
       .from("profiles")
       .select(
-        "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, accepting_trades, trade_banned_until, is_permanently_banned, game_banned_until, is_invisible, last_seen_at",
+        "id, username, avatar_url, role, name_color, name_gradient_to, name_glow, pinned_badge_family, accepting_trades, trade_banned_until, is_permanently_banned, game_banned_until, is_invisible, last_seen_at",
       )
       .in("id", otherIds);
     if (pErr) throw pErr;
@@ -66,6 +66,31 @@ export const socialService = {
   async submitBugReport(userId: string, title: string, description: string): Promise<void> {
     const { error } = await getSupabaseClient().from("bug_reports").insert({
       user_id: userId,
+      title: title.trim(),
+      description: description.trim(),
+    });
+    if (error) throw error;
+  },
+
+  async listMyFeatureRequests(userId: string): Promise<FeatureRequestRecord[]> {
+    const { data, error } = await getSupabaseClient()
+      .from("feature_requests")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return data;
+  },
+
+  async submitFeatureRequest(
+    userId: string,
+    category: string,
+    title: string,
+    description: string,
+  ): Promise<void> {
+    const { error } = await getSupabaseClient().from("feature_requests").insert({
+      user_id: userId,
+      category,
       title: title.trim(),
       description: description.trim(),
     });

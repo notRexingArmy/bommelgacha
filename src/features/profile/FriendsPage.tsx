@@ -2,8 +2,10 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { useSocialData } from "@/hooks/useSocialData";
 import { useTradeData } from "@/hooks/useTradeData";
+import { shopService } from "@/services/shopService";
 import { tradeService } from "@/services/tradeService";
 import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
@@ -40,6 +42,14 @@ export function FriendsPage({
   const list = friends.data ?? [];
   const accepted = list.filter((f) => f.status === "accepted");
   const pending = list.filter((f) => f.status === "pending");
+  const friendUserIds = useMemo(() => list.map((f) => f.other_profile.id).sort(), [list]);
+  const socialCosmeticsQuery = useQuery({
+    queryKey: ["equipped-social-cosmetics", friendUserIds.join(",")],
+    queryFn: () => shopService.fetchEquippedSocialCosmetics(friendUserIds),
+    enabled: friendUserIds.length > 0,
+    staleTime: 60_000,
+  });
+  const socialCosmeticsMap = socialCosmeticsQuery.data ?? {};
   const linkedIds = useMemo(() => new Set(list.map((f) => f.other_profile.id)), [list]);
 
   const addablePlayers = useMemo(
@@ -71,6 +81,16 @@ export function FriendsPage({
   };
 
   const selfTradeBanned = isTradeBanned(currentProfile);
+
+  if (friends.error || (friends.isLoading && !friends.data)) {
+    return (
+      <PageLoadState
+        context="FRIENDS_LOAD"
+        error={friends.error}
+        onRetry={() => void friends.refetch()}
+      />
+    );
+  }
 
   return (
     <div className="w-full space-y-5 px-6 py-5">
@@ -124,56 +144,68 @@ export function FriendsPage({
       {pending.length > 0 && (
         <section className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-surface-900 p-5">
           <h2 className="text-sm font-bold text-white">{t("friends.pendingRequests")}</h2>
-          {pending.map((f) => (
-            <div
-              key={f.friendship_id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-surface-950/60 px-4 py-3 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() => openProfile(f.other_profile.id)}
-                className="flex items-center gap-3 text-left"
+          {pending.map((f) => {
+            const cos = socialCosmeticsMap[f.other_profile.id];
+            return (
+              <div
+                key={f.friendship_id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-surface-950/60 px-4 py-3 text-xs"
               >
-                {f.other_profile.avatar_url ? (
-                  <img src={f.other_profile.avatar_url} alt="" className="h-9 w-9 rounded-lg object-cover" />
-                ) : (
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-800 font-bold text-white">
-                    {f.other_profile.username.slice(0, 2).toUpperCase()}
+                <button
+                  type="button"
+                  onClick={() => openProfile(f.other_profile.id)}
+                  className="flex items-center gap-3 text-left"
+                >
+                  {f.other_profile.avatar_url ? (
+                    <img
+                      src={f.other_profile.avatar_url}
+                      alt=""
+                      className={`h-9 w-9 rounded-lg object-cover ring-1 ring-white/10 ${cos?.frameClass ?? ""}`}
+                    />
+                  ) : (
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-lg bg-surface-800 font-bold text-white ring-1 ring-white/10 ${cos?.frameClass ?? ""}`}
+                    >
+                      {f.other_profile.username.slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                  <EquippedBadgeIcon
+                    badgeKey={f.other_profile.pinned_badge_family}
+                    userId={f.other_profile.id}
+                    size={20}
+                    stopPropagation
+                  />
+                  <span
+                    className={`font-bold hover:underline ${cos?.nameClass ?? ""}`}
+                    style={cos?.nameClass ? undefined : getUsernameStyle(f.other_profile)}
+                  >
+                    {f.other_profile.username}
                   </span>
-                )}
-                <EquippedBadgeIcon
-                  badgeKey={f.other_profile.pinned_badge_family}
-                  userId={f.other_profile.id}
-                  size={20}
-                  stopPropagation
-                />
-                <span className="font-bold hover:underline" style={getUsernameStyle(f.other_profile)}>
-                  {f.other_profile.username}
-                </span>
-              </button>
+                </button>
 
-              {f.direction === "incoming" ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => respondFriend.mutate({ id: f.friendship_id, status: "accepted" })}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500"
-                  >
-                    <Check className="h-3.5 w-3.5" /> {t("friends.accept")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => respondFriend.mutate({ id: f.friendship_id, status: "declined" })}
-                    className="rounded-lg border border-white/10 bg-surface-800 px-3 py-1.5 text-slate-300 hover:bg-surface-700"
-                  >
-                    {t("friends.decline")}
-                  </button>
-                </div>
-              ) : (
-                <span className="text-slate-400">{t("friends.sentPending")}</span>
-              )}
-            </div>
-          ))}
+                {f.direction === "incoming" ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => respondFriend.mutate({ id: f.friendship_id, status: "accepted" })}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500"
+                    >
+                      <Check className="h-3.5 w-3.5" /> {t("friends.accept")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => respondFriend.mutate({ id: f.friendship_id, status: "declined" })}
+                      className="rounded-lg border border-white/10 bg-surface-800 px-3 py-1.5 text-slate-300 hover:bg-surface-700"
+                    >
+                      {t("friends.decline")}
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-slate-400">{t("friends.sentPending")}</span>
+                )}
+              </div>
+            );
+          })}
         </section>
       )}
 
@@ -190,6 +222,7 @@ export function FriendsPage({
               const canTrade =
                 f.other_profile.accepting_trades && !selfTradeBanned && !isTradeBanned(f.other_profile);
               const match = matchByUserId.get(f.other_profile.id);
+              const cos = socialCosmeticsMap[f.other_profile.id];
               return (
                 <div
                   key={f.friendship_id}
@@ -205,9 +238,15 @@ export function FriendsPage({
                     className="flex flex-wrap items-center gap-3 text-left"
                   >
                     {f.other_profile.avatar_url ? (
-                      <img src={f.other_profile.avatar_url} alt="" className="h-9 w-9 rounded-lg object-cover ring-1 ring-white/10" />
+                      <img
+                        src={f.other_profile.avatar_url}
+                        alt=""
+                        className={`h-9 w-9 rounded-lg object-cover ring-1 ring-white/10 ${cos?.frameClass ?? ""}`}
+                      />
                     ) : (
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-800 font-bold text-white ring-1 ring-white/10">
+                      <span
+                        className={`flex h-9 w-9 items-center justify-center rounded-lg bg-surface-800 font-bold text-white ring-1 ring-white/10 ${cos?.frameClass ?? ""}`}
+                      >
                         {f.other_profile.username.slice(0, 2).toUpperCase()}
                       </span>
                     )}
@@ -217,7 +256,10 @@ export function FriendsPage({
                       size={20}
                       stopPropagation
                     />
-                    <span className="text-sm font-bold hover:underline" style={getUsernameStyle(f.other_profile)}>
+                    <span
+                      className={`text-sm font-bold hover:underline ${cos?.nameClass ?? ""}`}
+                      style={cos?.nameClass ? undefined : getUsernameStyle(f.other_profile)}
+                    >
                       {f.other_profile.username}
                     </span>
                     {match?.is_mutual ? (

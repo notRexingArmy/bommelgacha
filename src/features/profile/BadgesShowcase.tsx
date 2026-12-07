@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { BADGE_FAMILIES, pickBadgeText, type BadgeFamilyDef } from "@/config/badges";
+import { getAllBadgeFamilies, pickBadgeText, type BadgeFamilyDef } from "@/config/badges";
+import { useCatalog } from "@/hooks/useCatalog";
 import { badgeService } from "@/services/badgeService";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -27,19 +28,28 @@ export function BadgesShowcase({
   const pushToast = useToastStore((s) => s.push);
   const sectionRef = useRef<HTMLElement | null>(null);
   const [selectedFamily, setSelectedFamily] = useState<BadgeFamilyDef | null>(null);
+  const catalogQuery = useCatalog();
 
-  const equippedResolved = useMemo(() => resolveEquippedBadge(pinnedFamily), [pinnedFamily]);
+  const allFamilies = useMemo(
+    () => getAllBadgeFamilies(catalogQuery.data?.customBadges),
+    [catalogQuery.data?.customBadges],
+  );
+
+  const equippedResolved = useMemo(
+    () => resolveEquippedBadge(pinnedFamily, catalogQuery.data?.customBadges),
+    [pinnedFamily, catalogQuery.data?.customBadges],
+  );
   const equippedFamilyId = equippedResolved?.family.id ?? null;
 
   useEffect(() => {
     if (!viewingProfileBadgeFamily) return;
-    const found = BADGE_FAMILIES.find((f) => f.id === viewingProfileBadgeFamily);
+    const found = allFamilies.find((f) => f.id === viewingProfileBadgeFamily);
     if (found) {
       setSelectedFamily(found);
       sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
     clearProfileBadgeFocus();
-  }, [viewingProfileBadgeFamily, clearProfileBadgeFocus]);
+  }, [viewingProfileBadgeFamily, clearProfileBadgeFocus, allFamilies]);
 
   const userBadgesQuery = useQuery({
     queryKey: ["user-badges", profileId],
@@ -91,7 +101,7 @@ export function BadgesShowcase({
   );
 
   const orderedFamilies = useMemo(() => {
-    return [...BADGE_FAMILIES].sort((a, b) => {
+    return [...allFamilies].sort((a, b) => {
       const aEquipped = equippedFamilyId === a.id ? 1 : 0;
       const bEquipped = equippedFamilyId === b.id ? 1 : 0;
       if (aEquipped !== bEquipped) return bEquipped - aEquipped;
@@ -100,7 +110,7 @@ export function BadgesShowcase({
       if (aEarned !== bEarned) return bEarned - aEarned;
       return 0;
     });
-  }, [equippedFamilyId, earnedMap]);
+  }, [allFamilies, equippedFamilyId, earnedMap]);
 
   const progress = progressQuery.data ?? null;
 
@@ -109,7 +119,7 @@ export function BadgesShowcase({
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-extrabold tracking-wide text-amber-300">{t("profile.badges")}</h2>
         <span className="font-mono text-[11px] text-slate-400">
-          {earnedMap.size} / {BADGE_FAMILIES.reduce((sum, f) => sum + f.tiers.length, 0)}
+          {earnedMap.size} / {allFamilies.reduce((sum, f) => sum + f.tiers.length, 0)}
         </span>
       </div>
 

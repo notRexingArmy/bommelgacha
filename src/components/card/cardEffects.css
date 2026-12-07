@@ -160,22 +160,18 @@
 }
 
 @keyframes holo-sweep-seamless {
-  0% { transform: rotate(20deg) translate3d(-180px, 0, 0); }
-  100% { transform: rotate(20deg) translate3d(180px, 0, 0); }
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(360px, 0, 0); }
 }
 
 @keyframes glitch-sweep-seamless {
-  0% { transform: rotate(-18deg) translate3d(-180px, 0, 0); }
-  100% { transform: rotate(-18deg) translate3d(180px, 0, 0); }
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(360px, 0, 0); }
 }
 
 @keyframes glitch-flash {
-  0%, 84%, 100% { opacity: 0.45; }
-  87% { opacity: 0.88; }
-  90% { opacity: 0.68; }
-  93% { opacity: 0.94; }
-  96% { opacity: 0.56; }
-  98% { opacity: 0.82; }
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.84; }
 }
 
 .bg-border-eclipse {
@@ -414,17 +410,28 @@
 .finish-holo-overlay::before {
   content: "";
   position: absolute;
-  inset: -140%;
-  background: repeating-linear-gradient(
-    90deg,
-    rgba(34, 197, 94, 0.9) 0px,
-    rgba(6, 182, 212, 0.9) 60px,
-    rgba(147, 51, 234, 0.92) 120px,
-    rgba(225, 29, 72, 0.88) 180px,
-    rgba(234, 179, 8, 0.86) 240px,
-    rgba(101, 163, 13, 0.88) 300px,
-    rgba(34, 197, 94, 0.9) 360px
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: -360px;
+  background-image: linear-gradient(
+    135deg,
+    rgba(34, 197, 94, 0.9) 0%,
+    rgba(6, 182, 212, 0.9) 8.333%,
+    rgba(147, 51, 234, 0.92) 16.666%,
+    rgba(225, 29, 72, 0.88) 25%,
+    rgba(234, 179, 8, 0.86) 33.333%,
+    rgba(101, 163, 13, 0.88) 41.666%,
+    rgba(34, 197, 94, 0.9) 50%,
+    rgba(6, 182, 212, 0.9) 58.333%,
+    rgba(147, 51, 234, 0.92) 66.666%,
+    rgba(225, 29, 72, 0.88) 75%,
+    rgba(234, 179, 8, 0.86) 83.333%,
+    rgba(101, 163, 13, 0.88) 91.666%,
+    rgba(34, 197, 94, 0.9) 100%
   );
+  background-size: 360px 360px;
+  background-repeat: repeat;
   will-change: transform;
   animation: holo-sweep-seamless 5.5s linear infinite;
 }
@@ -440,17 +447,28 @@
 .finish-holo-top-sheen::before {
   content: "";
   position: absolute;
-  inset: -140%;
-  background: repeating-linear-gradient(
-    90deg,
-    rgba(34, 197, 94, 0.16) 0px,
-    rgba(56, 189, 248, 0.28) 60px,
-    rgba(232, 121, 249, 0.36) 120px,
-    rgba(255, 255, 255, 0.3) 180px,
-    rgba(250, 204, 21, 0.26) 240px,
-    rgba(52, 211, 153, 0.22) 300px,
-    rgba(34, 197, 94, 0.16) 360px
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: -360px;
+  background-image: linear-gradient(
+    135deg,
+    rgba(34, 197, 94, 0.16) 0%,
+    rgba(56, 189, 248, 0.28) 8.333%,
+    rgba(232, 121, 249, 0.36) 16.666%,
+    rgba(255, 255, 255, 0.3) 25%,
+    rgba(250, 204, 21, 0.26) 33.333%,
+    rgba(52, 211, 153, 0.22) 41.666%,
+    rgba(34, 197, 94, 0.16) 50%,
+    rgba(56, 189, 248, 0.28) 58.333%,
+    rgba(232, 121, 249, 0.36) 66.666%,
+    rgba(255, 255, 255, 0.3) 75%,
+    rgba(250, 204, 21, 0.26) 83.333%,
+    rgba(52, 211, 153, 0.22) 91.666%,
+    rgba(34, 197, 94, 0.16) 100%
   );
+  background-size: 360px 360px;
+  background-repeat: repeat;
   will-change: transform;
   animation: holo-sweep-seamless 5.5s linear infinite;
 }
@@ -468,15 +486,24 @@
 .finish-glitch-overlay::before {
   content: "";
   position: absolute;
-  inset: -140%;
-  background: repeating-linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--glitch-primary) 86%, transparent) 0px,
-    rgba(139, 92, 246, 0.72) 90px,
-    color-mix(in srgb, var(--glitch-secondary) 84%, transparent) 180px,
-    rgba(15, 23, 42, 0.48) 270px,
-    color-mix(in srgb, var(--glitch-primary) 86%, transparent) 360px
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: -360px;
+  background-image: linear-gradient(
+    45deg,
+    color-mix(in srgb, var(--glitch-primary, #ff0055) 86%, transparent) 0%,
+    rgba(139, 92, 246, 0.78) 12.5%,
+    color-mix(in srgb, var(--glitch-secondary, #00f0ff) 84%, transparent) 25%,
+    rgba(109, 40, 217, 0.78) 37.5%,
+    color-mix(in srgb, var(--glitch-primary, #ff0055) 86%, transparent) 50%,
+    rgba(139, 92, 246, 0.78) 62.5%,
+    color-mix(in srgb, var(--glitch-secondary, #00f0ff) 84%, transparent) 75%,
+    rgba(109, 40, 217, 0.78) 87.5%,
+    color-mix(in srgb, var(--glitch-primary, #ff0055) 86%, transparent) 100%
   );
+  background-size: 360px 360px;
+  background-repeat: repeat;
   will-change: transform;
   animation: glitch-sweep-seamless 4.2s linear infinite;
 }
@@ -497,23 +524,32 @@
 .finish-glitch-top-sheen {
   overflow: hidden;
   border-radius: inherit;
+  clip-path: inset(0 round 10px);
   mix-blend-mode: screen;
-  animation: glitch-flash 2.2s steps(2) infinite;
+  animation: glitch-flash 3.2s ease-in-out infinite;
 }
 
 .finish-glitch-top-sheen::before {
   content: "";
   position: absolute;
-  inset: -140%;
-  background: repeating-linear-gradient(
-    90deg,
-    transparent 0px,
-    color-mix(in srgb, var(--glitch-primary) 42%, transparent) 85px,
-    rgba(255, 255, 255, 0.08) 130px,
-    color-mix(in srgb, var(--glitch-secondary) 44%, transparent) 175px,
-    transparent 260px,
-    transparent 360px
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: -360px;
+  background-image: linear-gradient(
+    45deg,
+    rgba(0, 0, 0, 0) 0%,
+    color-mix(in srgb, var(--glitch-primary, #ff0055) 42%, transparent) 12.5%,
+    rgba(255, 255, 255, 0.16) 22%,
+    color-mix(in srgb, var(--glitch-secondary, #00f0ff) 44%, transparent) 32%,
+    rgba(0, 0, 0, 0) 50%,
+    color-mix(in srgb, var(--glitch-primary, #ff0055) 42%, transparent) 62.5%,
+    rgba(255, 255, 255, 0.16) 72%,
+    color-mix(in srgb, var(--glitch-secondary, #00f0ff) 44%, transparent) 82%,
+    rgba(0, 0, 0, 0) 100%
   );
+  background-size: 360px 360px;
+  background-repeat: repeat;
   will-change: transform;
   animation: glitch-sweep-seamless 4.2s linear infinite;
 }
@@ -537,4 +573,21 @@
 .animations-paused *::after {
   animation-play-state: paused !important;
   will-change: auto !important;
+}
+
+@keyframes rank-69-shimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.rank-69-number {
+  display: inline-block;
+  background-image: linear-gradient(90deg, #ff3e9d, #fb7185, #fbbf24, #f472b6, #ff3e9d);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.75));
+  animation: rank-69-shimmer 2.6s linear infinite;
 }

@@ -8,7 +8,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-5 right-5 z-[120] flex w-full max-w-sm flex-col gap-2">
+    <div className="mobile-toast-container pointer-events-none fixed bottom-5 right-5 z-[120] flex w-auto max-w-sm flex-col gap-2 md:w-full">
       {toasts.map((toast) => {
         const toneStyle =
           toast.tone === "error"

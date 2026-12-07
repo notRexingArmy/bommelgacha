@@ -10,6 +10,7 @@ import {
   Flame,
   Gift,
   Hash,
+  Layers,
   RotateCcw,
   Search,
   Shield,
@@ -18,7 +19,7 @@ import {
   User,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { BADGE_FAMILIES, pickBadgeText } from "@/config/badges";
+import { getAllBadgeFamilies, pickBadgeText } from "@/config/badges";
 import { getActiveProfileBans } from "@/features/profile/banUtils";
 import { adminService } from "@/services/adminService";
 import { badgeService } from "@/services/badgeService";
@@ -26,8 +27,9 @@ import { usePresenceStore } from "@/stores/presenceStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot } from "@/types/domain";
+import { UserInventoryTab } from "./UserInventoryTab";
 
-type ModSubTab = "economy" | "bans" | "badges";
+type ModSubTab = "economy" | "inventory" | "bans" | "badges";
 
 function computeLivePackTimer(
   packsStored: number,
@@ -538,6 +540,7 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
               {(
                 [
                   { id: "economy", label: isDe ? "Coins, Packs & Karten" : "Economy & Cards", icon: Gift },
+                  { id: "inventory", label: isDe ? "Inventar" : "Inventory", icon: Layers },
                   {
                     id: "bans",
                     label: isDe ? "Sperren" : "Bans",
@@ -745,6 +748,18 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
               </div>
             )}
 
+            {subTab === "inventory" && (
+              <UserInventoryTab
+                catalog={catalog}
+                targetUserId={selected.id}
+                targetUsername={selected.username}
+                isPending={moderate.isPending}
+                onModerate={(action, payload, successMessage) =>
+                  moderate.mutate({ action, payload, successMessage })
+                }
+              />
+            )}
+
             {subTab === "bans" && (
               <div className="space-y-4 rounded-2xl border border-white/10 bg-surface-950 p-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
@@ -946,12 +961,13 @@ export function UserModerationSection({ catalog }: { catalog: CatalogSnapshot })
                     {t("admin.userBadgesHeading", { name: selected.username })}
                   </p>
                   <span className="font-mono text-[11px] text-slate-400">
-                    {selectedBadgeSet.size} / {BADGE_FAMILIES.reduce((s, f) => s + f.tiers.length, 0)}
+                    {selectedBadgeSet.size} /{" "}
+                    {getAllBadgeFamilies(catalog.customBadges).reduce((s, f) => s + f.tiers.length, 0)}
                   </span>
                 </div>
 
                 <div className="bommel-scroll max-h-96 space-y-2.5 overflow-y-auto pr-1">
-                  {BADGE_FAMILIES.map((family) => (
+                  {getAllBadgeFamilies(catalog.customBadges).map((family) => (
                     <div
                       key={family.id}
                       className="rounded-lg border border-white/[0.06] bg-surface-900/70 p-2.5"

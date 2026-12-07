@@ -23,13 +23,11 @@ export function getUsernameStyle(cfg: NameVisualConfig): CSSProperties {
       WebkitBackgroundClip: "text",
       backgroundClip: "text",
       color: "transparent",
-      filter: cfg.name_glow ? `drop-shadow(0 0 8px ${base}99)` : undefined,
     };
   }
 
   return {
     color: base,
-    textShadow: cfg.name_glow ? `0 0 10px ${base}bb, 0 0 22px ${base}66` : undefined,
   };
 }
 

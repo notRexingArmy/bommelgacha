@@ -14,10 +14,10 @@ const USER_CARD_COLS =
   "id, card_id, finish_id, mint_number, rank_when_obtained, original_owner_id, origin, is_traded, is_favorite, is_locked, obtained_at";
 
 const LEADERBOARD_PROFILE_COLS =
-  "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, game_banned_until, leaderboard_banned_until, updated_at";
+  "id, username, avatar_url, role, name_color, name_gradient_to, name_glow, pinned_badge_family, game_banned_until, leaderboard_banned_until, updated_at";
 
 const OWNER_PROFILE_COLS =
-  "id, username, avatar_url, role, name_color, name_color_secondary, name_color_mode, pinned_badge_family, is_invisible, accepting_trades, trade_banned_until, is_permanently_banned, last_seen_at";
+  "id, username, avatar_url, role, name_color, name_gradient_to, name_glow, pinned_badge_family, is_invisible, accepting_trades, trade_banned_until, is_permanently_banned, last_seen_at";
 
 export const collectionService = {
   async fetchUserCards(userId: string): Promise<UserCardRecord[]> {
@@ -171,35 +171,71 @@ export const collectionService = {
 
   async fetchCardOwners(cardId: string, finishSlugById: Map<string, string>): Promise<CardOwnerEntry[]> {
     const supabase = getSupabaseClient();
-    const { data: copies, error } = await supabase
-      .from("user_cards")
-      .select("user_id, finish_id")
-      .eq("card_id", cardId);
-    if (error) throw error;
+    const PAGE_SIZE = 1000;
+    const copies: Array<{ user_id: string; finish_id: string; mint_number: number }> = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from("user_cards")
+        .select("user_id, finish_id, mint_number")
+        .eq("card_id", cardId)
+        .order("mint_number", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      copies.push(...data);
+      if (data.length < PAGE_SIZE) break;
+    }
     if (!copies.length) return [];
 
     const userIds = Array.from(new Set(copies.map((c) => c.user_id)));
-    const { data: profilesRaw, error: pErr } = await supabase
-      .from("profiles")
-      .select(OWNER_PROFILE_COLS)
-      .in("id", userIds)
-      .eq("is_invisible", false);
-    if (pErr) throw pErr;
-
-    const profiles = profilesRaw as unknown as ProfileRecord[];
+    const profiles: ProfileRecord[] = [];
+    const CHUNK = 500;
+    for (let i = 0; i < userIds.length; i += CHUNK) {
+      const chunk = userIds.slice(i, i + CHUNK);
+      const { data: profilesRaw, error: pErr } = await supabase
+        .from("profiles")
+        .select(OWNER_PROFILE_COLS)
+        .in("id", chunk)
+        .eq("is_invisible", false);
+      if (pErr) throw pErr;
+      if (profilesRaw) {
+        profiles.push(...(profilesRaw as unknown as ProfileRecord[]));
+      }
+    }
 
     const profileMap = new Map(profiles.map((p) => [p.id, p]));
     const byUser = new Map<string, CardOwnerEntry>();
     for (const copy of copies) {
       const profile = profileMap.get(copy.user_id);
       if (!profile || profile.is_invisible) continue;
-      const entry = byUser.get(copy.user_id) ?? { profile, totalCopies: 0, finishCounts: {} };
+      const entry = byUser.get(copy.user_id) ?? {
+        profile,
+        totalCopies: 0,
+        finishCounts: {},
+        topMints: [],
+      };
       entry.totalCopies += 1;
       const slug = finishSlugById.get(copy.finish_id) ?? "normal";
       entry.finishCounts[slug] = (entry.finishCounts[slug] ?? 0) + 1;
+      if (copy.mint_number >= 1 && copy.mint_number <= 3) {
+        if (!entry.topMints.some((m) => m.mint === copy.mint_number && m.finishSlug === slug)) {
+          entry.topMints.push({ mint: copy.mint_number, finishSlug: slug });
+        }
+      }
       byUser.set(copy.user_id, entry);
     }
-    return Array.from(byUser.values()).sort((a, b) => b.totalCopies - a.totalCopies);
+    return Array.from(byUser.values())
+      .map((entry) => ({
+        ...entry,
+        topMints: entry.topMints.sort((a, b) => a.mint - b.mint),
+      }))
+      .sort((a, b) => {
+        const bestA = a.topMints[0]?.mint ?? Number.MAX_SAFE_INTEGER;
+        const bestB = b.topMints[0]?.mint ?? Number.MAX_SAFE_INTEGER;
+        if (bestA !== bestB) return bestA - bestB;
+        return b.totalCopies - a.totalCopies;
+      });
   },
 
   async fetchGloballyCollectedCardIds(finishId?: string | null): Promise<string[]> {

@@ -16,13 +16,16 @@ import {
   Wrench,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PageLoadState } from "@/components/common/PageLoadState";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { cardRequestService } from "@/services/cardRequestService";
 import { useUiStore } from "@/stores/uiStore";
 import type { ProfileRecord } from "@/types/domain";
 import { ApprovalsSection } from "./ApprovalsSection";
+import { BadgeCreatorSection } from "./BadgeCreatorSection";
 import { BulkImporterSection } from "./BulkImporterSection";
+import { CardEventsSection } from "./CardEventsSection";
 import { CardRequestsSection } from "./CardRequestsSection";
 import { CardStudioSection } from "./CardStudioSection";
 import { DebugSection } from "./DebugSection";
@@ -42,7 +45,7 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
   const catalogQuery = useCatalog();
   const isHelperOnly = profile.role === "helper";
   const [section, setSection] = useState<AdminSection>("requests");
-  const [catalogMode, setCatalogMode] = useState<"studio" | "tiers">("studio");
+  const [catalogMode, setCatalogMode] = useState<"studio" | "tiers" | "badges" | "events">("studio");
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
 
@@ -54,7 +57,15 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
     staleTime: 1000 * 20,
   });
 
-  if (!catalogQuery.data) return <p className="p-6 text-sm text-slate-400">Loading catalog...</p>;
+  if (catalogQuery.error || !catalogQuery.data) {
+    return (
+      <PageLoadState
+        context="ADMIN_LOAD"
+        error={catalogQuery.error}
+        onRetry={() => void catalogQuery.refetch()}
+      />
+    );
+  }
   const catalog = catalogQuery.data;
   const pendingRequestCount = (requestsQuery.data ?? []).filter((r) => r.status === "pending").length;
 
@@ -268,11 +279,33 @@ export function AdminPage({ profile }: { profile: ProfileRecord }) {
             >
               {t("admin.tabRarities")}
             </button>
+            <button
+              type="button"
+              onClick={() => setCatalogMode("badges")}
+              className={`rounded-lg px-3.5 py-1.5 font-bold ${
+                catalogMode === "badges" ? "bg-amber-500 text-surface-950" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {language === "de" ? "Abzeichen" : "Badges"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCatalogMode("events")}
+              className={`rounded-lg px-3.5 py-1.5 font-bold ${
+                catalogMode === "events" ? "bg-amber-500 text-surface-950" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {language === "de" ? "Karten-Events" : "Card Events"}
+            </button>
           </div>
           {catalogMode === "studio" ? (
             <CardStudioSection catalog={catalog} />
-          ) : (
+          ) : catalogMode === "tiers" ? (
             <RarityFinishManager catalog={catalog} />
+          ) : catalogMode === "badges" ? (
+            <BadgeCreatorSection />
+          ) : (
+            <CardEventsSection catalog={catalog} />
           )}
         </div>
       )}

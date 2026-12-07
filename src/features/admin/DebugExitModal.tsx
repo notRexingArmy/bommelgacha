@@ -27,7 +27,16 @@ export function DebugExitModal({ userId }: { userId: string }) {
     onSuccess: (_data, keepChanges) => {
       setOpen(false);
       queryClient.setQueryData<ProfileRecord | null>(["auth-profile"], (prev) =>
-        prev ? { ...prev, debug_mode_active: false, debug_unlimited_packs: false } : prev,
+        prev
+          ? {
+              ...prev,
+              debug_mode_active: false,
+              debug_unlimited_packs: false,
+              debug_unlimited_coins: false,
+              debug_unlock_all_shop: false,
+              debug_local_event: null,
+            }
+          : prev,
       );
       pushToast(
         keepChanges ? t("admin.debugExitedKeptToast") : t("admin.debugExitedRevertedToast"),
@@ -35,6 +44,7 @@ export function DebugExitModal({ userId }: { userId: string }) {
       );
       void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
       void queryClient.invalidateQueries({ queryKey: ["pack-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-events"] });
       void queryClient.invalidateQueries({ queryKey: ["user-cards", userId] });
       void queryClient.invalidateQueries({ queryKey: ["user-stats", userId] });
       void queryClient.invalidateQueries({ queryKey: ["user-badges", userId] });

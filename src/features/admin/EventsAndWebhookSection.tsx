@@ -305,8 +305,14 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
   });
 
   const testWebhookMutation = useMutation({
-    mutationFn: () => liveEventService.adminTestDiscordWebhook(),
-    onSuccess: () => pushToast("Test message dispatched to Discord!", "success"),
+    mutationFn: (kind: "rare_pull" | "event") => liveEventService.adminTestDiscordWebhook(kind),
+    onSuccess: (_data, kind) =>
+      pushToast(
+        kind === "event"
+          ? "Live Event test message dispatched to Discord!"
+          : "Rare Pull test message dispatched to Discord!",
+        "success",
+      ),
     onError: (err) => pushToast(err instanceof Error ? err.message : "Webhook test failed", "error"),
   });
 
@@ -670,11 +676,31 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
         </div>
 
         <div className="space-y-2 border-t border-white/[0.06] pt-4">
-          <h3 className="font-bold text-slate-300">Configured Events</h3>
-          {(eventsQuery.data ?? []).length === 0 ? (
-            <p className="text-slate-500">No live events created yet.</p>
-          ) : (
-            (eventsQuery.data ?? []).map((ev) => {
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-slate-300">
+              {language === "de" ? "Event-Log (letzte 48 Stunden)" : "Event Log (Last 48 Hours)"}
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              {language === "de"
+                ? "Abgelaufene Events > 48h werden automatisch entfernt."
+                : "Expired events older than 48h are automatically pruned."}
+            </span>
+          </div>
+          {(() => {
+            const cutoffMs = Date.now() - 48 * 3600_000;
+            const visibleEvents = (eventsQuery.data ?? []).filter(
+              (ev) => new Date(ev.ends_at).getTime() >= cutoffMs,
+            );
+            if (visibleEvents.length === 0) {
+              return (
+                <p className="text-slate-500">
+                  {language === "de"
+                    ? "Keine Events in den letzten 48 Stunden."
+                    : "No events in the last 48 hours."}
+                </p>
+              );
+            }
+            return visibleEvents.map((ev) => {
               const liveNow =
                 ev.is_active !== false &&
                 new Date(ev.starts_at).getTime() <= Date.now() &&
@@ -728,8 +754,8 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
                   </div>
                 </div>
               );
-            })
-          )}
+            });
+          })()}
         </div>
       </section>
 
@@ -931,11 +957,20 @@ export function EventsAndWebhookSection({ catalog }: { catalog: CatalogSnapshot 
           <button
             type="button"
             disabled={testWebhookMutation.isPending}
-            onClick={() => testWebhookMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-200 hover:bg-surface-700"
+            onClick={() => testWebhookMutation.mutate("rare_pull")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2 font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
-            Send Test Message
+            Test Rare Pull Webhook
+          </button>
+          <button
+            type="button"
+            disabled={testWebhookMutation.isPending}
+            onClick={() => testWebhookMutation.mutate("event")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-800 px-4 py-2 font-bold text-slate-200 hover:bg-surface-700 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            Test Event Webhook
           </button>
         </div>
       </section>

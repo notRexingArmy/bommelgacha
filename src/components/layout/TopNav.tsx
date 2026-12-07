@@ -11,6 +11,7 @@ import {
   Flame,
   Home,
   Layers,
+  LayoutGrid,
   ScrollText,
   Shield,
   ShoppingBag,
@@ -21,7 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { canAccessWrapped } from "@/config/featureFlags";
+import { canAccessSets, canAccessWrapped } from "@/config/featureFlags";
 import { GAME_CONFIG } from "@/config/gameConfig";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { cardRequestService } from "@/services/cardRequestService";
@@ -57,6 +58,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   const viewingFriends = useUiStore((s) => s.viewingFriends);
   const viewingSettings = useUiStore((s) => s.viewingSettings);
   const viewingUpdates = useUiStore((s) => s.viewingUpdates);
+  const viewingEconomy = useUiStore((s) => s.viewingEconomy);
   const historyIndex = useUiStore((s) => s.historyIndex);
   const historyLength = useUiStore((s) => s.history.length);
   const setActiveTab = useUiStore((s) => s.setActiveTab);
@@ -65,6 +67,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   const setQuestsModalOpen = useUiStore((s) => s.setQuestsModalOpen);
   const language = useUiStore((s) => s.language);
   const layoutWidth = useUiStore((s) => s.layoutWidth);
+  const navVisibility = useUiStore((s) => s.navVisibility);
   const goBack = useUiStore((s) => s.goBack);
   const goForward = useUiStore((s) => s.goForward);
 
@@ -103,7 +106,7 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
   const questsQuery = useQuery({
     queryKey: ["my-quests", profile.id],
     queryFn: () => questService.fetchMyQuests(),
-    staleTime: 1000 * 60 * 3,
+    staleTime: 1000 * 30,
   });
 
   const claimableQuestCount =
@@ -145,7 +148,9 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     : 0;
   const optimisticGained = Math.floor(elapsedSinceRegenSec / effectiveRegenSeconds);
   const packsStored =
-    baseStoredPacks >= packCap ? packCap : Math.min(packCap, baseStoredPacks + optimisticGained);
+    baseStoredPacks >= packCap ? baseStoredPacks : Math.min(packCap, baseStoredPacks + optimisticGained);
+  const baseDisplayPacks = Math.min(packsStored, packCap);
+  const extraDisplayPacks = Math.max(0, packsStored - packCap);
 
   useEffect(() => {
     if (baseStoredPacks >= packCap) return;
@@ -158,6 +163,18 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     }, (waitSeconds + 1) * 1000);
     return () => window.clearTimeout(id);
   }, [baseStoredPacks, packCap, nextPackInSeconds, effectiveRegenSeconds, lastRegenIso, profile.id, queryClient]);
+
+  useEffect(() => {
+    const resetIso = questsQuery.data?.daily_resets_at;
+    if (!resetIso) return;
+    const delayMs = Math.max(250, new Date(resetIso).getTime() - Date.now() + 500);
+    if (delayMs > 86_400_000) return;
+    const id = window.setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status", profile.id] });
+    }, delayMs);
+    return () => window.clearTimeout(id);
+  }, [questsQuery.data?.daily_resets_at, profile.id, queryClient]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -229,9 +246,14 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     }
   }, [liveEventsQuery.data, language, pushToast]);
 
-  const noOverlay = !viewingProfileId && !viewingFriends && !viewingSettings && !viewingUpdates;
+  const noOverlay =
+    !viewingProfileId && !viewingFriends && !viewingSettings && !viewingUpdates && !viewingEconomy;
   const isTabActive = (tab: NavTab) => noOverlay && activeTab === tab;
-  const cardsActive = isTabActive("collection") || isTabActive("index") || isTabActive("fusion");
+  const cardsActive =
+    isTabActive("collection") ||
+    isTabActive("index") ||
+    isTabActive("fusion") ||
+    (canAccessSets(profile) && isTabActive("sets"));
   const marketActive = isTabActive("trading") || isTabActive("bounties") || isTabActive("shop");
   const communityActive = isTabActive("leaderboard") || viewingFriends;
 
@@ -244,9 +266,226 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
     setOpenGroup((prev) => (prev === group ? null : group));
   };
 
+  type NavItemDef = {
+    id: string;
+    label: string;
+    active: boolean;
+    icon: React.ReactNode;
+    badge?: number;
+    onClick: () => void;
+  };
+
+  const cardsItems: NavItemDef[] = (
+    [
+      navVisibility.collection
+        ? {
+            id: "collection",
+            label: t("nav.collection"),
+            active: isTabActive("collection"),
+            icon: <Layers className="h-3.5 w-3.5 text-sky-400" />,
+            onClick: () => goTab("collection"),
+          }
+        : null,
+      navVisibility.index
+        ? {
+            id: "index",
+            label: t("nav.index"),
+            active: isTabActive("index"),
+            icon: <BookOpen className="h-3.5 w-3.5 text-emerald-400" />,
+            onClick: () => goTab("index"),
+          }
+        : null,
+      navVisibility.fusion
+        ? {
+            id: "fusion",
+            label: t("nav.fusion"),
+            active: isTabActive("fusion"),
+            icon: <Flame className="h-3.5 w-3.5 text-amber-400" />,
+            onClick: () => goTab("fusion"),
+          }
+        : null,
+      canAccessSets(profile)
+        ? {
+            id: "sets",
+            label: language === "de" ? "Sets (Debug)" : "Sets (Debug)",
+            active: isTabActive("sets"),
+            icon: <LayoutGrid className="h-3.5 w-3.5 text-fuchsia-400" />,
+            onClick: () => goTab("sets"),
+          }
+        : null,
+    ] as Array<NavItemDef | null>
+  ).filter((x): x is NavItemDef => x !== null);
+
+  const marketItems: NavItemDef[] = (
+    [
+      navVisibility.trading
+        ? {
+            id: "trading",
+            label: t("nav.trading"),
+            active: isTabActive("trading"),
+            icon: <ArrowLeftRight className="h-3.5 w-3.5 text-amber-400" />,
+            badge: incomingTradeCount > 0 ? incomingTradeCount : undefined,
+            onClick: () => goTab("trading"),
+          }
+        : null,
+      navVisibility.bounties
+        ? {
+            id: "bounties",
+            label: language === "de" ? "Kopfgeld-Tafel" : "Bounty Board",
+            active: isTabActive("bounties"),
+            icon: <Target className="h-3.5 w-3.5 text-emerald-400" />,
+            onClick: () => goTab("bounties"),
+          }
+        : null,
+      navVisibility.shop
+        ? {
+            id: "shop",
+            label: t("nav.shop"),
+            active: isTabActive("shop"),
+            icon: <ShoppingBag className="h-3.5 w-3.5 text-rose-400" />,
+            onClick: () => goTab("shop"),
+          }
+        : null,
+    ] as Array<NavItemDef | null>
+  ).filter((x): x is NavItemDef => x !== null);
+
+  const communityItems: NavItemDef[] = (
+    [
+      navVisibility.leaderboard
+        ? {
+            id: "leaderboard",
+            label: t("nav.leaderboard"),
+            active: isTabActive("leaderboard"),
+            icon: <Trophy className="h-3.5 w-3.5 text-amber-400" />,
+            onClick: () => goTab("leaderboard"),
+          }
+        : null,
+      navVisibility.friends
+        ? {
+            id: "friends",
+            label: t("nav.friends"),
+            active: viewingFriends,
+            icon: <Users className="h-3.5 w-3.5 text-sky-400" />,
+            onClick: () => {
+              setOpenGroup(null);
+              openFriends();
+            },
+          }
+        : null,
+      navVisibility.quests
+        ? {
+            id: "quests",
+            label: "Quests",
+            active: false,
+            icon: <ScrollText className="h-3.5 w-3.5 text-emerald-400" />,
+            badge: claimableQuestCount > 0 ? claimableQuestCount : undefined,
+            onClick: () => {
+              setOpenGroup(null);
+              setQuestsModalOpen(true);
+            },
+          }
+        : null,
+      canAccessWrapped(profile)
+        ? {
+            id: "wrapped",
+            label: language === "de" ? "Wrapped / Rückblick" : "Wrapped / Recap",
+            active: false,
+            icon: <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />,
+            onClick: () => {
+              setOpenGroup(null);
+              setRecapModalOpen(true);
+            },
+          }
+        : null,
+    ] as Array<NavItemDef | null>
+  ).filter((x): x is NavItemDef => x !== null);
+
+  const renderDesktopGroup = (
+    groupId: NavGroupId,
+    groupLabel: string,
+    isGroupActive: boolean,
+    items: NavItemDef[],
+    groupBadge?: number,
+  ) => {
+    if (items.length === 0) return null;
+    if (items.length === 1) {
+      const only = items[0];
+      return (
+        <button
+          key={groupId}
+          type="button"
+          onClick={only.onClick}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            only.active
+              ? "bg-white/10 text-white"
+              : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
+          }`}
+        >
+          {only.icon}
+          <span>{only.label}</span>
+          {(only.badge ?? 0) > 0 && (
+            <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
+              {(only.badge ?? 0) > 99 ? "99+" : only.badge}
+            </span>
+          )}
+        </button>
+      );
+    }
+    return (
+      <div key={groupId} className="relative">
+        <button
+          type="button"
+          onClick={() => toggleGroup(groupId)}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            isGroupActive || openGroup === groupId
+              ? "bg-white/10 text-white"
+              : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
+          }`}
+        >
+          <span>{groupLabel}</span>
+          {(groupBadge ?? 0) > 0 && (
+            <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
+              {(groupBadge ?? 0) > 99 ? "99+" : groupBadge}
+            </span>
+          )}
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform ${openGroup === groupId ? "rotate-180" : ""}`}
+          />
+        </button>
+
+        {openGroup === groupId && (
+          <div className="absolute left-0 z-50 mt-2 w-44 rounded-xl border border-white/10 bg-[#181920] p-1.5 shadow-2xl">
+            {items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onClick}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
+                  item.active
+                    ? "bg-white/10 text-white"
+                    : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                {(item.badge ?? 0) > 0 && (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
+                    {(item.badge ?? 0) > 99 ? "99+" : item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-white/[0.07] bg-[#101116]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-      <div className={`mx-auto flex w-full ${LAYOUT_WIDTH_CLASS[layoutWidth]} items-center justify-between gap-2 px-3 py-2 md:gap-4 md:px-6 md:py-2.5`}>
+    <header className="mobile-top-bar sticky top-0 z-40 w-full border-b border-white/[0.07] bg-[#101116]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+      <div className={`mobile-top-bar-inner mx-auto flex w-full ${LAYOUT_WIDTH_CLASS[layoutWidth]} items-center justify-between gap-2 px-3 py-2 md:gap-4 md:px-6 md:py-2.5`}>
         <div className="flex items-center gap-2 md:gap-4">
           <div className="flex items-center gap-1">
             <button
@@ -299,213 +538,21 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
               <span>{t("nav.home")}</span>
             </button>
 
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => toggleGroup("cards")}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  cardsActive || openGroup === "cards"
-                    ? "bg-white/10 text-white"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
-                }`}
-              >
-                <span>{t("nav.cardsGroup")}</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${openGroup === "cards" ? "rotate-180" : ""}`}
-                />
-              </button>
-
-              {openGroup === "cards" && (
-                <div className="absolute left-0 z-50 mt-2 w-44 rounded-xl border border-white/10 bg-[#181920] p-1.5 shadow-2xl">
-                  <button
-                    type="button"
-                    onClick={() => goTab("collection")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("collection")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <Layers className="h-3.5 w-3.5 text-sky-400" />
-                    <span>{t("nav.collection")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goTab("index")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("index")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{t("nav.index")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goTab("fusion")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("fusion")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <Flame className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{t("nav.fusion")}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => toggleGroup("market")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  marketActive || openGroup === "market"
-                    ? "bg-white/10 text-white"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
-                }`}
-              >
-                <span>{t("nav.marketGroup")}</span>
-                {incomingTradeCount > 0 && (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
-                    {incomingTradeCount > 99 ? "99+" : incomingTradeCount}
-                  </span>
-                )}
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${openGroup === "market" ? "rotate-180" : ""}`}
-                />
-              </button>
-
-              {openGroup === "market" && (
-                <div className="absolute left-0 z-50 mt-2 w-44 rounded-xl border border-white/10 bg-[#181920] p-1.5 shadow-2xl">
-                  <button
-                    type="button"
-                    onClick={() => goTab("trading")}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("trading")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2.5">
-                      <ArrowLeftRight className="h-3.5 w-3.5 text-amber-400" />
-                      <span>{t("nav.trading")}</span>
-                    </span>
-                    {incomingTradeCount > 0 && (
-                      <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
-                        {incomingTradeCount > 99 ? "99+" : incomingTradeCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goTab("bounties")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("bounties")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <Target className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{language === "de" ? "Kopfgeld-Tafel" : "Bounty Board"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goTab("shop")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("shop")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <ShoppingBag className="h-3.5 w-3.5 text-rose-400" />
-                    <span>{t("nav.shop")}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => toggleGroup("community")}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  communityActive || openGroup === "community"
-                    ? "bg-white/10 text-white"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
-                }`}
-              >
-                <span>{t("nav.communityGroup")}</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${openGroup === "community" ? "rotate-180" : ""}`}
-                />
-              </button>
-
-              {openGroup === "community" && (
-                <div className="absolute left-0 z-50 mt-2 w-44 rounded-xl border border-white/10 bg-[#181920] p-1.5 shadow-2xl">
-                  <button
-                    type="button"
-                    onClick={() => goTab("leaderboard")}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      isTabActive("leaderboard")
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{t("nav.leaderboard")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenGroup(null);
-                      openFriends();
-                    }}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
-                      viewingFriends
-                        ? "bg-white/10 text-white"
-                        : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    <Users className="h-3.5 w-3.5 text-sky-400" />
-                    <span>{t("nav.friends")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenGroup(null);
-                      setQuestsModalOpen(true);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
-                  >
-                    <span className="inline-flex items-center gap-2.5">
-                      <ScrollText className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>{language === "de" ? "Quests" : "Quests"}</span>
-                    </span>
-                    {claimableQuestCount > 0 && (
-                      <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[10px] font-black leading-none text-surface-950">
-                        {claimableQuestCount}
-                      </span>
-                    )}
-                  </button>
-                  {canAccessWrapped(profile) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenGroup(null);
-                        setRecapModalOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
-                      <span>{language === "de" ? "Wrapped / Rückblick" : "Wrapped / Recap"}</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+            {renderDesktopGroup("cards", t("nav.cardsGroup"), cardsActive, cardsItems)}
+            {renderDesktopGroup(
+              "market",
+              t("nav.marketGroup"),
+              marketActive,
+              marketItems,
+              navVisibility.trading ? incomingTradeCount : 0,
+            )}
+            {renderDesktopGroup(
+              "community",
+              t("nav.communityGroup"),
+              communityActive,
+              communityItems,
+              navVisibility.quests ? claimableQuestCount : 0,
+            )}
 
             {isReviewer && (
               <button
@@ -530,73 +577,68 @@ export function TopNav({ profile, onSignedOut }: { profile: ProfileRecord; onSig
         </div>
 
         <div className="flex items-center gap-1.5 md:gap-2">
-          {currentLiveEvent ? (
-            <button
-              type="button"
-              onClick={() => goTab("home")}
-              title={language === "de" ? currentLiveEvent.title_de : currentLiveEvent.title_en}
-              className="hidden h-8 items-center gap-1 rounded-full border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 text-[11px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/30 sm:inline-flex"
-            >
-              <Zap className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
-              <span className="font-mono">
-                LIVE · {formatShortCountdown(currentLiveEvent.ends_at, nowMs)}
-              </span>
-            </button>
-          ) : autoEventCfg?.enabled && autoEventCfg.next_trigger_at ? (
-            <button
-              type="button"
-              onClick={() => goTab("home")}
-              title={
-                language === "de"
-                  ? "Zeit bis zum nächsten automatischen Event"
-                  : "Time until next automatic event"
-              }
-              className="hidden h-8 items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/20 sm:inline-flex"
-            >
-              <Clock className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-              <span className="font-mono">
-                {language === "de" ? "Event" : "Event"} ·{" "}
-                {formatShortCountdown(autoEventCfg.next_trigger_at, nowMs)}
-              </span>
-            </button>
-          ) : null}
+          {navVisibility.eventPill &&
+            (currentLiveEvent ? (
+              <button
+                type="button"
+                onClick={() => goTab("home")}
+                title={language === "de" ? currentLiveEvent.title_de : currentLiveEvent.title_en}
+                className="hidden h-8 items-center gap-1 rounded-full border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 text-[11px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/30 sm:inline-flex"
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
+                <span className="font-mono">
+                  LIVE · {formatShortCountdown(currentLiveEvent.ends_at, nowMs)}
+                </span>
+              </button>
+            ) : autoEventCfg?.enabled && autoEventCfg.next_trigger_at ? (
+              <button
+                type="button"
+                onClick={() => goTab("home")}
+                title={
+                  language === "de"
+                    ? "Zeit bis zum nächsten automatischen Event"
+                    : "Time until next automatic event"
+                }
+                className="hidden h-8 items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/20 sm:inline-flex"
+              >
+                <Clock className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                <span className="font-mono">
+                  {language === "de" ? "Event" : "Event"} ·{" "}
+                  {formatShortCountdown(autoEventCfg.next_trigger_at, nowMs)}
+                </span>
+              </button>
+            ) : null)}
 
-          {claimableQuestCount > 0 && (
+          {navVisibility.coinsPill && (
             <button
               type="button"
-              onClick={() => setQuestsModalOpen(true)}
-              title={
-                language === "de"
-                  ? `${claimableQuestCount} Quest-Belohnung(en) abholbereit`
-                  : `${claimableQuestCount} quest reward(s) ready to claim`
-              }
-              className="relative inline-flex h-8 items-center gap-1 rounded-full border border-emerald-400/55 bg-emerald-500/20 px-2.5 text-[11px] font-extrabold text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.25)] transition hover:bg-emerald-500/30"
+              onClick={() => goTab("shop")}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 text-[11px] font-bold text-amber-300 transition hover:bg-amber-500/25 md:gap-1.5 md:px-3 md:text-xs"
             >
-              <ScrollText className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-              <span className="font-mono">{claimableQuestCount}</span>
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+              <Coins className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-mono">
+                {profile.role === "admin" && profile.debug_mode_active && profile.debug_unlimited_coins
+                  ? "∞"
+                  : profile.bommel_coins.toLocaleString()}
+              </span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => goTab("shop")}
-            className="inline-flex h-8 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 text-[11px] font-bold text-amber-300 transition hover:bg-amber-500/25 md:gap-1.5 md:px-3 md:text-xs"
-          >
-            <Coins className="h-3.5 w-3.5 shrink-0" />
-            <span className="font-mono">{profile.bommel_coins.toLocaleString()}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => goTab("home")}
-            className="inline-flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface-800 px-2.5 text-[11px] font-bold text-slate-100 transition hover:bg-surface-700 md:gap-1.5 md:px-3 md:text-xs"
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-orange-400" />
-            <span className="font-mono">
-              {packsStored}/{packCap}
-            </span>
-          </button>
+          {navVisibility.packsPill && (
+            <button
+              type="button"
+              onClick={() => goTab("home")}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface-800 px-2.5 text-[11px] font-bold text-slate-100 transition hover:bg-surface-700 md:gap-1.5 md:px-3 md:text-xs"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-orange-400" />
+              <span className="font-mono">
+                {baseDisplayPacks}/{packCap}
+                {extraDisplayPacks > 0 && (
+                  <span className="ml-1 text-emerald-300">+{extraDisplayPacks}</span>
+                )}
+              </span>
+            </button>
+          )}
 
           <NotificationBell userId={profile.id} />
           <AvatarDropdown

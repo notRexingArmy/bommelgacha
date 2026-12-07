@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Coins, Flame, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useUiStore } from "@/stores/uiStore";
@@ -52,8 +53,8 @@ export function BulkDismantleModal({
     setSelectedRarities((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  return (
-    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+  return createPortal(
+    <div onClick={onClose} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg rounded-2xl border border-slate-700 bg-surface-900 p-5 shadow-2xl"
@@ -167,6 +168,7 @@ export function BulkDismantleModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

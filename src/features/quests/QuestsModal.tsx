@@ -53,6 +53,27 @@ export function QuestsModal({ profile }: { profile: ProfileRecord }) {
     onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to claim quest", "error"),
   });
 
+  const claimAllMutation = useMutation({
+    mutationFn: () => questService.claimAllRewards("all"),
+    onSuccess: (res) => {
+      if (res.claimed_count > 0) {
+        const parts: string[] = [];
+        if (res.reward_coins > 0) parts.push(`+${res.reward_coins} Coins`);
+        if (res.reward_packs > 0) parts.push(`+${res.reward_packs} ${res.reward_packs === 1 ? "Pack" : "Packs"}`);
+        pushToast(
+          language === "de"
+            ? `${res.claimed_count} Quest-Belohnungen abgeholt: ${parts.join(" & ")}!`
+            : `Collected ${res.claimed_count} quest rewards: ${parts.join(" & ")}!`,
+          "success",
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: ["my-quests", profile.id] });
+      void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["pack-status", profile.id] });
+    },
+    onError: (err) => pushToast(err instanceof Error ? err.message : "Failed to claim quests", "error"),
+  });
+
   if (!open) return null;
 
   const data = questsQuery.data;
@@ -61,6 +82,7 @@ export function QuestsModal({ profile }: { profile: ProfileRecord }) {
 
   const dailyClaimable = (data?.daily ?? []).filter((q) => !q.claimed && q.progress >= q.target).length;
   const weeklyClaimable = (data?.weekly ?? []).filter((q) => !q.claimed && q.progress >= q.target).length;
+  const totalClaimable = dailyClaimable + weeklyClaimable;
 
   return createPortal(
     <div
@@ -135,12 +157,25 @@ export function QuestsModal({ profile }: { profile: ProfileRecord }) {
             </button>
           </div>
 
-          {resetIso && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300">
-              <Clock className="h-3.5 w-3.5 text-amber-400" />
-              {language === "de" ? "Reset in" : "Resets in"} {formatTimeUntil(resetIso, language)}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {totalClaimable > 0 && (
+              <button
+                type="button"
+                disabled={claimAllMutation.isPending || claimMutation.isPending}
+                onClick={() => claimAllMutation.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-amber-400 px-3.5 py-1.5 text-xs font-black text-surface-950 shadow-lg transition hover:brightness-110 disabled:opacity-50"
+              >
+                <Gift className="h-3.5 w-3.5" />
+                {language === "de" ? `Alle abholen (${totalClaimable})` : `Collect All (${totalClaimable})`}
+              </button>
+            )}
+            {resetIso && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300">
+                <Clock className="h-3.5 w-3.5 text-amber-400" />
+                {language === "de" ? "Reset in" : "Resets in"} {formatTimeUntil(resetIso, language)}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="mt-4 space-y-3">
@@ -229,7 +264,7 @@ export function QuestsModal({ profile }: { profile: ProfileRecord }) {
                       ) : (
                         <button
                           type="button"
-                          disabled={!canClaim || claimMutation.isPending}
+                          disabled={!canClaim || claimMutation.isPending || claimAllMutation.isPending}
                           onClick={() => claimMutation.mutate(q)}
                           className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
                             canClaim

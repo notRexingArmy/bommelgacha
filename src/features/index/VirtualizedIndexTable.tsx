@@ -142,14 +142,14 @@ export function VirtualizedIndexTable({
   const virtualizer = useVirtualizer({
     count: isMobileView ? 0 : rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 68,
+    estimateSize: () => 74,
     overscan: 6,
   });
 
   const mobileVirtualizer = useVirtualizer({
     count: isMobileView ? rows.length : 0,
     getScrollElement: () => mobileParentRef.current,
-    estimateSize: () => 98,
+    estimateSize: () => 108,
     overscan: 6,
   });
 
@@ -176,7 +176,9 @@ export function VirtualizedIndexTable({
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 truncate">
                         <span className="mr-1.5 font-mono text-[11px] font-bold text-slate-400">
+                        <span className={row.card.rank === 69 ? "rank-69-number font-mono font-black" : undefined}>
                           #{row.card.rank}
+                        </span>
                         </span>
                         <span className="text-sm font-bold text-white">{row.card.name}</span>
                       </div>
@@ -187,6 +189,28 @@ export function VirtualizedIndexTable({
                         {rarityLabel}
                       </span>
                     </div>
+
+                    {row.rarity.is_secret && row.card.first_discovered_at && (
+                      <div className="flex flex-wrap items-center gap-1 rounded-md border border-purple-400/35 bg-gradient-to-r from-purple-950/75 via-fuchsia-950/55 to-amber-950/45 px-2 py-0.5 text-[10px] font-bold text-purple-100">
+                        <span>
+                          ✨ {language === "de" ? "Erstentdeckt von" : "First Discovered by"}
+                        </span>
+                        {row.card.first_discovered_by ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openProfile(row.card.first_discovered_by!);
+                            }}
+                            className="font-black text-amber-300 hover:underline"
+                          >
+                            {sourceUsers?.[row.card.first_discovered_by] ?? "Player"}
+                          </button>
+                        ) : (
+                          <span className="font-black text-amber-300">Player</span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -296,7 +320,13 @@ export function VirtualizedIndexTable({
                   gridTemplateColumns: gridTemplate,
                 }}
               >
-                <span className="text-center font-mono text-sm font-bold text-slate-200">#{row.card.rank}</span>
+                <span
+                  className={`text-center font-mono text-sm font-bold ${
+                    row.card.rank === 69 ? "rank-69-number font-black" : "text-slate-200"
+                  }`}
+                >
+                  #{row.card.rank}
+                </span>
 
                 <div className="flex min-w-0 items-center gap-3.5 px-4">
                   <CardThumb card={row.card} />
@@ -342,6 +372,27 @@ export function VirtualizedIndexTable({
                         </div>
                       );
                     })()}
+                    {row.rarity.is_secret && row.card.first_discovered_at && (
+                      <div className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded-md border border-purple-400/40 bg-gradient-to-r from-purple-950/75 via-fuchsia-950/55 to-amber-950/45 px-2 py-0.5 text-[10px] font-bold text-purple-100 shadow-sm">
+                        <span className="shrink-0">
+                          ✨ {language === "de" ? "Erstentdeckt von" : "First Discovered by"}
+                        </span>
+                        {row.card.first_discovered_by ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openProfile(row.card.first_discovered_by!);
+                            }}
+                            className="truncate font-black text-amber-300 hover:underline"
+                          >
+                            {sourceUsers?.[row.card.first_discovered_by] ?? "Player"}
+                          </button>
+                        ) : (
+                          <span className="font-black text-amber-300">Player</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 

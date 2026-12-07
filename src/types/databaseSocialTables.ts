@@ -113,6 +113,18 @@ type BugReportsRow = {
   updated_at: string;
 };
 
+type FeatureRequestsRow = {
+  id: string;
+  user_id: string;
+  category: string;
+  title: string;
+  description: string;
+  status: "open" | "planned" | "in_progress" | "done" | "declined";
+  admin_note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 type FriendshipsRow = {
   id: string;
   requester_id: string;
@@ -166,6 +178,19 @@ type UserBadgesRow = {
   granted_by: string | null;
 };
 
+type CustomBadgesRow = {
+  id: string;
+  label_de: string;
+  label_en: string;
+  shape: string;
+  icon: string;
+  metric_type: string;
+  tiers: Json;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 type RarePullReactionsRow = {
   id: string;
   pull_id: string;
@@ -213,12 +238,14 @@ export type DatabaseSocialTables = {
   redeem_codes: TableDef<RedeemCodesRow, Partial<RedeemCodesRow> & { code: string }>;
   code_redemptions: TableDef<CodeRedemptionsRow, Partial<CodeRedemptionsRow> & { code_id: string; user_id: string }>;
   bug_reports: TableDef<BugReportsRow, Partial<BugReportsRow> & { user_id: string; title: string; description: string }>;
+  feature_requests: TableDef<FeatureRequestsRow, Partial<FeatureRequestsRow> & { user_id: string; title: string; description: string }>;
   friendships: TableDef<FriendshipsRow, Partial<FriendshipsRow> & { requester_id: string; addressee_id: string }>;
   shop_items: TableDef<ShopItemsRow, Partial<ShopItemsRow> & { slug: string; name_de: string; name_en: string; category: string; coin_price: number }>;
   user_cosmetics: TableDef<UserCosmeticsRow, Partial<UserCosmeticsRow> & { user_id: string; shop_item_id: string }>;
   user_blocks: TableDef<UserBlocksRow, Partial<UserBlocksRow> & { blocker_id: string; blocked_id: string }>;
   user_wishlists: TableDef<UserWishlistsRow, Partial<UserWishlistsRow> & { user_id: string; card_id: string }>;
   user_badges: TableDef<UserBadgesRow, Partial<UserBadgesRow> & { user_id: string; badge_key: string }>;
+  custom_badges: TableDef<CustomBadgesRow, Partial<CustomBadgesRow> & { id: string; label_de: string; label_en: string }>;
   rare_pull_reactions: TableDef<RarePullReactionsRow, Partial<RarePullReactionsRow> & { pull_id: string; user_id: string; emoji: string }>;
   user_sessions: TableDef<UserSessionsRow, Partial<UserSessionsRow> & { user_id: string }>;
   profile_revert_notices: TableDef<ProfileRevertNoticesRow, Partial<ProfileRevertNoticesRow> & { user_id: string; reverted_to_at: string }>;

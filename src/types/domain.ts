@@ -10,19 +10,166 @@ export type UserCardRecord = Database["public"]["Tables"]["user_cards"]["Row"];
 export type UserStatsRecord = Database["public"]["Tables"]["user_stats"]["Row"];
 export type ShopItemRecord = Database["public"]["Tables"]["shop_items"]["Row"];
 export type BugReportRecord = Database["public"]["Tables"]["bug_reports"]["Row"];
+export type FeatureRequestRecord = Database["public"]["Tables"]["feature_requests"]["Row"];
 export type CardRequestRecord = Database["public"]["Tables"]["card_requests"]["Row"];
+
+export type CardEventPullMode = "event_pack_only" | "classic_and_event" | "classic_only";
+
+export interface CardEventRecord {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  description_de: string;
+  description_en: string;
+  season_tag: string;
+  accent_color: string;
+  badge_icon: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  is_active: boolean;
+  show_in_index: boolean;
+  pull_mode: CardEventPullMode;
+  event_pack_price: number;
+  event_pack_limit: number;
+  event_pack_cooldown_hours: number;
+  event_pack_guaranteed_event_cards: number;
+  drop_weight_multiplier: number;
+  banner_image_url: string | null;
+  pack_skin_image_url: string | null;
+  metadata: Record<string, unknown>;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  card_ids?: string[];
+  card_count?: number;
+}
+
+export interface CardSetRecord {
+  id: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  description_de: string;
+  description_en: string;
+  rarity_id: string | null;
+  accent_color: string;
+  card_ids: string[];
+  is_active: boolean;
+  bonus_points: number;
+  achiever_count?: number;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CardSetAchieverRecord {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  name_color: string | null;
+  completed_at: string;
+}
+
+export interface UserCompletedSetRecord {
+  user_id: string;
+  set_id: string;
+  bonus_points: number;
+  completed_at: string;
+  slug: string;
+  name_de: string;
+  name_en: string;
+  rarity_id: string | null;
+  accent_color: string;
+  card_ids: string[];
+}
 
 export interface CardRequestWithRequester extends CardRequestRecord {
   requester_username: string;
   requester_avatar_url: string | null;
 }
 
+export type CustomBadgeMetricType =
+  | "manual"
+  | "unique_cards"
+  | "packs_opened"
+  | "trades_done"
+  | "holo_unique"
+  | "bommel_unique"
+  | "login_streak"
+  | "dismantled_total"
+  | "max_dupes"
+  | "top50_unique"
+  | "dry_streak_no_epic"
+  | "dry_streak_no_rare"
+  | "best_rank"
+  | "best_self_pull_sort"
+  | "best_holo_sort"
+  | "best_bommel_sort";
+
+export type BadgeMetal =
+  | "iron"
+  | "copper"
+  | "bronze"
+  | "brass"
+  | "silver"
+  | "steel"
+  | "platinum"
+  | "pearl"
+  | "amber"
+  | "gold"
+  | "sunset"
+  | "rose"
+  | "crimson"
+  | "ruby"
+  | "magenta"
+  | "amethyst"
+  | "indigo"
+  | "sapphire"
+  | "cobalt"
+  | "cyan"
+  | "teal"
+  | "jade"
+  | "emerald"
+  | "lime"
+  | "obsidian"
+  | "prismatic"
+  | "aurora";
+
+export interface CustomBadgeTier {
+  tier: number;
+  key?: string;
+  name_de: string;
+  name_en: string;
+  description_de: string;
+  description_en: string;
+  metal: BadgeMetal;
+  pill?: string | null;
+  target?: number | null;
+}
+
+export interface CustomBadgeRecord {
+  id: string;
+  label_de: string;
+  label_en: string;
+  shape: string;
+  icon: string;
+  metric_type: CustomBadgeMetricType;
+  tiers: CustomBadgeTier[];
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface CatalogSnapshot {
   catalogVersion: number;
+  maxExtraPacks?: number;
+  tradeMinValueRatio?: number;
   rarities: RarityRecord[];
   finishes: FinishVariantRecord[];
   packTypes: PackTypeRecord[];
   cards: CardRecord[];
+  customBadges?: CustomBadgeRecord[];
   sourceUsers?: Record<string, string>;
   hasUndiscoveredSecret?: boolean;
   source: "supabase";
@@ -48,6 +195,19 @@ export interface PulledCardResult {
   is_first_discovery?: boolean;
 }
 
+export interface PendingPackChoice {
+  choice_id: string;
+  rarity_id: string;
+  finish_id: string;
+  option_card_ids: string[];
+  is_local_preview?: boolean;
+}
+
+export interface ResolvePackChoiceResult {
+  pull: PulledCardResult;
+  stats?: UserStatsRecord;
+}
+
 export interface OpenPacksResult extends PackStatus {
   pulls: PulledCardResult[];
   auto_dismantled_count?: number;
@@ -55,6 +215,7 @@ export interface OpenPacksResult extends PackStatus {
   new_bommel_coins?: number;
   announced?: boolean;
   pending_announcement_id?: string | null;
+  pending_choices?: PendingPackChoice[];
   stats?: UserStatsRecord;
 }
 
@@ -95,6 +256,7 @@ export interface BuyPackResult extends PackStatus {
   daily_bought?: number;
   daily_limit?: number;
   daily_remaining?: number;
+  cooldown_hours?: number;
   resets_at?: string;
 }
 
@@ -103,7 +265,8 @@ export interface DailyPackShopStatus {
   bought_today: number;
   daily_limit: number;
   remaining_today: number;
-  resets_at: string;
+  cooldown_hours?: number;
+  resets_at: string | null;
 }
 
 export interface RedeemCodeResult {
@@ -123,6 +286,7 @@ export interface CardOwnerEntry {
   profile: ProfileRecord;
   totalCopies: number;
   finishCounts: Record<string, number>;
+  topMints: Array<{ mint: number; finishSlug: string }>;
 }
 
 export interface CardCopyTradeEvent {
@@ -457,6 +621,22 @@ export interface EconomyOnlineUser {
   last_seen_at: string | null;
 }
 
+export interface EconomyLuckUser {
+  user_id: string;
+  username: string;
+  packs_opened: number;
+  holo_pulls: number;
+  bommel_pulls: number;
+  leg_plus_pulls: number;
+  mythical_plus_pulls?: number;
+  legendary_pulls?: number;
+  epic_pulls?: number;
+  luck_points?: number;
+  dry_streak_no_epic: number;
+  value_per_pack: number;
+  luck_score: number;
+}
+
 export interface EconomyDashboardData {
   total_coins_in_circulation: number;
   average_coins: number;
@@ -468,6 +648,7 @@ export interface EconomyDashboardData {
   online_users_list?: EconomyOnlineUser[];
   total_active_players: number;
   unpulled_card_count: number;
+  luck_avg_per_pack?: number;
   top_coin_holders: Array<{
     user_id: string;
     username: string;
@@ -495,28 +676,8 @@ export interface EconomyDashboardData {
     rarity_name_en: string;
     trade_count: number;
   }>;
-  luckiest_users: Array<{
-    user_id: string;
-    username: string;
-    packs_opened: number;
-    holo_pulls: number;
-    bommel_pulls: number;
-    leg_plus_pulls: number;
-    dry_streak_no_epic: number;
-    value_per_pack: number;
-    luck_score: number;
-  }>;
-  unluckiest_users: Array<{
-    user_id: string;
-    username: string;
-    packs_opened: number;
-    holo_pulls: number;
-    bommel_pulls: number;
-    leg_plus_pulls: number;
-    dry_streak_no_epic: number;
-    value_per_pack: number;
-    luck_score: number;
-  }>;
+  luckiest_users: EconomyLuckUser[];
+  unluckiest_users: EconomyLuckUser[];
 }
 
 export interface WishlistTradeMatchItem {
@@ -632,15 +793,47 @@ export interface QuestItem {
   claimed: boolean;
 }
 
+export type QuestMetricKey =
+  | "packs_opened"
+  | "cards_pulled"
+  | "rare_plus"
+  | "epic_plus"
+  | "leg_plus"
+  | "myth_plus"
+  | "holo_cards"
+  | "special_cards"
+  | "trades_completed"
+  | "coins_earned"
+  | "fusions_done"
+  | "fuse_rare_plus"
+  | "fuse_thumb_plus";
+
 export interface AdminQuestRewardItem {
   key: string;
   period_type: "daily" | "weekly";
   title_de: string;
   title_en: string;
+  metric?: QuestMetricKey;
+  target?: number;
   default_coins: number;
   default_packs: number;
   reward_coins: number;
   reward_packs: number;
+  is_custom?: boolean;
+  is_disabled?: boolean;
+  always_active?: boolean;
+}
+
+export interface UpsertCustomQuestInput {
+  key?: string;
+  period_type: "daily" | "weekly";
+  metric: QuestMetricKey;
+  target: number;
+  title_de: string;
+  title_en: string;
+  reward_coins: number;
+  reward_packs: number;
+  always_active: boolean;
 }
 
 export interface MyQuestsResult {
@@ -677,9 +870,27 @@ export interface LiveEventRecord {
   boost_rarity_id?: string | null;
   boost_rarity_multiplier?: number;
   is_auto_triggered?: boolean;
+  is_local_debug?: boolean;
   starts_at: string;
   ends_at: string;
   is_active?: boolean;
+}
+
+export interface DebugLocalEventConfig {
+  title_de: string;
+  title_en: string;
+  description_de: string;
+  description_en: string;
+  accent_color: LiveEventAccent;
+  holo_multiplier: number;
+  bommel_multiplier: number;
+  dismantle_multiplier: number;
+  pack_regen_multiplier: number;
+  boost_rarity_id?: string | null;
+  boost_rarity_multiplier?: number;
+  duration_minutes: number;
+  starts_at: string;
+  ends_at: string;
 }
 
 export interface DiscordWebhookConfig {
@@ -729,5 +940,32 @@ export interface BountyRecord {
   fulfilled_at: string | null;
   expires_at: string;
   created_at: string;
+}
+
+export interface ClaimAllQuestsResult {
+  claimed_count: number;
+  reward_coins: number;
+  reward_packs: number;
+  new_balance: number;
+  packs_stored: number;
+}
+
+export interface AdminMintCheckIssue {
+  card_id: string;
+  card_name: string;
+  card_rank: number;
+  current_counter: number;
+  actual_copies: number;
+  copies_to_shift: number;
+}
+
+export interface AdminMintCheckResult {
+  applied: boolean;
+  total_cards_checked: number;
+  cards_with_issues: number;
+  copies_needing_shift: number;
+  counters_out_of_sync: number;
+  cards_fixed: number;
+  sample_issues: AdminMintCheckIssue[];
 }
 

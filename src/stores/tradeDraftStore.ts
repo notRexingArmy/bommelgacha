@@ -15,7 +15,7 @@ interface TradeDraftState {
   toggleReceiverCard: (userCardId: string) => void;
   setSenderCoins: (coins: number) => void;
   setReceiverCoins: (coins: number) => void;
-  pruneInvalidIds: (validSenderIds: Set<string>, validReceiverIds: Set<string> | null) => void;
+  pruneInvalidIds: (validSenderIds: Set<string> | null, validReceiverIds: Set<string> | null) => void;
   loadCounterOffer: (
     partnerId: string,
     parentTradeId: string,
@@ -70,7 +70,9 @@ export const useTradeDraftStore = create<TradeDraftState>((set) => ({
     set({ receiverCoins: Math.max(0, Math.min(10000000, Math.floor(coins || 0))) }),
   pruneInvalidIds: (validSenderIds, validReceiverIds) =>
     set((state) => {
-      const nextSender = Array.from(new Set(state.senderCardIds)).filter((id) => validSenderIds.has(id));
+      const nextSender = validSenderIds
+        ? Array.from(new Set(state.senderCardIds)).filter((id) => validSenderIds.has(id))
+        : Array.from(new Set(state.senderCardIds));
       const nextReceiver = validReceiverIds
         ? Array.from(new Set(state.receiverCardIds)).filter((id) => validReceiverIds.has(id))
         : Array.from(new Set(state.receiverCardIds));

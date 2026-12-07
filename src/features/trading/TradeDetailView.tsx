@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, Check, Clock, Coins, Flag, Lock, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CardFace } from "@/components/card/CardFace";
 import { getMintBadgeClass } from "@/components/card/mintUtils";
+import { SetLossWarningBox, getBrokenSetsIfRemoved, useActiveCardSets } from "@/features/sets/cardSetLossUtils";
 import { useUiStore } from "@/stores/uiStore";
 import type { CatalogSnapshot, TradeDetail, UserCardRecord } from "@/types/domain";
 import { TradeRaritySummary } from "./TradeRaritySummary";
@@ -44,6 +45,7 @@ export function TradeDetailView({
 
   const [declineReason, setDeclineReason] = useState("");
   const [confirmAcceptOpen, setConfirmAcceptOpen] = useState(false);
+  const backdropDownRef = useRef(false);
 
   const isSender = trade.sender_id === currentUserId;
   const partnerId = isSender ? trade.receiver_id : trade.sender_id;
@@ -72,6 +74,16 @@ export function TradeDetailView({
   const lockedGiveCopies = giveItems
     .map((item) => (item.user_card_id ? myCardById.get(item.user_card_id) : undefined))
     .filter((uc): uc is UserCardRecord => Boolean(uc && uc.is_locked));
+
+  const activeSetsQuery = useActiveCardSets(isIncomingPending);
+  const giveUserCardIds = useMemo(
+    () => giveItems.map((i) => i.user_card_id).filter((id): id is string => Boolean(id)),
+    [giveItems],
+  );
+  const brokenSets = useMemo(
+    () => (isIncomingPending ? getBrokenSetsIfRemoved(giveUserCardIds, myCards, activeSetsQuery.data ?? []) : []),
+    [isIncomingPending, giveUserCardIds, myCards, activeSetsQuery.data],
+  );
 
   const loseDelta = giveItems.reduce(
     (sum, item) => sum + computeCardScoreDelta(item.card_id, item.finish_id, myCards, catalog, "lose"),
@@ -178,7 +190,7 @@ export function TradeDetailView({
   );
 
   return (
-    <div className="w-full space-y-5 px-6 py-5">
+    <div className="w-full space-y-5 px-3 py-4 sm:px-6 sm:py-5">
       <div>
         <button
           type="button"
@@ -260,7 +272,14 @@ export function TradeDetailView({
             })}
           </p>
         </div>
+        {brokenSets.length > 0 && <SetLossWarningBox brokenSets={brokenSets} language={language} />}
       </section>
+
+      {bannerMsg && (
+        <div className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200">
+          {bannerMsg}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -281,7 +300,7 @@ export function TradeDetailView({
                 type="button"
                 disabled={isMutating}
                 onClick={() => {
-                  if (lockedGiveCopies.length > 0 || confirmTradeAccept) {
+                  if (lockedGiveCopies.length > 0 || brokenSets.length > 0 || confirmTradeAccept) {
                     setConfirmAcceptOpen(true);
                   } else {
                     onAccept(trade.id);
@@ -289,7 +308,12 @@ export function TradeDetailView({
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-45"
               >
-                <Check className="h-3.5 w-3.5" /> {t("trading.accept")}
+                <Check className="h-3.5 w-3.5" />{" "}
+                {isMutating
+                  ? language === "de"
+                    ? "Wird angenommen..."
+                    : "Accepting..."
+                  : t("trading.accept")}
               </button>
               <button
                 type="button"
@@ -335,12 +359,20 @@ export function TradeDetailView({
       {confirmAcceptOpen &&
         createPortal(
           <div
-            onClick={() => setConfirmAcceptOpen(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+            onPointerDown={(e) => {
+              backdropDownRef.current = e.target === e.currentTarget;
+            }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && backdropDownRef.current) {
+                setConfirmAcceptOpen(false);
+              }
+              backdropDownRef.current = false;
+            }}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`w-full max-w-md space-y-4 rounded-2xl border bg-[#15161d] p-5 shadow-2xl ${
+              className={`bommel-scroll max-h-[85dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border bg-[#15161d] p-4 shadow-2xl sm:p-5 ${
                 lockedGiveCopies.length > 0 ? "border-sky-400/40" : "border-emerald-400/40"
               }`}
             >
@@ -398,6 +430,8 @@ export function TradeDetailView({
                   <TradeRaritySummary items={getItems} coins={getCoins} catalog={catalog} language={language} compact />
                 </div>
               </div>
+
+              <SetLossWarningBox brokenSets={brokenSets} language={language} />
 
               {lockedGiveCopies.length > 0 && (
                 <ul className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-sky-400/25 bg-surface-950/75 p-2.5 text-xs">

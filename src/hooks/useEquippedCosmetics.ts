@@ -63,12 +63,6 @@ export function resolveEquippedCosmetics(
       result.profileFrame = { ringClass: cfg.ringClass };
     } else if (item.category === "name_style" && cfg.className) {
       result.nameStyle = { className: cfg.className };
-    } else if (item.category === "title") {
-      result.title = {
-        title_de: cfg.title_de ?? item.name_de,
-        title_en: cfg.title_en ?? item.name_en,
-        color: cfg.color ?? "#fbbf24",
-      };
     } else if (item.category === "sound_pack" && cfg.soundTheme) {
       result.soundPack = { soundTheme: cfg.soundTheme as SoundThemeId };
     }

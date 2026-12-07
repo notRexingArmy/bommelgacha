@@ -1,32 +1,52 @@
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { GAME_CONFIG } from "@/config/gameConfig";
+import { useUiStore } from "@/stores/uiStore";
 
 interface FairValueBarProps {
   senderValue: number;
   receiverValue: number;
   senderCount: number;
   receiverCount: number;
+  minRatio?: number;
 }
 
-export function evaluateFairValue(senderValue: number, receiverValue: number, senderCount: number, receiverCount: number) {
+export function evaluateFairValue(
+  senderValue: number,
+  receiverValue: number,
+  senderCount: number,
+  receiverCount: number,
+  minRatio: number = GAME_CONFIG.FAIR_VALUE_MIN_RATIO,
+) {
   if (senderCount < 1 || receiverCount < 1) {
     return { valid: false, reason: "need_both" as const, minRatioPct: 0 };
   }
   const minVal = Math.min(senderValue, receiverValue);
   const maxVal = Math.max(senderValue, receiverValue);
+  if (minRatio <= 0) {
+    const ratioPct = maxVal > 0 ? Math.round((minVal / maxVal) * 100) : 100;
+    return { valid: true, reason: "disabled" as const, minRatioPct: ratioPct };
+  }
   if (maxVal <= 0) return { valid: false, reason: "invalid" as const, minRatioPct: 0 };
   const ratio = minVal / maxVal;
   return {
-    valid: ratio >= GAME_CONFIG.FAIR_VALUE_MIN_RATIO,
-    reason: ratio >= GAME_CONFIG.FAIR_VALUE_MIN_RATIO ? ("ok" as const) : ("invalid" as const),
+    valid: ratio >= minRatio,
+    reason: ratio >= minRatio ? ("ok" as const) : ("invalid" as const),
     minRatioPct: Math.round(ratio * 100),
   };
 }
 
-export function FairValueBar({ senderValue, receiverValue, senderCount, receiverCount }: FairValueBarProps) {
+export function FairValueBar({
+  senderValue,
+  receiverValue,
+  senderCount,
+  receiverCount,
+  minRatio = GAME_CONFIG.FAIR_VALUE_MIN_RATIO,
+}: FairValueBarProps) {
   const { t } = useTranslation();
-  const status = evaluateFairValue(senderValue, receiverValue, senderCount, receiverCount);
+  const language = useUiStore((s) => s.language);
+  const status = evaluateFairValue(senderValue, receiverValue, senderCount, receiverCount, minRatio);
+  const requiredPct = Math.round(minRatio * 100);
   const total = senderValue + receiverValue;
   const senderShare = total > 0 ? Math.round((senderValue / total) * 100) : 50;
   const receiverShare = 100 - senderShare;
@@ -41,11 +61,17 @@ export function FairValueBar({ senderValue, receiverValue, senderCount, receiver
           }`}
         >
           {status.valid ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
-          {status.reason === "ok"
-            ? t("trading.fairValueValid", { ratio: status.minRatioPct })
-            : status.reason === "need_both"
-              ? t("trading.fairValueNeedBoth")
-              : t("trading.fairValueInvalid")}
+          {status.reason === "disabled"
+            ? language === "de"
+              ? "Fair-Value-Regel deaktiviert"
+              : "Fair value check disabled"
+            : status.reason === "ok"
+              ? t("trading.fairValueValid", { ratio: status.minRatioPct })
+              : status.reason === "need_both"
+                ? t("trading.fairValueNeedBoth")
+                : language === "de"
+                  ? `Wertverhältnis unter ${requiredPct}% (${status.minRatioPct}%)`
+                  : `Fair value below ${requiredPct}% minimum (${status.minRatioPct}%)`}
         </span>
       </div>
 

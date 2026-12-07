@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, CheckSquare, Edit3, LayoutGrid, Link2, List, Save, Search, Square, Trash2, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, CheckSquare, ChevronLeft, ChevronRight, Edit3, LayoutGrid, Link2, List, Save, Search, Square, Trash2, Upload, Users, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import {
@@ -18,6 +18,7 @@ import { storageService } from "@/services/storageService";
 import { useUiStore } from "@/stores/uiStore";
 import type { CardRecord, CatalogSnapshot } from "@/types/domain";
 import { DuplicateCardsBanner } from "./DuplicateCardsBanner";
+import { MintIntegrityBanner } from "./MintIntegrityBanner";
 import { findUploadDuplicates, ignoreDuplicatePair } from "./duplicateCheckUtils";
 import { detectRecommendedFitMode, filenameToCardName, normalizeCardImage, type FitMode } from "./imagePipeline";
 
@@ -87,6 +88,11 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
   const [manageView, setManageView] = useState<"grid" | "list">("grid");
   const [sourceGroupFilter, setSourceGroupFilter] = useState<string>("__all__");
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    setPage(0);
+  }, [searchQuery, rarityFilter, sourceGroupFilter]);
   const [bulkPublisherValue, setBulkPublisherValue] = useState<string>("__keep__");
   const [bulkSourceMode, setBulkSourceMode] = useState<"account" | "custom" | "keep">("account");
   const [bulkSourceLabel, setBulkSourceLabel] = useState("");
@@ -409,6 +415,14 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
       .sort((a, b) => a.rank - b.rank);
   }, [catalog.cards, catalog.sourceUsers, rarityFilter, searchQuery, sourceGroupFilter]);
 
+  const ADMIN_CARDS_PAGE_SIZE = 50;
+  const totalPages = Math.max(1, Math.ceil(filteredCards.length / ADMIN_CARDS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedCards = filteredCards.slice(
+    safePage * ADMIN_CARDS_PAGE_SIZE,
+    (safePage + 1) * ADMIN_CARDS_PAGE_SIZE,
+  );
+
   const toggleCardSelected = (id: string) => {
     setSelectedCardIds((prev) => {
       const next = new Set(prev);
@@ -538,6 +552,8 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
         onEditCard={loadCardForEdit}
         onHashesUpdated={setVisualHashesVersion}
       />
+
+      <MintIntegrityBanner />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
         <section className="space-y-4 rounded-2xl border border-white/[0.07] bg-surface-900 p-5 text-xs">
@@ -1342,7 +1358,7 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
               : "bommel-scroll max-h-[480px] space-y-1.5 overflow-y-auto pr-1"
           }
         >
-          {filteredCards.map((card) => {
+          {pagedCards.map((card) => {
             const rarity = rarityMap.get(card.rarity_id);
             const isDeleting = deleteTargetId === card.id;
             const isSelected = selectedCardIds.has(card.id);
@@ -1532,6 +1548,39 @@ export function CardStudioSection({ catalog }: { catalog: CatalogSnapshot }) {
             );
           })}
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-surface-950/70 px-3 py-2 text-[11px]">
+            <span className="text-slate-400">
+              {language === "de"
+                ? `Zeige ${safePage * ADMIN_CARDS_PAGE_SIZE + 1}–${Math.min(filteredCards.length, (safePage + 1) * ADMIN_CARDS_PAGE_SIZE)} von ${filteredCards.length}`
+                : `Showing ${safePage * ADMIN_CARDS_PAGE_SIZE + 1}–${Math.min(filteredCards.length, (safePage + 1) * ADMIN_CARDS_PAGE_SIZE)} of ${filteredCards.length}`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                disabled={safePage === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                {language === "de" ? "Zurück" : "Prev"}
+              </button>
+              <span className="px-2 font-mono font-bold text-slate-300">
+                {safePage + 1} / {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                disabled={safePage >= totalPages - 1}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface-900 px-2.5 py-1 font-semibold text-slate-200 hover:bg-surface-800 disabled:opacity-40"
+              >
+                {language === "de" ? "Weiter" : "Next"}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

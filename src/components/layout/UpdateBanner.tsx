@@ -15,7 +15,7 @@ export function UpdateBanner({ update, onInstall }: UpdateBannerProps) {
   if (!update) return null;
 
   return (
-    <div className="relative z-50 flex flex-wrap items-center justify-center gap-2.5 border-b border-amber-400/40 bg-[#2a1f0b]/95 px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+0.65rem)] text-xs text-amber-100 shadow-lg backdrop-blur-md">
+    <div className="mobile-update-banner relative z-50 flex flex-wrap items-center justify-center gap-2.5 border-b border-amber-400/40 bg-[#2a1f0b]/95 px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+0.65rem)] text-xs text-amber-100 shadow-lg backdrop-blur-md">
       <Sparkles className="h-3.5 w-3.5 animate-pulse text-amber-300" />
       <span className="font-bold">{t("admin.updateAvailable", { version: update.version })}</span>
       <button

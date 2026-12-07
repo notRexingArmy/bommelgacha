@@ -65,7 +65,6 @@ export function CustomizeProfileModal({
   const [nameColor, setNameColor] = useState<string | null>(profile.name_color ?? null);
   const [useGradient, setUseGradient] = useState(Boolean(profile.name_gradient_to));
   const [gradientTo, setGradientTo] = useState(profile.name_gradient_to ?? "#c084fc");
-  const [nameGlow, setNameGlow] = useState(Boolean(profile.name_glow));
   const [bannerMode, setBannerMode] = useState<"default" | "gradient" | "card">(resolveBannerMode(profile));
   const [bannerCardId, setBannerCardId] = useState<string | null>(
     profile.banner_card_id ?? ownedCards[0]?.id ?? null,
@@ -106,7 +105,6 @@ export function CustomizeProfileModal({
     setNameColor(null);
     setUseGradient(false);
     setGradientTo("#c084fc");
-    setNameGlow(false);
     setBannerMode("default");
     setBannerCardId(null);
     setBannerGradFrom("#312e81");
@@ -121,7 +119,7 @@ export function CustomizeProfileModal({
       theme_color: themeColor,
       name_color: nameColor,
       name_gradient_to: useGradient ? gradientTo : null,
-      name_glow: nameGlow,
+      name_glow: false,
       banner_mode: bannerMode,
       banner_card_id: bannerMode === "card" ? bannerCardId : null,
       banner_gradient_from: bannerMode === "gradient" ? bannerGradFrom : null,
@@ -158,7 +156,6 @@ export function CustomizeProfileModal({
             themeColor={themeColor}
             nameColor={nameColor}
             nameGradientTo={useGradient ? gradientTo : null}
-            nameGlow={nameGlow}
             bannerMode={bannerMode}
             bannerCard={selectedBannerCard}
             bannerGradientFrom={bannerGradFrom}
@@ -208,16 +205,6 @@ export function CustomizeProfileModal({
                     }}
                     className="h-7 w-9 cursor-pointer rounded border border-white/15 bg-transparent"
                   />
-                </label>
-
-                <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={nameGlow}
-                    onChange={() => setNameGlow((v) => !v)}
-                    className="h-4 w-4 accent-fuchsia-500"
-                  />
-                  <span>{t("customize.glow")}</span>
                 </label>
               </div>
             </div>

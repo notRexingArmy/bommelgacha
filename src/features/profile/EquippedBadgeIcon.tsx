@@ -1,14 +1,25 @@
-import { ALL_BADGE_TIERS, BADGE_FAMILIES, pickBadgeText, type BadgeFamilyDef, type BadgeTierDef } from "@/config/badges";
+import {
+  getAllBadgeFamilies,
+  pickBadgeText,
+  type BadgeFamilyDef,
+  type BadgeTierDef,
+} from "@/config/badges";
+import { useCatalog } from "@/hooks/useCatalog";
 import { useUiStore } from "@/stores/uiStore";
+import type { CustomBadgeRecord } from "@/types/domain";
 import { BadgeArt } from "./BadgeArt";
 
 export function resolveEquippedBadge(
   equippedKey: string | null | undefined,
+  customBadges?: CustomBadgeRecord[],
 ): { family: BadgeFamilyDef; tier: BadgeTierDef } | null {
   if (!equippedKey) return null;
-  const exact = ALL_BADGE_TIERS.find((entry) => entry.tier.key === equippedKey);
-  if (exact) return exact;
-  const legacyFamily = BADGE_FAMILIES.find((f) => f.id === equippedKey);
+  const families = getAllBadgeFamilies(customBadges);
+  for (const family of families) {
+    const found = family.tiers.find((t) => t.key === equippedKey);
+    if (found) return { family, tier: found };
+  }
+  const legacyFamily = families.find((f) => f.id === equippedKey);
   if (legacyFamily && legacyFamily.tiers[0]) {
     return { family: legacyFamily, tier: legacyFamily.tiers[0] };
   }
@@ -30,8 +41,9 @@ export function EquippedBadgeIcon({
 }) {
   const language = useUiStore((s) => s.language);
   const openProfileBadge = useUiStore((s) => s.openProfileBadge);
+  const catalogQuery = useCatalog();
 
-  const resolved = resolveEquippedBadge(badgeKey);
+  const resolved = resolveEquippedBadge(badgeKey, catalogQuery.data?.customBadges);
   if (!resolved) return null;
 
   const badgeName = pickBadgeText(resolved.tier.name, language);

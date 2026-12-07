@@ -5,6 +5,8 @@ import { AlertTriangle, ArrowLeftRight, ChevronDown, ChevronRight, Coins, Hash, 
 import { useTranslation } from "react-i18next";
 import { Card3DViewer } from "@/components/card/Card3DViewer";
 import { getMintBadgeClass } from "@/components/card/mintUtils";
+import { SetLossWarningBox, getBrokenSetsIfRemoved, useActiveCardSets } from "@/features/sets/cardSetLossUtils";
+import { useEquippedCosmetics } from "@/hooks/useEquippedCosmetics";
 import { collectionService } from "@/services/collectionService";
 import { wishlistService } from "@/services/wishlistService";
 import { useToastStore } from "@/stores/toastStore";
@@ -25,6 +27,8 @@ interface CardDetailModalProps {
   isOwnCollection: boolean;
   isMutating: boolean;
   currentUserId?: string;
+  ownerUserId?: string;
+  initialFinishId?: string | null;
   onClose: () => void;
   onToggleFavorite: (copy: UserCardRecord) => void;
   onDismantle: (copy: UserCardRecord) => void;
@@ -53,6 +57,8 @@ export function CardDetailModal({
   isOwnCollection,
   isMutating,
   currentUserId,
+  ownerUserId,
+  initialFinishId = null,
   onClose,
   onToggleFavorite,
   onDismantle,
@@ -63,11 +69,30 @@ export function CardDetailModal({
   const pushToast = useToastStore((s) => s.push);
   const language = useUiStore((s) => s.language);
   const openProfile = useUiStore((s) => s.openProfile);
+  const { equipped: ownerCosmetics } = useEquippedCosmetics(ownerUserId ?? currentUserId);
   const [showManageCopies, setShowManageCopies] = useState(false);
   const [manageFinishFilter, setManageFinishFilter] = useState<string>("all");
   const [selectedHistoryCopyId, setSelectedHistoryCopyId] = useState<string | null>(null);
+  const [selectedPreviewFinishId, setSelectedPreviewFinishId] = useState<string | null>(initialFinishId);
   const [confirmDismantleCopy, setConfirmDismantleCopy] = useState<UserCardRecord | null>(null);
   const backdropDownRef = useRef(false);
+
+  const activeSetsQuery = useActiveCardSets(isOwnCollection);
+  const activeSets = activeSetsQuery.data ?? [];
+  const isCardInAnySet = activeSets.some((s) => s.card_ids.includes(card.id));
+
+  const cachedOwnCardsQuery = useQuery({
+    queryKey: ["user-cards", currentUserId ?? ""],
+    queryFn: () => collectionService.fetchUserCards(currentUserId!),
+    enabled: Boolean(isOwnCollection && currentUserId && isCardInAnySet && copies.length <= 1),
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const brokenSetsForConfirm = useMemo(() => {
+    if (!confirmDismantleCopy || !isOwnCollection || copies.length > 1 || !isCardInAnySet) return [];
+    const pool = cachedOwnCardsQuery.data ?? copies;
+    return getBrokenSetsIfRemoved([confirmDismantleCopy.id], pool, activeSets);
+  }, [confirmDismantleCopy, isOwnCollection, copies, isCardInAnySet, cachedOwnCardsQuery.data, activeSets]);
 
   const lockMutation = useMutation({
     mutationFn: (vars: { userCardId: string; nextValue: boolean }) =>
@@ -124,26 +149,6 @@ export function CardDetailModal({
     [copies, finishMap],
   );
 
-  useEffect(() => {
-    if (sortedCopies.length === 0) {
-      setSelectedHistoryCopyId(null);
-    } else if (!selectedHistoryCopyId || !sortedCopies.some((c) => c.id === selectedHistoryCopyId)) {
-      setSelectedHistoryCopyId(sortedCopies[0].id);
-    }
-  }, [sortedCopies, selectedHistoryCopyId]);
-
-  const copyIdsKey = sortedCopies.map((c) => c.id).join(",");
-  const copiesHistoryQuery = useQuery({
-    queryKey: ["card-copies-history", card.id, copyIdsKey],
-    queryFn: () => collectionService.fetchCardCopiesHistory(sortedCopies),
-    enabled: sortedCopies.length > 0,
-    staleTime: 1000 * 30,
-  });
-
-  const activeHistoryCopy =
-    sortedCopies.find((c) => c.id === selectedHistoryCopyId) ?? sortedCopies[0] ?? null;
-  const activeCopyHistory = activeHistoryCopy ? copiesHistoryQuery.data?.[activeHistoryCopy.id] ?? null : null;
-
   const highestFinishCopy = useMemo(() => {
     let best: UserCardRecord | null = null;
     let bestTier = -1;
@@ -157,7 +162,34 @@ export function CardDetailModal({
     return best;
   }, [sortedCopies, finishMap]);
 
-  const previewFinish = finishMap.get(highestFinishCopy?.finish_id ?? "") ?? sortedFinishes[0];
+  useEffect(() => {
+    if (sortedCopies.length === 0) {
+      setSelectedHistoryCopyId(null);
+    } else if (!selectedHistoryCopyId || !sortedCopies.some((c) => c.id === selectedHistoryCopyId)) {
+      const preferredCopy = initialFinishId
+        ? sortedCopies.find((c) => c.finish_id === initialFinishId)
+        : undefined;
+      setSelectedHistoryCopyId(preferredCopy?.id ?? highestFinishCopy?.id ?? sortedCopies[0].id);
+    }
+  }, [sortedCopies, selectedHistoryCopyId, highestFinishCopy, initialFinishId]);
+
+  const copyIdsKey = sortedCopies.map((c) => c.id).join(",");
+  const copiesHistoryQuery = useQuery({
+    queryKey: ["card-copies-history", card.id, copyIdsKey],
+    queryFn: () => collectionService.fetchCardCopiesHistory(sortedCopies),
+    enabled: sortedCopies.length > 0,
+    staleTime: 1000 * 30,
+  });
+
+  const activeHistoryCopy =
+    sortedCopies.find((c) => c.id === selectedHistoryCopyId) ?? highestFinishCopy ?? sortedCopies[0] ?? null;
+  const activeCopyHistory = activeHistoryCopy ? copiesHistoryQuery.data?.[activeHistoryCopy.id] ?? null : null;
+
+  const previewFinish =
+    (activeHistoryCopy ? finishMap.get(activeHistoryCopy.finish_id) : undefined) ??
+    (selectedPreviewFinishId ? finishMap.get(selectedPreviewFinishId) : undefined) ??
+    finishMap.get(highestFinishCopy?.finish_id ?? "") ??
+    sortedFinishes[0];
   const primaryCopy = sortedCopies.find((c) => c.is_favorite) ?? sortedCopies[0] ?? null;
   const isPinned = sortedCopies.some((c) => c.is_favorite);
 
@@ -215,6 +247,7 @@ export function CardDetailModal({
                 copyCount={sortedCopies.length}
                 isFavorite={isPinned}
                 inPendingTrade={sortedCopies.some((c) => pendingTradeSet.has(c.id))}
+                cardBackSkin={ownerCosmetics.cardBack}
               />
             )}
           </div>
@@ -223,7 +256,7 @@ export function CardDetailModal({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-2xl font-black tracking-tight text-white">
-                  #{card.rank} {card.name}
+                  <span className={card.rank === 69 ? "rank-69-number" : undefined}>#{card.rank}</span> {card.name}
                 </h2>
                 {activeHistoryCopy && activeHistoryCopy.mint_number > 0 && (
                   <span
@@ -390,18 +423,36 @@ export function CardDetailModal({
                 })}
 
               <dt className="text-slate-400">{t("collection.youOwn")}</dt>
-              <dd className="text-slate-200">
-                {sortedFinishes.map((f, idx) => {
-                  const cnt = sortedCopies.filter((c) => c.finish_id === f.id).length;
+              <dd className="flex flex-wrap items-center gap-1.5 text-slate-200">
+                {sortedFinishes.map((f) => {
+                  const matchingCopies = sortedCopies.filter((c) => c.finish_id === f.id);
+                  const cnt = matchingCopies.length;
                   const rawLabel = language === "de" ? f.name_de : f.name_en;
                   const label = f.tier_order >= 1 ? rawLabel.toUpperCase() : rawLabel.toLowerCase();
+                  const isPreviewing = previewFinish?.id === f.id;
                   return (
-                    <span key={f.id}>
-                      {idx > 0 && <span className="mx-1.5 text-slate-600">·</span>}
-                      <span className={cnt > 0 ? finishColorClass(f) : "text-slate-400"}>
+                    <button
+                      key={f.id}
+                      type="button"
+                      disabled={cnt === 0}
+                      onClick={() => {
+                        if (matchingCopies.length > 0) {
+                          setSelectedHistoryCopyId(matchingCopies[0].id);
+                          setSelectedPreviewFinishId(f.id);
+                        }
+                      }}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-bold transition disabled:cursor-default disabled:border-transparent disabled:bg-transparent disabled:px-0.5 ${
+                        cnt > 0
+                          ? isPreviewing
+                            ? "border-amber-400/65 bg-amber-500/15 ring-1 ring-amber-400/30"
+                            : "border-white/10 bg-surface-900 hover:border-white/25"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      <span className={cnt > 0 ? finishColorClass(f) : "text-slate-500"}>
                         {cnt} {label}
                       </span>
-                    </span>
+                    </button>
                   );
                 })}
               </dd>
@@ -614,7 +665,13 @@ export function CardDetailModal({
                     <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setManageFinishFilter("all")}
+                        onClick={() => {
+                          setManageFinishFilter("all");
+                          if (highestFinishCopy) {
+                            setSelectedHistoryCopyId(highestFinishCopy.id);
+                            setSelectedPreviewFinishId(highestFinishCopy.finish_id);
+                          }
+                        }}
                         className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                           manageFinishFilter === "all"
                             ? "bg-amber-500 text-surface-950"
@@ -627,13 +684,20 @@ export function CardDetailModal({
                         sortedFinishes
                           .filter((f) => ownedFinishIds.has(f.id))
                           .map((f) => {
-                            const cnt = sortedCopies.filter((c) => c.finish_id === f.id).length;
+                            const matching = sortedCopies.filter((c) => c.finish_id === f.id);
+                            const cnt = matching.length;
                             const active = manageFinishFilter === f.id;
                             return (
                               <button
                                 key={f.id}
                                 type="button"
-                                onClick={() => setManageFinishFilter(f.id)}
+                                onClick={() => {
+                                  setManageFinishFilter(f.id);
+                                  setSelectedPreviewFinishId(f.id);
+                                  if (matching.length > 0 && activeHistoryCopy?.finish_id !== f.id) {
+                                    setSelectedHistoryCopyId(matching[0].id);
+                                  }
+                                }}
                                 className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                                   active
                                     ? "bg-amber-500 text-surface-950"
@@ -662,7 +726,10 @@ export function CardDetailModal({
                       return (
                         <div
                           key={copy.id}
-                          onClick={() => setSelectedHistoryCopyId(copy.id)}
+                          onClick={() => {
+                            setSelectedHistoryCopyId(copy.id);
+                            setSelectedPreviewFinishId(copy.finish_id);
+                          }}
                           className={`cursor-pointer rounded-xl border px-3 py-2 transition ${
                             isSelected
                               ? "border-amber-400/45 bg-amber-500/[0.08]"
@@ -749,7 +816,15 @@ export function CardDetailModal({
                                   type="button"
                                   disabled={isMutating}
                                   onClick={() => {
-                                    if (copy.is_locked) {
+                                    const setsAtRisk =
+                                      isOwnCollection && isCardInAnySet && copies.length <= 1
+                                        ? getBrokenSetsIfRemoved(
+                                            [copy.id],
+                                            cachedOwnCardsQuery.data ?? copies,
+                                            activeSets,
+                                          )
+                                        : [];
+                                    if (copy.is_locked || setsAtRisk.length > 0) {
                                       setConfirmDismantleCopy(copy);
                                     } else {
                                       onDismantle(copy);
@@ -812,7 +887,10 @@ export function CardDetailModal({
                           <button
                             key={copy.id}
                             type="button"
-                            onClick={() => setSelectedHistoryCopyId(copy.id)}
+                            onClick={() => {
+                              setSelectedHistoryCopyId(copy.id);
+                              setSelectedPreviewFinishId(copy.finish_id);
+                            }}
                             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold transition ${
                               active
                                 ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
@@ -959,15 +1037,25 @@ export function CardDetailModal({
               </span>
               <div className="space-y-1">
                 <h3 className="text-sm font-black text-white">
-                  {language === "de" ? "Gesperrte Karte zerlegen?" : "Dismantle locked card?"}
+                  {confirmDismantleCopy.is_locked
+                    ? language === "de"
+                      ? "Gesperrte Karte zerlegen?"
+                      : "Dismantle locked card?"
+                    : language === "de"
+                      ? "Karte zerlegen?"
+                      : "Dismantle card?"}
                 </h3>
-                <p className="text-xs text-slate-400">
-                  {language === "de"
-                    ? `#${card.rank} ${card.name} (Mint #${confirmDismantleCopy.mint_number}) ist gesperrt. Bist du sicher, dass du diese Kopie dauerhaft zerlegen möchtest?`
-                    : `#${card.rank} ${card.name} (Mint #${confirmDismantleCopy.mint_number}) is locked. Are you sure you want to permanently dismantle this copy?`}
-                </p>
+                {confirmDismantleCopy.is_locked && (
+                  <p className="text-xs text-slate-400">
+                    {language === "de"
+                      ? `#${card.rank} ${card.name} (Mint #${confirmDismantleCopy.mint_number}) ist gesperrt. Bist du sicher, dass du diese Kopie dauerhaft zerlegen möchtest?`
+                      : `#${card.rank} ${card.name} (Mint #${confirmDismantleCopy.mint_number}) is locked. Are you sure you want to permanently dismantle this copy?`}
+                  </p>
+                )}
               </div>
             </div>
+
+            <SetLossWarningBox brokenSets={brokenSetsForConfirm} language={language} />
 
             <div className="flex justify-end gap-2">
               <button

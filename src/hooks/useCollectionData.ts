@@ -33,6 +33,8 @@ export function useCollectionData(userId: string, options?: { loadCards?: boolea
     void queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
     void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
     void queryClient.invalidateQueries({ queryKey: ["my-quests", userId] });
+    void queryClient.invalidateQueries({ queryKey: ["completed-sets"] });
+    void queryClient.invalidateQueries({ queryKey: ["card-set-achievers"] });
   };
 
   const toggleFavorite = useMutation({
@@ -70,6 +72,7 @@ export function useCollectionData(userId: string, options?: { loadCards?: boolea
   return {
     userCards,
     userStats,
+    pendingTradeIds,
     pendingTradeSet: new Set(pendingTradeIds.data ?? []),
     toggleFavorite,
     dismantleCard,

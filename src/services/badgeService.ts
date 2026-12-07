@@ -1,8 +1,11 @@
 import type {
   BadgePercentageEntry,
+  CustomBadgeRecord,
+  CustomBadgeTier,
   UserBadgeProgress,
   UserBadgeRecord,
 } from "@/types/domain";
+import type { Json } from "@/types/databaseCoreTables";
 import { getSupabaseClient } from "./supabaseClient";
 
 export const badgeService = {
@@ -42,6 +45,46 @@ export const badgeService = {
       p_target_user_id: targetUserId,
       p_badge_key: badgeKey,
       p_grant: grant,
+    });
+    if (error) throw error;
+  },
+
+  async listAllCustomBadges(): Promise<CustomBadgeRecord[]> {
+    const { data, error } = await getSupabaseClient()
+      .from("custom_badges")
+      .select("*")
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      label_de: row.label_de,
+      label_en: row.label_en,
+      shape: row.shape,
+      icon: row.icon,
+      metric_type: row.metric_type as CustomBadgeRecord["metric_type"],
+      tiers: Array.isArray(row.tiers) ? (row.tiers as unknown as CustomBadgeTier[]) : [],
+      is_active: row.is_active,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    }));
+  },
+
+  async adminUpsertCustomBadge(
+    badge: Omit<CustomBadgeRecord, "created_at" | "updated_at">,
+    evaluateAll = true,
+  ): Promise<CustomBadgeRecord> {
+    const { data, error } = await getSupabaseClient().rpc("admin_upsert_custom_badge", {
+      p_badge: badge as unknown as Json,
+      p_evaluate_all: evaluateAll,
+    });
+    if (error) throw error;
+    return data as unknown as CustomBadgeRecord;
+  },
+
+  async adminDeleteCustomBadge(badgeId: string, removeEarned = false): Promise<void> {
+    const { error } = await getSupabaseClient().rpc("admin_delete_custom_badge", {
+      p_badge_id: badgeId,
+      p_remove_earned: removeEarned,
     });
     if (error) throw error;
   },

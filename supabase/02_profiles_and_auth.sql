@@ -325,6 +325,11 @@ BEGIN
 END;
 $$;
 
+UPDATE public.profiles
+SET name_glow = false,
+    updated_at = now()
+WHERE name_glow = true;
+
 DROP FUNCTION IF EXISTS public.update_my_profile_customization(TEXT, TEXT, TEXT, BOOLEAN, TEXT, UUID, TEXT, TEXT, INTEGER);
 DROP FUNCTION IF EXISTS public.update_my_profile_customization(TEXT, TEXT, TEXT, BOOLEAN, TEXT, UUID, TEXT, TEXT, INTEGER, INTEGER);
 
@@ -391,13 +396,13 @@ BEGIN
   SET theme_color = p_theme_color,
       name_color = p_name_color,
       name_gradient_to = p_name_gradient_to,
-      name_glow = COALESCE(p_name_glow, false),
+      name_glow = false,
       banner_mode = p_banner_mode,
       banner_card_id = CASE WHEN p_banner_mode = 'card' THEN p_banner_card_id ELSE NULL END,
       banner_gradient_from = p_banner_gradient_from,
       banner_gradient_to = p_banner_gradient_to,
       banner_position_y = GREATEST(0, LEAST(100, COALESCE(p_banner_position_y, 50))),
-      banner_zoom = GREATEST(100, LEAST(250, COALESCE(p_banner_zoom, 100))),
+      banner_zoom = GREATEST(50, LEAST(250, COALESCE(p_banner_zoom, 100))),
       updated_at = now()
   WHERE id = v_uid
   RETURNING * INTO v_updated;
@@ -405,6 +410,11 @@ BEGIN
   RETURN v_updated;
 END;
 $$;
+
+UPDATE public.profiles
+SET name_glow = false,
+    updated_at = now()
+WHERE name_glow = true;
 
 CREATE OR REPLACE FUNCTION public.delete_my_account(
   p_confirm_username TEXT

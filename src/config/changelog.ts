@@ -26,6 +26,97 @@ export function pickLocalizedText(text: LocalizedText, language: AppLanguage): s
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.3.0",
+    date: "2026-12-07",
+    title: {
+      en: "Minigame, Secret Reveals, Self-Hosted Migration & Major Polish",
+      de: "Minispiel, Secret-Enthüllungen, Neuer Server & Großes Update",
+    },
+    summary: {
+      en: "A huge 1.3 update bringing the Desktop Pack Minigame, case-style pack opening, Secret rarity reveal animations, seasonal card events, a redesigned Bounty Board, major speed upgrades, and our move to a dedicated self-hosted server.",
+      de: "Ein großes 1.3-Update mit dem Desktop-Pack-Minispiel, Case-Pack-Öffnung, Secret-Raritäts-Animationen, saisonalen Karten-Events, neuem Kopfgeld-UI, deutlichen Geschwindigkeitsverbesserungen und dem Umzug auf einen eigenen Server.",
+    },
+    changes: [
+      {
+        tag: "feature",
+        text: {
+          en: "Added the Desktop Pack Dino Minigame on the Home screen with a resizable play area while playing (desktop-only for now).",
+          de: "Desktop-Pack-Dino-Minispiel auf der Startseite hinzugefügt, inklusive vergrößerbarem Spielfeld während des Spielens (vorerst nur Desktop).",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Added a case-style spinning reel animation option when opening packs.",
+          de: "Option für eine Case-ähnliche Dreh-Animation beim Öffnen von Packs hinzugefügt.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Secret Rarity Reveal Hook: dramatic fake-out frame crack animation and audio sting on first-time Secret pulls, plus a permanent 'First Discovered by' plaque in the Index.",
+          de: "Secret-Raritäts-Enthüllung: dramatische Fake-Out-Bruch-Animation mit Soundeffekt beim ersten Secret-Pull sowie einer dauerhaften 'Zuerst entdeckt von'-Plakette im Index.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Added support for Seasonal & Limited-Time Card Events with event-exclusive cards pullable during active windows.",
+          de: "Unterstützung für saisonale und zeitlich begrenzte Karten-Events hinzugefügt, inklusive Event-exklusiver Karten.",
+        },
+      },
+      {
+        tag: "feature",
+        text: {
+          en: "Added a new Economy overview page displaying live server-wide market stats.",
+          de: "Neue Ökonomie-Übersichtsseite mit Live-Marktdaten für den gesamten Server hinzugefügt.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Reworked the Post Bounty modal into a two-column visual composer for a clearer overview of your cards.",
+          de: "Das Kopfgeld-Erstellen-Fenster wurde für eine bessere Kartenübersicht als zweispaltiger visueller Composer überarbeitet.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Rare Pulls feed upgrades: seamless Holo & Bommel flair animations, clickable player names to open profiles, and clickable entries to inspect the pulled card.",
+          de: "Verbesserungen im Seltene-Pulls-Feed: nahtlose Holo- & Bommel-Effekte, anklickbare Spielernamen für Profile sowie anklickbare Einträge zum Betrachten der Karte.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Top 3 players now display Gold, Silver, and Bronze rank badges on their profiles, and every pack now features the Bommel Gacha icon at its center.",
+          de: "Die Top 3 Spieler erhalten nun Gold-, Silber- und Bronze-Rangboxen im Profil, und jedes Pack trägt jetzt das Bommel-Gacha-Icon in der Mitte.",
+        },
+      },
+      {
+        tag: "improvement",
+        text: {
+          en: "Migrated to a dedicated self-hosted server with faster startup loading, backend optimizations, and server-side rate limiting (please sign in with Discord once after updating).",
+          de: "Umzug auf einen eigenen Server mit schnellerem App-Start, Backend-Optimierungen und serverseitigem Rate-Limiting (bitte nach dem Update einmal neu mit Discord anmelden).",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed partner BommelCoins always displaying as 0 in trades, and fixed mobile trade acceptance occasionally failing silently or clipping modals.",
+          de: "Fehler behoben, bei dem BommelCoins des Tauschpartners immer als 0 angezeigt wurden, sowie Fixes für das Annehmen und Darstellen von Tauschen auf dem Handy.",
+        },
+      },
+      {
+        tag: "fix",
+        text: {
+          en: "Fixed offered cards sometimes appearing stale or missing on the Bounty Board, and fixed vertical page scrolling getting blocked when hovering over card rows on the Home screen.",
+          de: "Fehler mit veralteten oder fehlenden Karten beim Kopfgeld-Erstellen behoben und vertikales Scrollen über Kartenreihen auf der Startseite ermöglicht.",
+        },
+      },
+    ],
+  },
+  {
     version: "1.2.2",
     date: "2026-12-01",
     title: {
